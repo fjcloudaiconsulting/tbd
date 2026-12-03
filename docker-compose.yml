@@ -10,7 +10,7 @@ services:
     # If you need to move between this branch and an 8.0 branch, `./tbd reset`
     # on the way back, or keep the branches in separate worktrees with separate
     # `-p` compose projects so they never share this volume.
-    image: mirror.gcr.io/library/mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
+    image: mirror.gcr.io/library/mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -242,7 +242,7 @@ services:
       - ./frontend/tsconfig.json:/app/tsconfig.json
 
   nginx:
-    image: mirror.gcr.io/library/nginx:alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+    image: mirror.gcr.io/library/nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     # INF-10 limits the development listener to loopback.
     ports:
       - "127.0.0.1:80:80"
