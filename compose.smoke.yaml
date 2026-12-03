@@ -13,7 +13,7 @@ x-backend-env: &backend-env
 
 services:
   mysql:
-    image: mirror.gcr.io/library/mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
+    image: mirror.gcr.io/library/mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
     # The image's entrypoint and CMD, run with the generated password; kept across a restart, as the data is.
     entrypoint: ["sh", "-c", "f=/smoke-db/password; [ -s $$f ] || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n' > $$f; export MYSQL_ROOT_PASSWORD=$$(cat $$f) MYSQL_PASSWORD=$$(cat $$f) && exec docker-entrypoint.sh mysqld"]
     environment:
