@@ -89,6 +89,11 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_transfer", "s", [])).toBe("Move money between accounts");
   });
 
+  it("the pair and unpair tools have headlines", () => {
+    expect(actionHeadline("transactions_pair", "s", [])).toBe("Pair two transactions as a transfer");
+    expect(actionHeadline("transactions_unpair", "s", [])).toBe("Unpair two transfer transactions");
+  });
+
   it("the recurring and billing-period tools read by their rows (TBD-667)", () => {
     expect(actionHeadline("recurring_stop", "s", [])).toBe("Stop a recurring transaction");
     expect(actionHeadline("billing_period_close", "s", [])).toBe("Close the billing period");
@@ -102,6 +107,14 @@ describe("present (TBD-664)", () => {
     expect(rowLabel(frontier)).toBe("Recurring transaction #4");
     expect(drillDown(frontier)?.href).toBe("/recurring");
     expect(rowLabel(c({ entity: "billing_periods", id: "new:2", field: "start_date" }))).toBe("New billing period 2");
+  });
+
+  it("the tag tools have headlines and name tag rows", () => {
+    expect(actionHeadline("tags_create", "s", [])).toBe("Create a tag");
+    expect(actionHeadline("tags_rename", "s", [])).toBe("Rename a tag");
+    expect(actionHeadline("tags_delete", "s", [])).toBe("Delete a tag");
+    expect(actionHeadline("transactions_replace_tags", "s", [])).toBe("Replace tags on a transaction");
+    expect(rowLabel(c({ entity: "tags", id: 4 }))).toBe("Tag #4");
   });
 
   it("the account tools (TBD-665) have headlines and name their rows", () => {

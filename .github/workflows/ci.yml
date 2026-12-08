@@ -107,23 +107,11 @@ jobs:
       # Here because both aggregate gates require this job. Anonymous Docker Hub
       # pulls from shared runner IPs hit 429s and auth outages (INFRA-152).
       - name: No Docker Hub images
-        uses: fjcloudaiconsulting/.github/actions/no-docker-hub@v1
+        uses: fjcloudaiconsulting/.github/actions/no-docker-hub@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
 
   # Backend pytest is sharded across N parallel groups via pytest-split.
   # Each shard runs a deterministic, duration-balanced slice of the suite
   # using the recorded backend/.test_durations file.
-  #
-  # ⚠ The original "<3 minute backend check" target is RETIRED (TBD-421). A
-  # run's wall clock is set by its slowest job, so backend time below that job
-  # is unobservable. At TBD-421 the slowest job was `Frontend Checks` (~347s)
-  # and the target became "`Backend Checks` stays below `Frontend Checks`".
-  # That target is already missed: as of 2026-09-13 Backend Tests (5/6) (~470s)
-  # is the slowest job, ahead of the frontend suite (~400s) and the other
-  # shards (~220-375s). The shard-5 imbalance is tracked as TBD-524.
-  #
-  # See specs/2026-08-19-ci-shard-rebalance.md for the current rationale, and
-  # specs/ci-test-sharding.md for the original audit (superseded on the shard
-  # count and the target; still accurate on why pytest-split over xdist).
   #
   # The suite is self-contained: tests use in-process aiosqlite (sessions,
   # tokens and leases on a per-worker SQLite file, see backend/tests/conftest.py),
@@ -143,16 +131,8 @@ jobs:
   # every check stays green. backend/tests/test_ci_shard_config.py fences the
   # invariant for anyone who reverts to literals.
   #
-  # Six, not eight (TBD-421): shards were sized against the then-slowest job,
-  # `Frontend Checks` (~347s), since a shard faster than the slowest job buys
-  # no wall clock. Six was bought for headroom rather than speed. ⚠ By
-  # 2026-09-13 shard 5/6 (~470s) had become the slowest job itself (TBD-524).
-  # A full run peaks at 9 concurrent jobs (8 before TBD-422 split the frontend
-  # suite), so two concurrent PRs peaked at 18 of the 20 public runners. Eight
-  # shards would put them over that budget, and queueing costs more than the
-  # extra shard saves. ⚠ INFRA-42 added the three Image jobs (short,
-  # cached builds): a full run now peaks at 12, so two full PRs at once queue
-  # a few jobs.
+  # Six shards (TBD-421) leave room for other jobs. Extra shards can increase
+  # queueing when multiple full runs share runners.
   backend-shard:
     name: Backend Tests (${{ matrix.group }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -172,7 +152,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@v1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
 
       - name: Run backend tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         working-directory: backend
@@ -229,6 +209,7 @@ jobs:
       - name: Import the MCP app inside the image
         run: >-
           docker run --rm
+          -e APP_ENV=development
           -e JWT_SECRET_KEY="$(openssl rand -hex 32)"
           -e MFA_RECOVERY_HMAC_KEY="$(openssl rand -hex 32)"
           "tbd-mcp:${GITHUB_SHA}"
@@ -271,6 +252,7 @@ jobs:
       - name: Import the app inside the prod image
         run: >-
           docker run --rm
+          -e APP_ENV=development
           -e JWT_SECRET_KEY="$(openssl rand -hex 32)"
           -e MFA_RECOVERY_HMAC_KEY="$(openssl rand -hex 32)"
           "tbd-backend:${GITHUB_SHA}"
@@ -279,6 +261,7 @@ jobs:
       - name: Import the migration runner inside the migrations image
         run: >-
           docker run --rm
+          -e APP_ENV=development
           -e JWT_SECRET_KEY="$(openssl rand -hex 32)"
           -e MFA_RECOVERY_HMAC_KEY="$(openssl rand -hex 32)"
           "tbd-migrations:${GITHUB_SHA}"
@@ -306,7 +289,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@v1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
     with:
       image: ${{ matrix.image }}
       context: backend
@@ -322,7 +305,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@v1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
     with:
       image: frontend
       context: frontend
@@ -594,6 +577,9 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
+      # INF-04: unset means production, which refuses the throwaway keys below and skips the
+      # lifespan migration the boot step relies on.
+      APP_ENV: development
       DATABASE_URL: mysql+aiomysql://pfv2:pfv2_secret@127.0.0.1:3306/pfv2
       # Throwaway values for a throwaway database. Only `JWT_SECRET_KEY` is
       # actually required — its default is a placeholder `app/config.py`
@@ -630,7 +616,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@v1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
 
       # Guards the "from empty" claim. If a future change seeds the database
       # before this point, `upgrade head` would be exercising a partial path
@@ -970,12 +956,8 @@ jobs:
   # brings the frontend side to the same shape rather than inventing a second
   # one.
   #
-  # TBD-422: the work is TWO parallel jobs. `frontend-work` runs the vitest
-  # suite (~69% of the old single job's time); `frontend-static` runs the
-  # static checks and both builds. The old single job took ~399s median over 20
-  # runs; the suite alone is ~281s and static + builds ~115s. ⚠ This shortens
-  # frontend-only PRs only: on a full run the slowest job is Backend Tests (5/6)
-  # (~470s, TBD-524), so wall clock is unchanged until that shard is rebalanced.
+  # TBD-422 runs the Vitest suite in `frontend-work` and the static checks and
+  # both builds in `frontend-static` so they can run in parallel.
   # ⚠ Both builds stay together in `frontend-static`: build-apex.sh MOVES files
   # out of `app/` for its duration, so it must never share a checkout with
   # vitest, and the out-apex checks read that build's output.
@@ -991,7 +973,7 @@ jobs:
           persist-credentials: false
 
       - name: Install frontend dependencies
-        uses: fjcloudaiconsulting/.github/actions/pnpm-install@v1
+        uses: fjcloudaiconsulting/.github/actions/pnpm-install@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
 
       # INFRA-54: coverage is main-only, like the backend (INFRA-53). PRs run
       # `test:nocov` (same act-guard reporter and judge, no --coverage); nothing
@@ -1000,6 +982,8 @@ jobs:
       - name: Run frontend tests
         working-directory: frontend
         env:
+          # Keep the measured count across runner images. Vitest defaults to CPUs minus one.
+          VITEST_MAX_WORKERS: '4'
           TEST_SCRIPT: ${{ github.event_name == 'pull_request' && 'test:nocov' || 'test' }}
         run: pnpm run "$TEST_SCRIPT" | tee /tmp/fe-test.log; exit ${PIPESTATUS[0]}
 
@@ -1027,7 +1011,7 @@ jobs:
           persist-credentials: false
 
       - name: Install frontend dependencies
-        uses: fjcloudaiconsulting/.github/actions/pnpm-install@v1
+        uses: fjcloudaiconsulting/.github/actions/pnpm-install@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
 
       - name: Check design tokens
         working-directory: frontend
@@ -1116,7 +1100,7 @@ jobs:
       pull-requests: read
       packages: write
       attestations: read
-    uses: fjcloudaiconsulting/.github/.github/workflows/release.yml@v1
+    uses: fjcloudaiconsulting/.github/.github/workflows/release.yml@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
     with:
       images: backend frontend migrations mcp
       health-url: http://localhost:8000/health

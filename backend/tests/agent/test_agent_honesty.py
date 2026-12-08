@@ -56,10 +56,12 @@ from app.models.recurring import Frequency, RecurringTransaction
 from app.models.scenario import PlanGoal, PlanGoalKind, PlanGoalTier, Scenario, ScenarioStatus, ScenarioType
 from app.models.import_batch import ImportBatch, ImportBatchStatus, ImportSourceFormat
 from app.models.recurring import Frequency, RecurringTransaction
-from app.models.tag import Tag, TransactionTag
+from app.models.settings import OrgSetting
+from app.models.tag import Tag, TagDictionary, TagDictionaryContributor, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Role, User
-from app.services import org_bootstrap_service
+from app.schemas.tag import SHARED_DICTIONARY_MIN_CONTRIBUTORS, SHARED_DICTIONARY_MIN_ORG_AGE_DAYS
+from app.services import org_bootstrap_service, transaction_service
 from app.services.category_rules_service import normalize_description
 from app.models.report import Report, ReportVersion
 from tests.agent.test_actions import (  # noqa: F401  (fixtures)
@@ -342,6 +344,11 @@ def check_execute(w: Window, changes: list[dict], org_id: int, risk: str, summar
         def problems(row):
             out = [f"{f}: row {_norm(tobj.c[f], row[f])!r}, preview {v!r}"
                    for f, v in named.items() if f not in linked and _norm(tobj.c[f], row[f]) != v]
+            # A resolved FK distinguishes join rows that share all other fields.
+            for field, ref in linked.items():
+                target = matched.get(json.dumps(ref))
+                if target is not None and (row[field],) != target[1]:
+                    out.append(f"{field}: row {row[field]!r} does not link to {ref!r}")
             out += [f"{col.name}: unnamed, row {_norm(col, row[col.name])!r}, default {_default(col)!r}"
                     for col in tobj.c
                     if col.name not in named and not _insert_exempt(tobj, col, natural)
@@ -1465,6 +1472,217 @@ FORECAST_PLAN_SCENARIOS = [
 ]
 
 
+async def _attached_tag(f, a):
+    [a["tag"]] = await _ids(f, Tag(org_id=a["org"], name="Travel", name_normalized="travel"))
+    await _add(f, TransactionTag(transaction_id=a["tx"], tag_id=a["tag"]))
+
+
+async def _tag_in_use(f, a):
+    await _attached_tag(f, a)
+    await _add(f, Scenario(
+        org_id=a["org"], user_id=a["member"], name="Trip", scenario_type=ScenarioType.TRIP,
+        params_json={}, horizon_months=12, status=ScenarioStatus.DRAFT, tag_id=a["tag"],
+    ))
+
+
+async def _two_tags(f, a):
+    await _attached_tag(f, a)
+    await _add(f, Tag(org_id=a["org"], name="Food", name_normalized="food"))
+
+
+TAG_SCENARIOS = [
+    ("tag-create", _tool("tags_create", name="  New   Tag  "), _none, False),
+    ("tag-rename", _tool("tags_rename", tag_id="@tag", name="New Tag"), _attached_tag, False),
+    ("tag-delete-detaches-transactions-and-plans", _tool("tags_delete", tag_id="@tag"), _tag_in_use, False),
+    ("tag-replace-removes-attaches-and-creates", _tool(
+        "transactions_replace_tags", transaction_id="@tx",
+        tag_names=["Long Local Tag Name", " Food ", "New Tag", "new tag"]),
+     _two_tags, False),
+]
+
+
+DICTIONARY_STATES = ("absent", "seed", "below-floor", "above-floor")
+
+
+async def _dictionary_state(f, name, state, *, own_org=None):
+    count = {"below-floor": 1, "above-floor": SHARED_DICTIONARY_MIN_CONTRIBUTORS + 1}.get(state, 0)
+    if state == "absent" and own_org is None:
+        return
+    aged_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(
+        days=SHARED_DICTIONARY_MIN_ORG_AGE_DAYS + 1,
+    )
+    # When the caller already contributes, "absent" means no other org state.
+    other_orgs = await _ids(f, *(Organization(name=f"Peer {i}", created_at=aged_at) for i in range(count)))
+    contributors = other_orgs if own_org is None else [own_org, *other_orgs]
+    [dictionary_id] = await _ids(f, TagDictionary(
+        name_normalized=name, contributor_org_count=len(contributors), usage_count=len(contributors),
+        is_seed=state == "seed",
+    ))
+    await _add(f, *(TagDictionaryContributor(dictionary_tag_id=dictionary_id, contributor_org_id=org_id)
+                    for org_id in contributors))
+
+
+@pytest.mark.parametrize("sid,build,setup,auto", TAG_SCENARIOS, ids=[s[0] for s in TAG_SCENARIOS])
+@pytest.mark.parametrize("dictionary_state", DICTIONARY_STATES)
+async def test_tag_dictionary_refusal_writes_nothing(factory, w, sid, build, setup, auto, dictionary_state):
+    a = w["A"]
+    await setup(factory, a)
+    await _add(factory, OrgSetting(org_id=a["org"], key="share_tag_data", value="true"))
+    tool, args = build(a)
+    if tool in ("tags_rename", "tags_delete"):
+        await _dictionary_state(factory, "travel", dictionary_state, own_org=a["org"])
+    else:
+        await _dictionary_state(factory, "new tag", dictionary_state)
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    def check_refusal(err):
+        assert (err.code, err.detail) == (
+            "conflict", "This change would affect the shared tag dictionary. Make the change in the app.",
+        )
+
+    check_refusal(await _refused(_invoke(factory, a["member"], tool, args)))
+    async with factory() as db:
+        user = await db.get(User, a["member"])
+        ctx = registry.ToolContext(db, user, a["org"], "in_app", None)
+        spec = registry.get_tool(tool)
+        check_refusal(await _refused(spec.execute(ctx, spec.args.model_validate(args))))
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("sid,build,setup,auto", TAG_SCENARIOS, ids=[s[0] for s in TAG_SCENARIOS])
+@pytest.mark.parametrize("dictionary_state", DICTIONARY_STATES)
+async def test_tag_dictionary_state_does_not_block_local_writes(
+    factory, w, windows, sid, build, setup, auto, dictionary_state,
+):
+    a = w["A"]
+    await setup(factory, a)
+    tool, args = build(a)
+    if tool in ("tags_rename", "tags_delete"):
+        await _add(factory, OrgSetting(org_id=a["org"], key="share_tag_data", value="true"))
+        await _dictionary_state(factory, "travel", dictionary_state)
+    else:
+        await _dictionary_state(factory, "new tag", dictionary_state)
+    changes = await honest_run(factory, windows, a["member"], tool, args, a["org"])
+    assert any(change["entity"] == "tags" for change in changes)
+
+
+async def test_tag_delete_lists_detachments_once_and_points_to_app_when_too_large(factory, w, monkeypatch):
+    a = w["A"]
+    await _tag_in_use(factory, a)
+    args = {"tag_id": a["tag"]}
+    preview = await _invoke(factory, a["member"], "tags_delete", args)
+    assert preview["context"]["deleted"] == [{"entity": "tags", "id": a["tag"]}]
+    assert [c["id"] for c in preview["changes"] if c["entity"] == "transaction_tags"] == [[a["tx"], a["tag"]]]
+
+    monkeypatch.setattr(actions, "MAX_PREVIEW_BYTES", 128)
+    err = await _refused(_invoke(factory, a["member"], "tags_delete", args))
+    assert (err.code, err.detail) == ("payload_too_large", "Too many links to preview. Delete the tag in the app.")
+
+
+async def _sharing_with_travel(f, a):
+    await _two_tags(f, a)
+    await _add(f, OrgSetting(org_id=a["org"], key="share_tag_data", value="true"))
+    await _dictionary_state(f, "travel", "absent", own_org=a["org"])
+
+
+async def _unlinked_transactions(f, a):
+    await _savings(f, a)
+    [a["income_cat"]] = await _ids(f, Category(org_id=a["org"], name="Income", type=CategoryType.INCOME))
+    [a["income_tx"]] = await _ids(f, Transaction(
+        org_id=a["org"], account_id=a["savings"], category_id=a["income_cat"], description="Incoming transfer",
+        amount=Decimal("9.99"), type=TransactionType.INCOME,
+        status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START,
+    ))
+
+
+async def _linked_transactions(f, a):
+    await _unlinked_transactions(f, a)
+    async with f() as db:
+        await transaction_service.pair_existing_transactions(db, a["org"], a["tx"], a["income_tx"])
+
+
+_PAIR_TOOL = _tool("transactions_pair", expense_id="@tx", income_id="@income_tx")
+_UNPAIR_TOOL = _tool(
+    "transactions_unpair", transaction_id="@income_tx",
+    expense_fallback_category_id="@c1", income_fallback_category_id="@income_cat",
+)
+
+
+async def _match_to_pair_leg(f, a, *, bound=False):
+    [imported] = await _ids(f, Transaction(
+        org_id=a["org"], account_id=a["acct"], category_id=a["c1"], description="Matched import",
+        amount=Decimal("9.99"), type=TransactionType.EXPENSE,
+        status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START,
+        linked_transaction_id=a["tx"], reconciliation_state="matched", is_imported=True,
+        bind_prev_status=TransactionStatus.PENDING if bound else None,
+    ))
+    if bound:
+        async with f() as db:
+            (await db.get(Transaction, a["tx"])).bound_bank_tx_id = imported
+            await db.commit()
+
+
+@pytest.mark.parametrize("operation,case,code,reason", [
+    ("pair", "reconcile_target", "conflict", "reconciliation_match"),
+    ("pair", "bank_bound", "conflict", "transaction_bound"),
+    ("pair", "foreign", "not_found", None),
+    ("pair", "missing_category", "unsupported_in_v1", "no_transfer_category"),
+    ("unpair", "reconcile_target", "conflict", "reconciliation_match"),
+    ("unpair", "leg_matched", "conflict", "reconciliation_match"),
+    ("unpair", "bank_bound", "conflict", "transaction_bound"),
+    ("unpair", "one_way", "invalid_arguments", None),
+    ("unpair", "foreign", "not_found", None),
+])
+async def test_transaction_pair_refusal_writes_nothing(factory, w, operation, case, code, reason):  # noqa: F811
+    a = w["A"]
+    if operation == "unpair" and case != "one_way":
+        await _linked_transactions(factory, a)
+    else:
+        await _unlinked_transactions(factory, a)
+    tool, args = (_PAIR_TOOL if operation == "pair" else _UNPAIR_TOOL)(a)
+    if case == "reconcile_target":
+        await _match_to_pair_leg(factory, a)
+    elif operation == "pair" and case == "bank_bound":
+        await _match_to_pair_leg(factory, a, bound=True)
+    elif case == "foreign":
+        args["income_id" if operation == "pair" else "transaction_id"] = w["B"]["tx"]
+    elif case in ("one_way", "missing_category", "leg_matched", "bank_bound"):
+        async with factory() as db:
+            if case == "one_way":
+                (await db.get(Transaction, a["income_tx"])).linked_transaction_id = a["tx"]
+            elif case == "missing_category":
+                (await db.get(Category, a["transfer_cat"])).slug = "other"
+            elif case == "leg_matched":
+                (await db.get(Transaction, a["tx"])).reconciliation_state = "matched"
+            else:
+                (await db.get(Transaction, a["income_tx"])).bind_prev_status = TransactionStatus.PENDING
+            await db.commit()
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], tool, args))
+    assert err.code == code
+    if reason:
+        assert err.data == {"reason": reason}
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
+    a = w["A"]
+    await _linked_transactions(factory, a)
+    tool, args = _UNPAIR_TOOL(a)
+    staged = await _invoke(factory, a["member"], tool, args)
+    await _match_to_pair_leg(factory, a)
+    async with factory() as db:
+        before = (await _snap(await db.connection()))["transactions"]
+    err = await _refused(_confirm(factory, a["member"], staged["action_id"]))
+    assert err.code == "conflict"
+    assert err.data == {"reason": "reconciliation_match"}
+    async with factory() as db:
+        assert (await _snap(await db.connection()))["transactions"] == before
+
+
 # id, tool args builder, setup, auto
 SCENARIOS = [
     ("budget-in-app", _budget, _none, False),
@@ -1478,6 +1696,11 @@ SCENARIOS = [
     ("tx-update-dates-of-a-settled-row", _tx_dates, _none, False),
     ("money-clears-a-pending-expected-date", _tx_clear_expected, _pending, False),
     ("tx-update-one-transfer-leg", _tx_description, _transfer_leg, False),
+    ("pair-existing-transactions", _PAIR_TOOL, _unlinked_transactions, False),
+    ("pair-without-recategorizing", _tool(
+        "transactions_pair", expense_id="@tx", income_id="@income_tx", recategorize=False),
+     _unlinked_transactions, False),
+    ("unpair-existing-transactions", _UNPAIR_TOOL, _linked_transactions, False),
     *SENSITIVE_SCENARIOS,
     *RECURRING_SCENARIOS,
     *ACCOUNT_SCENARIOS,
@@ -1486,6 +1709,10 @@ SCENARIOS = [
     *PLANNING_SCENARIOS,
     *REPORT_SCENARIOS,
     *FORECAST_PLAN_SCENARIOS,
+    *TAG_SCENARIOS,
+    ("tag-rename-keeps-contribution", _tool("tags_rename", tag_id="@tag", name="TRAVEL"), _sharing_with_travel, False),
+    ("tag-replace-uses-existing-tags-in-a-sharing-org", _tool(
+        "transactions_replace_tags", transaction_id="@tx", tag_names=["Food"]), _sharing_with_travel, False),
 ]
 COVERED = {build(collections.defaultdict(int))[0] for _, build, _, _ in SCENARIOS}
 
