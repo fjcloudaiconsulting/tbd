@@ -4,7 +4,7 @@
  * The page parses `#token=...&created_user=true` from the URL
  * fragment. The token gets handed to `setAccessToken` + `refreshMe`,
  * and the `created_user` flag (when present) is stashed in
- * sessionStorage under `tbd-sso-disclosure-pending` so the
+ * sessionStorage under `SSO_DISCLOSURE_PENDING_KEY` so the
  * onboarding wizard can render the privacy disclosure step.
  *
  * Returning SSO users land without `created_user=true`, the flag
@@ -16,10 +16,8 @@
 import { render, waitFor } from "@testing-library/react";
 
 import GoogleCallbackPage from "@/app/auth/google/callback/page";
-import { GOOGLE_SSO_NONCE_KEY } from "@/lib/google-sso";
+import { GOOGLE_SSO_NONCE_KEY, SSO_DISCLOSURE_PENDING_KEY } from "@/lib/google-sso";
 
-// The literal the onboarding wizard reads (OnboardingPageBody.tsx).
-const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 const NONCE = "tab-nonce-0123456789";
 
 /** The state a tab is in after it started a Google sign-in. */
@@ -75,7 +73,8 @@ describe("GoogleCallbackPage", () => {
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/onboarding");
     });
-    expect(window.sessionStorage.getItem(SSO_DISCLOSURE_PENDING_KEY)).toBe("1");
+    // Pin the key used by existing browser sessions.
+    expect(window.sessionStorage.getItem("tbd-sso-disclosure-pending")).toBe("1");
   });
 
   it("returning SSO users (no created_user) go straight to /dashboard with no flag set", async () => {
