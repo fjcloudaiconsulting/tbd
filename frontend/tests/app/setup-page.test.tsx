@@ -1,38 +1,44 @@
-/**
- * First-user setup (INF-05): the /setup page asks for SETUP_TOKEN only when
- * /auth/status says production needs it, forwards it to register(), and on a
- * setup_token_invalid answer shows the field, focused and marked invalid.
- */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import SetupPage from "@/app/setup/page";
-import { ApiResponseError } from "@/lib/api";
+import { AuthProvider } from "@/components/auth/AuthProvider";
+import { signInWithAccessToken } from "@/lib/api";
 
-const apiFetchMock = vi.fn();
-const registerMock = vi.fn();
-const loginMock = vi.fn();
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 const pushMock = vi.fn();
+const replaceMock = vi.fn();
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  apiFetch: (...args: unknown[]) => apiFetchMock(...args),
-}));
-vi.mock("@/components/auth/AuthProvider", () => ({
-  useAuth: () => ({ needsSetup: true, loading: false, register: registerMock, login: loginMock }),
-}));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useRouter: () => ({ push: pushMock, replace: replaceMock }),
 }));
 
-function mockStatus(setupTokenRequired: boolean) {
-  apiFetchMock.mockResolvedValue({ needs_setup: true, setup_token_required: setupTokenRequired });
+function mockBackend(setupTokenRequired: boolean, registerStatus = 201) {
+  fetchMock.mockImplementation(async (input) => {
+    switch (String(input).split("/api/v1/auth/").at(-1)) {
+      case "status":
+        return Response.json({ needs_setup: true, setup_token_required: setupTokenRequired });
+      case "register":
+        return registerStatus === 201
+          ? Response.json({}, { status: 201 })
+          : Response.json(
+            { detail: { message: "The setup token is missing or wrong.", code: "setup_token_invalid" } },
+            { status: registerStatus },
+          );
+      case "login":
+        return Response.json({ access_token: "setup-test-access-token" });
+      case "me":
+        return Response.json({ id: 1, org_id: 1, email: "founder@example.com" });
+      case "refresh":
+        return Response.json({ detail: "No session" }, { status: 401 });
+      default:
+        throw new Error(`Unexpected request to ${String(input)}`);
+    }
+  });
 }
 
 async function renderPage() {
-  render(<SetupPage />);
-  await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/auth/status"));
-  // Let the status answer land inside act().
-  await act(async () => {});
+  render(<AuthProvider><SetupPage /></AuthProvider>);
+  await screen.findByRole("button", { name: /create admin account/i });
 }
 
 async function fillAndSubmit() {
@@ -45,40 +51,54 @@ async function fillAndSubmit() {
   });
 }
 
+function registerBody() {
+  const request = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/auth/register"))?.[1];
+  expect(request?.method).toBe("POST");
+  if (typeof request?.body !== "string") throw new Error("Missing register request body");
+  return JSON.parse(request.body);
+}
+
 beforeEach(() => {
-  apiFetchMock.mockReset();
-  registerMock.mockReset().mockResolvedValue(undefined);
-  loginMock.mockReset().mockResolvedValue(undefined);
+  fetchMock.mockReset();
   pushMock.mockReset();
+  replaceMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
 });
 
-describe("/setup — the bootstrap token", () => {
-  it("has no token field when the backend does not ask for one", async () => {
-    mockStatus(false);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  signInWithAccessToken(null);
+});
+
+describe("/setup", () => {
+  it("omits the token from the POST when setup does not require one", async () => {
+    mockBackend(false);
     await renderPage();
     expect(screen.queryByLabelText(/setup token/i)).toBeNull();
     await fillAndSubmit();
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/dashboard"));
-    expect(registerMock.mock.calls[0][6]).toBeUndefined();
+    expect(registerBody()).not.toHaveProperty("setup_token");
   });
 
-  it("asks for the token when required and forwards it to register()", async () => {
-    mockStatus(true);
+  it("sends the bootstrap token in the actual register POST", async () => {
+    mockBackend(true);
     await renderPage();
-    const field = screen.getByLabelText(/setup token/i);
+    const field = await screen.findByLabelText(/setup token/i);
     expect(field).toBeRequired();
     expect(field).toHaveAccessibleDescription(/SETUP_TOKEN value set on the server/i);
     fireEvent.change(field, { target: { value: "operator-token" } });
     await fillAndSubmit();
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/dashboard"));
-    expect(registerMock.mock.calls[0][6]).toBe("operator-token");
+    expect(registerBody()).toEqual({
+      username: "founder",
+      email: "founder@example.com",
+      password: "founder-pass-1",
+      setup_token: "operator-token",
+    });
   });
 
-  it("on setup_token_invalid shows the field, focused, invalid and described by the error", async () => {
-    mockStatus(false);
-    registerMock.mockRejectedValue(
-      new ApiResponseError(403, "The setup token is missing or wrong.", "setup_token_invalid"),
-    );
+  it("focuses and marks the token field invalid when the server refuses setup", async () => {
+    mockBackend(false, 403);
     await renderPage();
     await fillAndSubmit();
 
@@ -87,6 +107,6 @@ describe("/setup — the bootstrap token", () => {
     await waitFor(() => expect(field).toHaveFocus());
     expect(field).toHaveAttribute("aria-invalid", "true");
     expect(field).toHaveAccessibleDescription(/setup token is missing or wrong/i);
-    expect(loginMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/auth/login"))).toBe(false);
   });
 });

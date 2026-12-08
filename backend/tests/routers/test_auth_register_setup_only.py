@@ -27,7 +27,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -53,7 +53,7 @@ from app.security import hash_password
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
+        connect_args={"check_same_thread": False, "autocommit": False},
         poolclass=StaticPool,
     )
     async with engine.begin() as conn:
@@ -217,14 +217,38 @@ async def test_register_after_setup_is_refused_the_same_way_for_every_body(
     sent: list[Any] = []
     monkeypatch.setattr(auth_module, "send_verification_email", lambda *a: sent.append(a))
 
-    app = _make_app(session_factory)
-    with TestClient(app) as client:
-        answers = [
-            client.post(REGISTER, json=_body(username="newuser", email="new@example.com")),
-            client.post(REGISTER, json=_body(username="newuser", email="Seed@Example.com")),
-            client.post(REGISTER, json=_body(username="seed", email="other@example.com")),
-        ]
+    def unexpected_bootstrap_lock(*args, **kwargs):
+        pytest.fail("An installed system should never acquire the setup lock")
 
+    monkeypatch.setattr(auth_module, "_bootstrap_lock", unexpected_bootstrap_lock)
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append((statement, parameters))
+
+    engine = session_factory.kw["bind"].sync_engine
+    app = _make_app(session_factory)
+    bodies = [
+        _body(username="newuser", email="new@example.com"),
+        _body(username="newuser", email="Seed@Example.com"),
+        _body(username="seed", email="other@example.com"),
+    ]
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        with TestClient(app) as client:
+            answers = []
+            reads = []
+            for body in bodies:
+                statements.clear()
+                answers.append(client.post(REGISTER, json=body))
+                reads.append(statements.copy())
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert reads[0] == reads[1] == reads[2]
+    [(statement, parameters)] = reads[0]
+    assert "count(*)" in statement.lower() and "from users" in statement.lower()
+    assert not parameters
     for res in answers:
         assert res.status_code == 403, res.text
         assert res.json() == {
@@ -458,7 +482,7 @@ async def test_the_first_user_check_and_commit_run_under_the_bootstrap_lock(
     @asynccontextmanager
     async def _lock(db):
         events.append("acquire")
-        yield
+        yield db
         events.append(f"release users={await _count_users(session_factory)}")
 
     monkeypatch.setattr(auth_module, "_is_first_user_setup", _count)
@@ -468,14 +492,34 @@ async def test_the_first_user_check_and_commit_run_under_the_bootstrap_lock(
     with TestClient(app) as client:
         res = client.post(REGISTER, json=_body())
     assert res.status_code == 201, res.text
-    assert events == ["acquire", "count", "release users=1"]
+    assert events == ["count", "acquire", "count", "release users=1"]
 
 
 @pytest.mark.asyncio
 async def test_the_bootstrap_lock_is_a_no_op_off_mysql(session_factory) -> None:
     async with session_factory() as db:
-        async with auth_module._bootstrap_lock(db):
-            pass
+        async with auth_module._bootstrap_lock(db) as locked_db:
+            assert locked_db is db
+
+
+@pytest.mark.asyncio
+async def test_trial_failure_rolls_back_first_user_and_organization(session_factory, monkeypatch):
+    # With no active plan, the real trial-creation step fails.
+    monkeypatch.setattr(auth_module, "send_verification_email", lambda *args: None)
+    app = _make_app(session_factory)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        failed = client.post(REGISTER, json=_body())
+        assert failed.status_code == 500
+        assert await _count_users(session_factory) == 0
+        async with session_factory() as db:
+            assert await db.scalar(select(func.count()).select_from(Organization)) == 0
+        assert await _all_audit_rows(session_factory) == []
+
+        await _seed_default_plan(session_factory)
+        retried = client.post(REGISTER, json=_body())
+
+    assert retried.status_code == 201, retried.text
+    assert await _count_users(session_factory) == 1
 
 
 def test_the_token_compare_is_constant_time() -> None:

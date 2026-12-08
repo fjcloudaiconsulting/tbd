@@ -21,6 +21,7 @@ and a real returning-user callback.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
@@ -599,3 +600,33 @@ async def test_tbd365_deactivated_superadmin_does_not_rearm_the_bootstrap(
         "a soft-deleted superadmin re-armed the bootstrap and a public Google "
         "sign-in received the platform flag"
     )
+
+
+@pytest.mark.asyncio
+async def test_google_cold_setup_checks_and_commits_under_the_bootstrap_lock(
+    session_factory, google_config, monkeypatch
+):
+    monkeypatch.setattr(app_settings, "app_env", "development")
+    await _seed_default_plan(session_factory)
+    _patch_httpx(monkeypatch, userinfo_email="founder@example.com")
+    events = []
+    check_setup = auth_module._is_first_user_setup
+
+    async def count(db):
+        events.append("count")
+        return await check_setup(db)
+
+    @asynccontextmanager
+    async def lock(db):
+        events.append("acquire")
+        yield db
+        events.append(("release", await _counts(session_factory)))
+
+    monkeypatch.setattr(auth_module, "_is_first_user_setup", count)
+    monkeypatch.setattr(auth_module, "_bootstrap_lock", lock)
+    with TestClient(_make_app(session_factory)) as client:
+        response = _drive_callback(client)
+
+    assert response.status_code == 302
+    assert "created_user=true" in response.headers["location"]
+    assert events == ["count", "acquire", "count", ("release", (1, 1))]

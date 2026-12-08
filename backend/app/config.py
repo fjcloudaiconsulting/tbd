@@ -602,6 +602,8 @@ class Settings(BaseSettings):
                 raise ValueError("SETUP_TOKEN must not start or end with whitespace")
             if len(token) < 32:
                 raise ValueError("SETUP_TOKEN must be at least 32 characters")
+            if len(token) > 256:
+                raise ValueError("SETUP_TOKEN must be at most 256 characters")
         return self
 
     @model_validator(mode="after")

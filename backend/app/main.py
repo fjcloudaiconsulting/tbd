@@ -606,7 +606,7 @@ async def request_validation_handler(request, exc: RequestValidationError):
     any 4xx response log capture). Preserves the standard
     `{detail: [...]}` shape — only `detail[i].input` is sanitized.
 
-    Two shapes get redacted:
+    Raw or scalar inputs on auth routes are omitted. Other inputs are redacted:
       1. Body-level errors with `input` = the full submitted dict —
          walked recursively, sensitive keys' values replaced.
       2. Field-level errors with `input` = the scalar value of the
@@ -620,20 +620,24 @@ async def request_validation_handler(request, exc: RequestValidationError):
         for e in errors
     })
     route = request.scope.get("route")
+    route_path = getattr(route, "path", None)
+    is_auth_route = route_path is not None and route_path.startswith(f"{auth.router.prefix}/")
     logger.info(
         "http.validation_error",
         extra={
             "count": len(errors),
             "fields": fields,
             "method": request.method,
-            "route": getattr(route, "path", None),
+            "route": route_path,
         },
     )
     redacted_errors = []
-    for err in exc.errors():
+    for err in errors:
         new_err = dict(err)
         if "input" in new_err:
-            if _loc_targets_sensitive_field(new_err.get("loc")):
+            if is_auth_route and not isinstance(new_err["input"], dict):
+                new_err.pop("input")
+            elif _loc_targets_sensitive_field(new_err.get("loc")):
                 new_err["input"] = _REDACTED
             else:
                 new_err["input"] = _redact_sensitive(new_err["input"])

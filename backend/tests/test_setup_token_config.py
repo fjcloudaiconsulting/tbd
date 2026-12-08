@@ -19,8 +19,15 @@ def test_defaults_to_unset() -> None:
     assert _settings().setup_token == ""
 
 
-def test_thirty_two_characters_accepted() -> None:
-    assert _settings(setup_token=_VALID_TOKEN).setup_token == _VALID_TOKEN
+@pytest.mark.parametrize("length", [32, 256])
+def test_supported_token_length_accepted(length: int) -> None:
+    token = "a" * length
+    assert _settings(setup_token=token).setup_token == token
+
+
+def test_too_long_rejected() -> None:
+    with pytest.raises(ValidationError, match="SETUP_TOKEN must be at most 256 characters"):
+        _settings(setup_token="a" * 257)
 
 
 def test_too_short_rejected() -> None:
