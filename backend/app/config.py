@@ -37,6 +37,7 @@ SECRET_FIELDS = (
     "mailgun_webhook_signing_key",
     "google_client_secret",
     "platform_ai_openrouter_api_key",
+    "setup_token",
 )
 # Secret values committed to this public repository for dev, CI and tests. Anyone can read them,
 # so production refuses them. tests/test_public_secret_defaults.py scans docker-compose*.yml,
@@ -270,8 +271,13 @@ class Settings(BaseSettings):
     default_plan_slug: str = "pro"  # "pro" during beta, "free" when billing goes live
     trial_duration_days: int = 14
 
+    # INF-05: the first-user bootstrap secret. With no user yet and any APP_ENV
+    # but development or test, ``POST /auth/register`` (the /setup page) must
+    # carry it, and an empty value refuses setup outright.
+    setup_token: str = ""
+
     # CAPTCHA (registration bot gate)
-    # When ``captcha_required`` is True the ``/api/v1/auth/register`` handler
+    # When ``captcha_required`` is True the ``/api/v1/auth/signup/start`` handler
     # calls ``app.captcha.verify_captcha`` BEFORE any DB work or email send,
     # and refuses registration on any non-OK result (rejection, timeout,
     # mismatch). When False the verify call short-circuits to ok=disabled and
@@ -301,7 +307,7 @@ class Settings(BaseSettings):
     # verified against a real drip-feed server on the Google OAuth
     # exchange and TBD-266 closed on the Mailgun sends. This site is
     # worse than either: the verify is inline on the synchronous, public,
-    # pre-auth ``POST /api/v1/auth/register``, so an unbounded call parks
+    # pre-auth ``POST /api/v1/auth/signup/start``, so an unbounded call parks
     # a worker per registration attempt on an unauthenticated endpoint.
     #
     # A *setting* rather than the module constant TBD-179 and TBD-266
@@ -583,6 +589,19 @@ class Settings(BaseSettings):
                 "defeats the decoupling. Generate a distinct secret via: "
                 "python -c 'import secrets; print(secrets.token_urlsafe(64))'"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_setup_token(self) -> "Settings":
+        # Printable ASCII keeps the browser input limit and API length in sync.
+        token = self.setup_token
+        if token:
+            if any(not "!" <= char <= "~" for char in token):
+                raise ValueError("SETUP_TOKEN must contain only printable ASCII characters without whitespace")
+            if len(token) < 32:
+                raise ValueError("SETUP_TOKEN must be at least 32 characters")
+            if len(token) > 256:
+                raise ValueError("SETUP_TOKEN must be at most 256 characters")
         return self
 
     @model_validator(mode="after")
