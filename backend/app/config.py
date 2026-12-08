@@ -593,13 +593,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_setup_token(self) -> "Settings":
-        # INF-05. Optional (empty refuses setup outside dev and test), but a set
-        # value must be strong and exactly what the operator will type: a
-        # stray newline from a secret file would make setup unreachable.
+        # Printable ASCII keeps the browser input limit and API length in sync.
         token = self.setup_token
         if token:
-            if token != token.strip():
-                raise ValueError("SETUP_TOKEN must not start or end with whitespace")
+            if any(not "!" <= char <= "~" for char in token):
+                raise ValueError("SETUP_TOKEN must contain only printable ASCII characters without whitespace")
             if len(token) < 32:
                 raise ValueError("SETUP_TOKEN must be at least 32 characters")
             if len(token) > 256:

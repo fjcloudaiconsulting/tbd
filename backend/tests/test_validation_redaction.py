@@ -163,6 +163,31 @@ def test_auth_validation_omits_unstructured_input(client: TestClient, body_forma
     assert all("input" not in err for err in response.json()["detail"])
 
 
+@pytest.mark.parametrize(
+    "token",
+    ["\U00010000" * 129, "synthetic-setup token", "a" * 257],
+    ids=["non-ascii", "internal-space", "too-long"],
+)
+def test_register_schema_rejects_invalid_setup_tokens_without_echo(client: TestClient, token: str):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"username": "founder", "email": "founder@example.com", "password": "founder-pass", "setup_token": token},
+    )
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    assert error["loc"] == ["body", "setup_token"]
+    assert "input" not in error
+    assert token not in response.text
+
+
+def test_register_schema_accepts_maximum_printable_setup_token(client: TestClient):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"username": "founder", "email": "founder@example.com", "password": "founder-pass", "setup_token": "!~" * 128},
+    )
+    assert response.status_code == 200
+
+
 # ── unit: _loc_targets_sensitive_field ─────────────────────────────────────
 
 

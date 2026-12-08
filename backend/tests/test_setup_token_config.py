@@ -21,7 +21,7 @@ def test_defaults_to_unset() -> None:
 
 @pytest.mark.parametrize("length", [32, 256])
 def test_supported_token_length_accepted(length: int) -> None:
-    token = "a" * length
+    token = "!~" * (length // 2)
     assert _settings(setup_token=token).setup_token == token
 
 
@@ -35,7 +35,12 @@ def test_too_short_rejected() -> None:
         _settings(setup_token="a" * 31)
 
 
-@pytest.mark.parametrize("token", [f" {_VALID_TOKEN}", f"{_VALID_TOKEN}\n", f"\t{_VALID_TOKEN} "])
-def test_surrounding_whitespace_rejected(token: str) -> None:
-    with pytest.raises(ValidationError, match="must not start or end with whitespace"):
+@pytest.mark.parametrize(
+    "token",
+    [f" {_VALID_TOKEN}", f"{_VALID_TOKEN}\n", f"{_VALID_TOKEN} x", "\U00010000" * 129, f"{_VALID_TOKEN}\x7f"],
+    ids=["leading-space", "trailing-newline", "internal-space", "non-ascii", "delete"],
+)
+def test_non_printable_or_non_ascii_token_rejected(token: str) -> None:
+    with pytest.raises(ValidationError, match="SETUP_TOKEN must contain only printable ASCII characters") as exc:
         _settings(setup_token=token)
+    assert token not in exc.value.errors()[0]["msg"]

@@ -32,7 +32,7 @@ class RegisterRequest(BaseModel):
     org_name: str | None = Field(default=None, max_length=200)
     # INF-05: the operator's SETUP_TOKEN, required in production. Treated as
     # sensitive by ``main.py`` 422 redaction (`_SENSITIVE_FIELD_NAMES`).
-    setup_token: str | None = Field(default=None, max_length=256)
+    setup_token: str | None = Field(default=None, max_length=256, pattern=r"^[!-~]*$")
 
     # BE-06: names reach other people's inboxes (see schemas/display_name.py).
     _check_names = field_validator("first_name", "last_name")(check_display_name)
