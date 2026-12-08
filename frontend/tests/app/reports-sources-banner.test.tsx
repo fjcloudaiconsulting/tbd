@@ -81,6 +81,7 @@ vi.mock("@/components/auth/AuthProvider", async () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/reports/new",
+  useParams: () => ({ id: "10" }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -184,7 +185,7 @@ describe("report canvas — data-source catalog banner", () => {
   // invisible in the other.
   it("mirrors the banner on the saved-report canvas", async () => {
     sourcesMode = "reject";
-    renderWithSWR(<ReportEditorPage params={{ id: "10" }} />);
+    renderWithSWR(<ReportEditorPage />);
     const banner = await screen.findByRole("alert");
     expect(banner).toHaveTextContent(BANNER);
     expect(banner).toHaveAttribute(
@@ -195,7 +196,7 @@ describe("report canvas — data-source catalog banner", () => {
   });
 
   it("shows NO banner on the saved-report canvas when the catalog loads", async () => {
-    renderWithSWR(<ReportEditorPage params={{ id: "10" }} />);
+    renderWithSWR(<ReportEditorPage />);
     await screen.findByTestId("report-editor");
     await waitFor(() =>
       expect(screen.queryByTestId("report-sources-unavailable")).toBeNull(),

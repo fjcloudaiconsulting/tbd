@@ -15,11 +15,11 @@
  */
 import { render, waitFor } from "@testing-library/react";
 
-import GoogleCallbackPage, {
-  SSO_DISCLOSURE_PENDING_KEY,
-} from "@/app/auth/google/callback/page";
+import GoogleCallbackPage from "@/app/auth/google/callback/page";
 import { GOOGLE_SSO_NONCE_KEY } from "@/lib/google-sso";
 
+// The literal the onboarding wizard reads (OnboardingPageBody.tsx).
+const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 const NONCE = "tab-nonce-0123456789";
 
 /** The state a tab is in after it started a Google sign-in. */
