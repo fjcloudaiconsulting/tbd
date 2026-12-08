@@ -21,8 +21,9 @@ exploit detail into public issues, PRs or commit messages.
 ## Current state
 
 - **2026-12-08 (latest):**
-  - **Merged:** stored scheduler failure message cleanup ([#1169](https://github.com/fjcloudaiconsulting/tbd/pull/1169), TBD-822).
-    The dependency table records the five dependency PRs merged today.
+  - **Merged** the stored scheduler failure message cleanup
+    ([#1169](https://github.com/fjcloudaiconsulting/tbd/pull/1169), TBD-822)
+    as `2d12a287`. The dependency table records the 13 dependency PRs merged today.
   - **Dependabot:** 0 open alerts after [#1178](https://github.com/fjcloudaiconsulting/tbd/pull/1178) (TBD-831).
   - **INF-05 is Fixed.** [#1095](https://github.com/fjcloudaiconsulting/tbd/pull/1095)
     merged the first-user bootstrap token (TBD-654 PR 3). The account purge
@@ -197,6 +198,14 @@ Dependency PRs handled in the same pass:
 | [#1176](https://github.com/fjcloudaiconsulting/tbd/pull/1176) | Renovate backend framework update | Merged 2026-12-08 as `905f96eb` |
 | [#1175](https://github.com/fjcloudaiconsulting/tbd/pull/1175) | Renovate charting dependency update | Merged 2026-12-08 as `29c83ccc` |
 | [#1178](https://github.com/fjcloudaiconsulting/tbd/pull/1178) | Frontend dependency advisory fixes (TBD-831) | Merged 2026-12-08 as `e1925a79` |
+| [#1180](https://github.com/fjcloudaiconsulting/tbd/pull/1180) | Renovate setup-node update to 7.2.0 | Merged 2026-12-08 as `45d2d57d` |
+| [#1181](https://github.com/fjcloudaiconsulting/tbd/pull/1181) | Renovate uvicorn update to 0.56.0 | Merged 2026-12-08 as `bb18578f` |
+| [#1182](https://github.com/fjcloudaiconsulting/tbd/pull/1182) | Renovate OpenTelemetry update to 1.46.1 | Merged 2026-12-08 as `a7566169` |
+| [#1183](https://github.com/fjcloudaiconsulting/tbd/pull/1183) | Renovate Python non-major updates | Merged 2026-12-08 as `a430b69c` |
+| [#1184](https://github.com/fjcloudaiconsulting/tbd/pull/1184) | Renovate jest-dom update to v8 | Merged 2026-12-08 as `0fa74650` |
+| [#1185](https://github.com/fjcloudaiconsulting/tbd/pull/1185) | Renovate cryptography update to v51 | Merged 2026-12-08 as `a23f0134` |
+| [#1186](https://github.com/fjcloudaiconsulting/tbd/pull/1186) | Renovate glob update to v15 | Merged 2026-12-08 as `d0d88f76` |
+| [#1195](https://github.com/fjcloudaiconsulting/tbd/pull/1195) | npm non-major updates with a Vitest compatibility fix (TBD-837), superseding #1179 | Merged 2026-12-08 as `593409ea` |
 
 ## Follow-up PRs
 
@@ -373,7 +382,11 @@ Newest first. Add your entry at the top; keep entries short and public-safe.
 - **Did:** Verified today's merges and open PRs in GitHub and confirmed zero open
   Dependabot alerts after #1178. Confirmed #1095 merged as `9d778b17`.
 - **Other merges** covered migration CI (#1187), logging test reliability (#1190),
-  frontend build types (#1191), and the CI route-type check (#1194).
+  frontend build types (#1191), the shared SSO disclosure key
+  ([#1192](https://github.com/fjcloudaiconsulting/tbd/pull/1192), TBD-835,
+  `9b9bcba9`), and the CI route-type check (#1194).
+- **Open** [#1196](https://github.com/fjcloudaiconsulting/tbd/pull/1196)
+  (TBD-838) makes the budgets layout test deterministic.
 - **Changed here:** Updated current state, the PR tables, and the INF-05 and
   INF-15 rows. Reconciled the counts with the findings table and recorded the
   outstanding TBD-654 follow-ups.
