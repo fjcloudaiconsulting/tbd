@@ -31,7 +31,7 @@ app = [
     "slowapi==0.1.10",
     "pyotp==2.12.1",
     "qrcode[pil]==8.2",
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     "ofxtools~=1.1.1",
     # INFRA-105: own spans (app/tracing.py) and the MeterProvider FastAPI's native HTTP
     # metrics record on. Same pins as Ziftbook; no contrib instrumentation packages.
@@ -62,7 +62,7 @@ mcp = [
     "python-dateutil==4.0.0",
     "httpx==0.28.1",
     "slowapi==0.1.10",
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     # INFRA-105: app.logs and the request middleware read the current span; TBD-649: mcp_main calls
     # tracing.configure, which exports tbd.process.up. Same pins as `app`.
     "opentelemetry-api==1.45.2",
