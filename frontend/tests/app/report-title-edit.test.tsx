@@ -65,6 +65,7 @@ const stableRouter = { push: pushMock, replace: replaceMock };
 vi.mock("next/navigation", () => ({
   useRouter: () => stableRouter,
   usePathname: () => "/reports/10",
+  useParams: () => ({ id: "10" }),
 }));
 
 import ReportEditorPage from "@/app/reports/[id]/page";
@@ -104,10 +105,6 @@ function mockUser(reportsOn = true) {
     logout: vi.fn(),
     refreshMe: vi.fn(),
   });
-}
-
-function makeParams(id = "10") {
-  return { id };
 }
 
 const EMPTY_REPORT = {
@@ -173,7 +170,7 @@ describe("ReportEditorPage — inline title edit", () => {
       updated_at: "2026-05-22T11:00:00",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     const input = screen.getByLabelText("Report title") as HTMLInputElement;
@@ -203,7 +200,7 @@ describe("ReportEditorPage — inline title edit", () => {
       name: "Via enter",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     const input = screen.getByLabelText("Report title");
@@ -219,7 +216,7 @@ describe("ReportEditorPage — inline title edit", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(EMPTY_REPORT as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     const input = screen.getByLabelText("Report title");
@@ -232,7 +229,7 @@ describe("ReportEditorPage — inline title edit", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(EMPTY_REPORT as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     const input = screen.getByLabelText("Report title") as HTMLInputElement;
@@ -252,7 +249,7 @@ describe("ReportEditorPage — inline title edit", () => {
     // Report with a widget → owner opens in VIEW mode.
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     // View mode: no editable title input.

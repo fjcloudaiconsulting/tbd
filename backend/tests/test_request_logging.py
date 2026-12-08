@@ -135,10 +135,11 @@ async def test_f10_a_second_request_does_not_inherit_the_first_users_context(
 async def test_f11_one_access_line_with_the_template_and_the_span_ids(
     real_app, bearer, log_lines, spans
 ):
+    # The string path parameter keeps the marker distinct from generated hex IDs.
+    path_marker = "zq-matched-path-marker"
     async with client_for(real_app) as client:
-        response = await client.patch(
-            "/api/v1/tags/987654?code=SECRET",
-            json={"name": "x"},
+        response = await client.delete(
+            f"/api/v1/settings/{path_marker}?code=SECRET",
             headers={"Authorization": bearer["Authorization"]},
         )
 
@@ -146,22 +147,23 @@ async def test_f11_one_access_line_with_the_template_and_the_span_ids(
     (line,) = access(lines)
     server = next(s for s in spans() if s.kind == SpanKind.SERVER)
     assert response.status_code == line["status"] == 404
-    assert (line["msg"], line["level"], line["method"]) == ("request", "INFO", "PATCH")
-    assert line["route"] == "/api/v1/tags/{tag_id}"
+    assert (line["msg"], line["level"], line["method"]) == ("request", "INFO", "DELETE")
+    assert line["route"] == "/api/v1/settings/{key}"
     assert isinstance(line["duration_ms"], (int, float))
     assert line["trace_id"] == format(server.context.trace_id, "032x")
     assert line["span_id"] == format(server.context.span_id, "016x")
     text = "\n".join(str(line) for line in lines)
-    assert "987654" not in text and "SECRET" not in text and CLIENT_IP not in text
+    assert path_marker not in text and "SECRET" not in text and CLIENT_IP not in text
 
 
 async def test_f11_an_unmatched_request_has_no_route(real_app, log_lines):
+    path_marker = "zq-unmatched-path-marker"
     async with client_for(real_app) as client:
-        await client.get("/no/such/thing/1234")
+        await client.get(f"/no/such/thing/{path_marker}")
 
     (line,) = access(log_lines())
     assert line["status"] == 404 and "route" not in line
-    assert "1234" not in str(line)
+    assert path_marker not in str(line)
 
 
 async def test_f11_the_health_probes_are_debug_only_and_nothing_else_under_health_is(

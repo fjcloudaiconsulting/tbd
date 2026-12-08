@@ -544,26 +544,10 @@ jobs:
     # ⚠ Do not delete this job. The block above already explains why it is the
     # only real-MySQL coverage in CI; the live production auth bypass it exists
     # to catch was TBD-322.
-    #
-    # 8.0 was dropped from the matrix on 2026-08-20 (TBD-415): production cut
-    # over to 8.4.11 on 2026-08-19 (TBD-360), and dev and CI are both mysql:8.4,
-    # so the 8.0 leg covered an engine nothing runs.
-    #
-    # ⚠ The matrix SHAPE is kept deliberately even at one entry, so the job name
-    # stays `Backend Migrations` and the per-leg names keep their `(8.4)` suffix.
-    # Collapsing to a plain job renames the check-runs.
-    #
-    # ⚠ Dropping the leg buys ZERO wall-clock. This job runs ~55s in parallel and
-    # finishes minutes before the critical path; it was never on it. The saving
-    # is runner-seconds on a public repo where they are free. This change is for
-    # correctness — testing an engine nothing runs — and nothing else.
-    strategy:
-      fail-fast: false
-      matrix:
-        mysql: ["8.4"]
     services:
       mysql:
-        image: mirror.gcr.io/library/mysql:${{ matrix.mysql }}
+        # Use the same Renovate-managed pin as docker-compose.yml.
+        image: mirror.gcr.io/library/mysql:8.4@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
         env:
           MYSQL_ROOT_PASSWORD: ci_root_secret
           MYSQL_DATABASE: pfv2
@@ -746,6 +730,19 @@ jobs:
           echo "----- uvicorn log -----"
           cat /tmp/uvicorn.log
           exit 1
+
+      # The test shadows audit_events with a connection-local temporary table.
+      - name: Run the revision 106 audit scrub test against MySQL
+        working-directory: backend
+        env:
+          SCHEDULER_AUDIT_MYSQL_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m pytest 'tests/migrations/test_106_scheduler_audit_error_scrub.py::test_scrub_scheduler_failures[mysql]' -v -rs -p no:cacheprovider -p no:xdist | tee /tmp/scheduler-audit-scrub.log
+          if grep -q '^SKIPPED' /tmp/scheduler-audit-scrub.log; then
+            echo "the revision 106 MySQL test did not run"
+            exit 1
+          fi
 
       # INFRA-129. Migration 087 converges prod's and a fresh database's DDL on
       # audit_events, roles, notifications and categories. Runs 087's own
@@ -1033,6 +1030,11 @@ jobs:
       - name: Type-check frontend
         working-directory: frontend
         run: pnpm exec tsc --noEmit
+
+      # Webpack checks for unsupported page exports that next typegen allows.
+      - name: Build frontend with webpack
+        working-directory: frontend
+        run: pnpm exec next build --webpack
 
       - name: Build frontend
         working-directory: frontend

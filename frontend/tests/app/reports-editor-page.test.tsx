@@ -65,6 +65,7 @@ const stableRouter = { push: pushMock, replace: replaceMock };
 vi.mock("next/navigation", () => ({
   useRouter: () => stableRouter,
   usePathname: () => "/reports/10",
+  useParams: () => ({ id: "10" }),
 }));
 
 import ReportEditorPage from "@/app/reports/[id]/page";
@@ -127,12 +128,6 @@ function mockUser(reportsOn = true) {
   });
 }
 
-function makeParams(id = "10") {
-  // The editor page accepts either a Promise (production / Next 15
-  // routing) or a plain object (test harness). We pass the plain
-  // object so the page doesn't suspend on ``use()``.
-  return { id };
-}
 
 describe("ReportEditorPage", () => {
   const getReportMock = vi.mocked(reportsApi.getReport);
@@ -181,7 +176,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // The editor renders inside AppShell so users keep the
@@ -224,7 +219,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     fireEvent.click(screen.getByTestId("report-editor-add-widget"));
@@ -271,7 +266,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:01",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // Make the report dirty by adding a widget.
@@ -329,7 +324,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await waitFor(() => expect(runQueryMock).toHaveBeenCalled());
     const lastCall = runQueryMock.mock.calls[runQueryMock.mock.calls.length - 1];
@@ -378,7 +373,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     // Report has widgets → opens in view mode. Enter edit mode so the
     // editor popover can mount on widget selection.
@@ -418,7 +413,7 @@ describe("ReportEditorPage", () => {
     });
     deleteReportMock.mockResolvedValue(undefined);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     fireEvent.click(screen.getByTestId("report-editor-delete"));
@@ -447,7 +442,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // Make a dirty change.
@@ -511,7 +506,7 @@ describe("ReportEditorPage", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     // View-mode toolbar.
@@ -530,7 +525,7 @@ describe("ReportEditorPage", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     fireEvent.click(screen.getByTestId("report-editor-toggle-edit"));
@@ -560,7 +555,7 @@ describe("ReportEditorPage", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     // Enter edit.
@@ -596,7 +591,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // Edit mode: Add widget present, toggle reads "Done".
@@ -628,7 +623,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:05",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     fireEvent.click(screen.getByTestId("report-editor-history"));
@@ -673,7 +668,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T11:00:00",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     const toggle = screen.getByTestId("report-editor-visibility-toggle");
@@ -705,7 +700,7 @@ describe("ReportEditorPage", () => {
       visibility: "org",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     // No enabled toggle for a non-editor.
@@ -723,7 +718,7 @@ describe("ReportEditorPage", () => {
       visibility: "org",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     // The Edit/Done toggle is owner-only.
@@ -746,7 +741,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor-empty");
     // Owner-only CTA must not render for a view-only user; the backend
@@ -768,7 +763,7 @@ describe("ReportEditorPage", () => {
       id: 77,
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     fireEvent.click(screen.getByTestId("report-editor-duplicate"));
@@ -810,7 +805,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:01",
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     fireEvent.click(screen.getByTestId("report-editor-add-widget"));
@@ -876,7 +871,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:01",
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // Build a change so Save is enabled.
@@ -953,7 +948,7 @@ describe("ReportEditorPage", () => {
       },
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("report-editor");
     // Read-only stack renders (NOT the grid Canvas).
@@ -1030,7 +1025,7 @@ describe("ReportEditorPage", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
 
@@ -1058,7 +1053,7 @@ describe("ReportEditorPage", () => {
       id: 10,
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await waitFor(() =>
       expect(replaceMock).toHaveBeenCalledWith("/dashboard"),
@@ -1074,7 +1069,7 @@ describe("ReportEditorPage", () => {
       meta: { row_count: 0, truncated: false, query_ms: 1 },
     });
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await waitFor(() => expect(getReportMock).toHaveBeenCalled());
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");
@@ -1084,7 +1079,7 @@ describe("ReportEditorPage", () => {
     mockUser(true);
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     // Report has a widget → opens in view mode; enter edit mode.
     await screen.findByTestId("kpi-widget");
@@ -1142,7 +1137,7 @@ describe("ReportEditorPage", () => {
       },
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     // View mode opens for a report with widgets; enter edit mode so the
     // chip's real handler is wired (view mode passes a no-op).
@@ -1190,7 +1185,7 @@ describe("ReportEditorPage", () => {
       },
     } as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     await screen.findByTestId("kpi-widget");
     fireEvent.click(screen.getByTestId("report-editor-toggle-edit"));
@@ -1224,7 +1219,7 @@ describe("ReportEditorPage", () => {
     getReportMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
     saveLayoutMock.mockResolvedValue(REPORT_WITH_WIDGET as never);
 
-    renderWithSWR(<ReportEditorPage params={makeParams()} />);
+    renderWithSWR(<ReportEditorPage />);
 
     // Report has a widget → opens in view mode; enter edit mode and select.
     await screen.findByTestId("kpi-widget");
