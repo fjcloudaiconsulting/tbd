@@ -563,7 +563,8 @@ jobs:
         mysql: ["8.4"]
     services:
       mysql:
-        image: mirror.gcr.io/library/mysql:${{ matrix.mysql }}
+        # Use the same Renovate-managed pin as docker-compose.yml.
+        image: mirror.gcr.io/library/mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
         env:
           MYSQL_ROOT_PASSWORD: ci_root_secret
           MYSQL_DATABASE: pfv2
@@ -746,6 +747,19 @@ jobs:
           echo "----- uvicorn log -----"
           cat /tmp/uvicorn.log
           exit 1
+
+      # The test shadows audit_events with a connection-local temporary table.
+      - name: Run the revision 106 audit scrub test against MySQL
+        working-directory: backend
+        env:
+          SCHEDULER_AUDIT_MYSQL_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m pytest 'tests/migrations/test_106_scheduler_audit_error_scrub.py::test_scrub_scheduler_failures[mysql]' -v -rs -p no:cacheprovider -p no:xdist | tee /tmp/scheduler-audit-scrub.log
+          if grep -q '^SKIPPED' /tmp/scheduler-audit-scrub.log; then
+            echo "the revision 106 MySQL test did not run"
+            exit 1
+          fi
 
       # INFRA-129. Migration 087 converges prod's and a fresh database's DDL on
       # audit_events, roles, notifications and categories. Runs 087's own
