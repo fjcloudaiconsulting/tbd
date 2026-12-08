@@ -14,6 +14,7 @@ import type { User } from "@/lib/types";
 
 import OnboardingPageBody from "@/components/onboarding/OnboardingPageBody";
 import { apiFetch, ApiResponseError } from "@/lib/api";
+import { SSO_DISCLOSURE_PENDING_KEY } from "@/lib/google-sso";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 vi.mock("@/lib/api", async () => {
@@ -288,7 +289,7 @@ describe("OnboardingPageBody", () => {
   describe("first-run SSO disclosure step", () => {
     it("shows the disclosure step when the sso-disclosure-pending flag is set", () => {
       setupAuth(makeUser());
-      window.sessionStorage.setItem("tbd-sso-disclosure-pending", "1");
+      window.sessionStorage.setItem(SSO_DISCLOSURE_PENDING_KEY, "1");
       render(<OnboardingPageBody />);
       expect(
         screen.getByTestId("onboarding-sso-disclosure"),
@@ -300,7 +301,7 @@ describe("OnboardingPageBody", () => {
 
     it("the disclosure copy names each promise the spec requires", () => {
       setupAuth(makeUser());
-      window.sessionStorage.setItem("tbd-sso-disclosure-pending", "1");
+      window.sessionStorage.setItem(SSO_DISCLOSURE_PENDING_KEY, "1");
       render(<OnboardingPageBody />);
       // What Google shares
       expect(screen.getByText(/Your name\./)).toBeInTheDocument();
@@ -333,7 +334,7 @@ describe("OnboardingPageBody", () => {
 
     it("Continue clears the flag and advances into the standard onboarding wizard", async () => {
       setupAuth(makeUser());
-      window.sessionStorage.setItem("tbd-sso-disclosure-pending", "1");
+      window.sessionStorage.setItem(SSO_DISCLOSURE_PENDING_KEY, "1");
       render(<OnboardingPageBody />);
 
       fireEvent.click(
@@ -347,7 +348,7 @@ describe("OnboardingPageBody", () => {
       });
       // The flag is gone, so a remount would not re-show the disclosure.
       expect(
-        window.sessionStorage.getItem("tbd-sso-disclosure-pending"),
+        window.sessionStorage.getItem(SSO_DISCLOSURE_PENDING_KEY),
       ).toBeNull();
       expect(
         screen.queryByTestId("onboarding-sso-disclosure"),
