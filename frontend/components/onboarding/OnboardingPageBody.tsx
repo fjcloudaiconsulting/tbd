@@ -37,6 +37,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useTour } from "@/components/tour/useTour";
 import { apiFetch } from "@/lib/api";
+import { SSO_DISCLOSURE_PENDING_KEY } from "@/lib/google-sso";
 import { btnPrimary, btnSecondary, card, input, label } from "@/lib/styles";
 import type { AccountType } from "@/lib/types";
 
@@ -46,15 +47,6 @@ import {
   TOUR_FLAG_VALUE_DASHBOARD,
 } from "@/lib/help/tour";
 import { safeTourStorageSet } from "@/lib/help/tourStorage";
-
-// sessionStorage flag the Google SSO callback page sets when a new
-// local user has just been created. Reading it here inserts a
-// privacy disclosure step at the front of the wizard. Kept in sync
-// with `SSO_DISCLOSURE_PENDING_KEY` in
-// frontend/app/auth/google/callback/page.tsx — drift between the
-// writer + reader would silently disable the disclosure for every
-// new SSO user.
-const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 
 type Step = "sso-disclosure" | "welcome" | "account" | "demo" | "tour";
 

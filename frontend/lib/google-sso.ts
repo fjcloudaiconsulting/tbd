@@ -7,6 +7,8 @@
 import { apiFetch } from "@/lib/api";
 
 export const GOOGLE_SSO_NONCE_KEY = "tbd.google-sso-nonce";
+// The callback sets this flag for new users, and onboarding clears it after disclosure.
+export const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 
 /** Starts the flow and leaves the page for Google. Throws on any failure. */
 export async function startGoogleSignIn(): Promise<void> {

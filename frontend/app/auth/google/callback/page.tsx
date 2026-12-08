@@ -3,19 +3,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithAccessToken } from "@/lib/api";
-import { takeGoogleSsoNonce } from "@/lib/google-sso";
+import { SSO_DISCLOSURE_PENDING_KEY, takeGoogleSsoNonce } from "@/lib/google-sso";
 import { useAuth } from "@/components/auth/AuthProvider";
-
-// sessionStorage flag the onboarding wizard reads to know it should
-// render the first-run SSO privacy disclosure as Step 0. Only set on
-// the new-user branch of the Google callback (the backend appends
-// `&created_user=true` to the fragment then). Cleared by the wizard
-// after the user accepts the disclosure so the surface never repeats.
-//
-// Not exported: a page module may only export what Next allows. The reader
-// (components/onboarding/OnboardingPageBody.tsx) keeps its own copy, and the
-// tests assert the literal key, so drift between writer and reader fails CI.
-const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 
 export default function GoogleCallbackPage() {
   const router = useRouter();
