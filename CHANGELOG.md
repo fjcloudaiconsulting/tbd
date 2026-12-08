@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.315.1](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.0...v0.315.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **audit:** scrub exception messages from stored scheduler failure rows (TBD-822) ([#1169](https://github.com/fjcloudaiconsulting/tbd/issues/1169)) ([2d12a28](https://github.com/fjcloudaiconsulting/tbd/commit/2d12a287b168d85c1e7f1f4e700bf558568f9a1d))
+* **auth:** register is first-user setup only, with a bootstrap token (TBD-654, INF-05) ([#1095](https://github.com/fjcloudaiconsulting/tbd/issues/1095)) ([9d778b1](https://github.com/fjcloudaiconsulting/tbd/commit/9d778b17bf410fba76f5c7655ad7d2e8e8b1dc12))
+* **deps:** npm non-major updates with Vitest compat fix (TBD-837) ([#1195](https://github.com/fjcloudaiconsulting/tbd/issues/1195)) ([593409e](https://github.com/fjcloudaiconsulting/tbd/commit/593409eafeccda09272a618b5460b03fecfeb0d4))
+* **deps:** patch cross-spawn and minimatch in the frontend lockfile (TBD-831) ([#1178](https://github.com/fjcloudaiconsulting/tbd/issues/1178)) ([e1925a7](https://github.com/fjcloudaiconsulting/tbd/commit/e1925a79fa33e61fe4c0c5a107e3b77bf5199101))
+* **frontend:** page prop types for the webpack build (TBD-832) ([#1191](https://github.com/fjcloudaiconsulting/tbd/issues/1191)) ([400b908](https://github.com/fjcloudaiconsulting/tbd/commit/400b908f384dd5115640817573c6f730e935f927))
+
 ## [0.315.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.314.0...v0.315.0) (2026-11-26)
 
 
