@@ -1024,6 +1024,11 @@ jobs:
         working-directory: frontend
         run: pnpm exec tsc --noEmit
 
+      # Webpack checks for unsupported page exports that next typegen allows.
+      - name: Build frontend with webpack
+        working-directory: frontend
+        run: pnpm exec next build --webpack
+
       - name: Build frontend
         working-directory: frontend
         run: pnpm build
