@@ -3,17 +3,20 @@ import re
 import secrets
 import time
 import hmac as _hmac
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
+import anyio
 import httpx
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, Cookie, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from app.database import get_db
 from app.auth import attempts
@@ -245,7 +248,7 @@ async def _is_first_user_setup(db: AsyncSession) -> bool:
     """True when the ``users`` table is EMPTY — the ONLY bootstrap condition.
 
     Single source of truth for: ``/auth/status``'s ``needs_setup``,
-    ``register``'s captcha bypass, ``register``'s ``email_verified=``, and
+    ``register``'s ``email_verified=``, and
     ``is_superadmin=`` at BOTH grant sites (``register`` and
     ``google_callback``).
 
@@ -329,6 +332,8 @@ async def auth_status(
     )
     return {
         "needs_setup": needs_setup,
+        # INF-05. Only ever true while needs_setup is, which is already public.
+        "setup_token_required": needs_setup and not _setup_token_exempt(),
         "captcha_required": app_settings.captcha_required,
         "billing_ui_enabled": app_settings.billing_ui_enabled,
         "feature_reports_v2": app_settings.feature_reports_v2,
@@ -363,6 +368,87 @@ async def check_username(
     return UsernameCheckResponse(available=False, suggestion=suggestion)
 
 
+def _setup_token_exempt() -> bool:
+    """INF-05: only development and test skip the bootstrap token. An allowlist,
+    so an unset, misspelled or new APP_ENV (``staging``) still needs it."""
+    return app_settings.app_env in ("development", "test")
+
+
+BOOTSTRAP_LOCK_NAME = "tbd_bootstrap"
+BOOTSTRAP_LOCK_TIMEOUT_S = 10
+
+
+@asynccontextmanager
+async def _bootstrap_lock(db: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """Run cold setup and its commit on the MySQL connection holding the named lock."""
+    bind = db.bind
+    if bind is None or bind.dialect.name != "mysql":
+        yield db
+        return
+
+    # End the preliminary read so the locked transaction gets a fresh snapshot.
+    await db.rollback()
+    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+    async with engine.connect() as conn:
+        try:
+            got = await conn.scalar(
+                text("SELECT GET_LOCK(:name, :timeout)"),
+                {"name": BOOTSTRAP_LOCK_NAME, "timeout": BOOTSTRAP_LOCK_TIMEOUT_S},
+            )
+        except BaseException:
+            await conn.invalidate()
+            raise
+        if got != 1:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Setup is busy, please try again",
+            )
+        try:
+            # GET_LOCK survives rollback. Give the bound session its own transaction.
+            await conn.rollback()
+            async with AsyncSession(bind=conn, expire_on_commit=False) as locked_db:
+                yield locked_db
+        finally:
+            # Dispose an uncertain lock without replacing the registration outcome.
+            with anyio.CancelScope(shield=True):
+                try:
+                    released = await conn.scalar(
+                        text("SELECT RELEASE_LOCK(:name)"), {"name": BOOTSTRAP_LOCK_NAME}
+                    )
+                except Exception:
+                    released = None
+                if released != 1:
+                    _LOGGER.warning("auth.bootstrap_lock_release_failed")
+                    try:
+                        await conn.invalidate()
+                    except Exception:
+                        _LOGGER.warning("auth.bootstrap_lock_invalidate_failed")
+
+
+def _setup_complete() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "setup_complete",
+            "message": "This install is already set up. Sign up from the sign-up page.",
+        },
+    )
+
+
+def _setup_token_ok(supplied: str | None) -> bool:
+    """INF-05: the first user must present ``SETUP_TOKEN`` outside development
+    and test. An unset token refuses setup, so an install never boots with an
+    open bootstrap.
+    """
+    if _setup_token_exempt():
+        return True
+    expected = app_settings.setup_token
+    if not expected:
+        _LOGGER.warning("auth.setup_token_unset")
+        return False
+    return _hmac.compare_digest((supplied or "").encode(), expected.encode())
+
+
 @router.post("/register", response_model=UserResponse, status_code=201)
 @limiter.limit("5/hour")
 async def register(
@@ -372,112 +458,81 @@ async def register(
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
 ):
-    # Bot gate (Cloudflare Turnstile by default). Verify BEFORE any DB
-    # lookup, user creation, or verification email so a flood of bad
-    # tokens never reaches the database layer or the email provider.
-    # Fail-closed on any non-OK result.
-    #
-    # First-run setup exception: when zero users exist the /setup flow
-    # hits the same endpoint and the operator has no way to obtain a
-    # token yet (no widget rendered before the app has finished
-    # bootstrapping). Skip captcha for the first user only; every
-    # subsequent registration goes through the gate.
-    is_first_user_setup = await _is_first_user_setup(db)
-    if is_first_user_setup:
-        captcha_result = None
-    else:
-        captcha_result = await verify_captcha(body.captcha_token, get_client_ip(request))
-    if captcha_result is not None and not captcha_result.ok:
-        await audit_service.record_audit_event(
-            session_factory,
-            event_type="auth.register.captcha_failed",
-            actor_user_id=None,
-            actor_email=normalize_email(body.email),
-            target_org_id=None,
-            target_org_name=None,
-            # TBD-291: contextvars, NOT the raw header. `RequestContextMiddleware`
-            # length-caps and character-set-validates the inbound `X-Request-Id`
-            # and substitutes a fresh UUID4 when it fails, but it does NOT rewrite
-            # the header — so reading `request.headers` bypasses what that module's
-            # own docstring calls "the real trust boundary". `audit_events.request_id`
-            # is `String(64)`, and `record_audit_event` swallows every exception:
-            # an oversized inbound header therefore silently DROPPED this row on
-            # MySQL, letting a client suppress its own refusals from the numerator.
-            request_id=logs.CONTEXT.get({}).get("request_id"),
-            ip_address=get_client_ip(request),
-            outcome="failure",
-            detail={
-                "reason": captcha_result.reason,
-                "provider_error_codes": list(captcha_result.provider_error_codes),
-            },
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "captcha_failed",
-                "message": "Could not verify you are human. Please try again.",
-            },
-        )
+    """First-user setup only (TBD-654). Everyone else signs up through
+    ``/signup/start`` and ``/signup/complete``.
 
-    email_norm = normalize_email(body.email)
-    existing = await db.execute(
-        select(User).where(or_(User.username == body.username, User.email == email_norm))
-    )
-    if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Username or email already taken",
+    Once any user exists every request gets the same 403 ``setup_complete``,
+    before anything reads the body's email or username, so this route says
+    nothing about any account. On an empty install there is no account to
+    attack, so it skips the captcha (the operator has no widget yet), and
+    outside development and test it demands ``SETUP_TOKEN`` instead (INF-05).
+    The check and the user's commit run under ``_bootstrap_lock``, so two
+    concurrent setups make one superadmin and one ``setup_complete``.
+    """
+    if not await _is_first_user_setup(db):
+        raise _setup_complete()
+
+    async with _bootstrap_lock(db) as db:
+        is_first_user_setup = await _is_first_user_setup(db)
+        if not is_first_user_setup:
+            raise _setup_complete()
+        if not _setup_token_ok(body.setup_token):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "setup_token_invalid",
+                    "message": "The setup token is missing or wrong. Use the SETUP_TOKEN set on the server.",
+                },
+            )
+
+        email_norm = normalize_email(body.email)
+        org = await _create_org_with_defaults(db, body.org_name or None, username=body.username)
+
+        user = User(
+            org_id=org.id,
+            username=body.username,
+            email=email_norm,
+            first_name=body.first_name,
+            last_name=body.last_name,
+            password_hash=await run_bcrypt(hash_password, body.password),
+            role=Role.OWNER,
+            is_superadmin=is_first_user_setup,
+            is_founder=True,
+            # TBD-344: the bootstrap account is verified at creation. The column is
+            # `server_default="0"` with no Python default, so omitting it here made
+            # EVERY user unverified, and `/login` below 403s an unverified user
+            # unconditionally. That broke both documented register-then-login
+            # callers — the first-user `/setup` bootstrap (README, CONTRIBUTING) and
+            # `seed.py` — on 100% of fresh installs. The operator of a brand-new
+            # install has no mailbox wired up yet and no second account to let them
+            # back in, so the one account that cannot be locked out is this one.
+            #
+            # ⚠ ONE predicate, `_is_first_user_setup` (user_count == 0), drives
+            # this AND `is_superadmin` above AND the captcha bypass. Until TBD-365
+            # the superadmin grant keyed on `count(is_superadmin) == 0` instead,
+            # so on any deployment whose superadmins had been deleted the next
+            # public self-signup from the open internet received superadmin, a
+            # verified email, and an immediately usable session. Only an EMPTY
+            # `users` table earns the bypass, because only then is there provably
+            # no one else to attack.
+            #
+            # The fix is at the mint, not at the check: `/login`'s gate is
+            # untouched, and no environment or role exempts anyone from it.
+            email_verified=is_first_user_setup,
         )
-
-    org = await _create_org_with_defaults(db, body.org_name or None, username=body.username)
-
-    user = User(
-        org_id=org.id,
-        username=body.username,
-        email=email_norm,
-        first_name=body.first_name,
-        last_name=body.last_name,
-        password_hash=await run_bcrypt(hash_password, body.password),
-        role=Role.OWNER,
-        is_superadmin=is_first_user_setup,
-        is_founder=True,
-        # TBD-344: the bootstrap account is verified at creation. The column is
-        # `server_default="0"` with no Python default, so omitting it here made
-        # EVERY user unverified, and `/login` below 403s an unverified user
-        # unconditionally. That broke both documented register-then-login
-        # callers — the first-user `/setup` bootstrap (README, CONTRIBUTING) and
-        # `seed.py` — on 100% of fresh installs. The operator of a brand-new
-        # install has no mailbox wired up yet and no second account to let them
-        # back in, so the one account that cannot be locked out is this one.
-        #
-        # ⚠ ONE predicate, `_is_first_user_setup` (user_count == 0), drives
-        # this AND `is_superadmin` above AND the captcha bypass. Until TBD-365
-        # the superadmin grant keyed on `count(is_superadmin) == 0` instead,
-        # so on any deployment whose superadmins had been deleted the next
-        # public self-signup from the open internet received superadmin, a
-        # verified email, and an immediately usable session. Only an EMPTY
-        # `users` table earns the bypass, because only then is there provably
-        # no one else to attack.
-        #
-        # The fix is at the mint, not at the check: `/login`'s gate is
-        # untouched, and no environment or role exempts anyone from it.
-        email_verified=is_first_user_setup,
-    )
-    db.add(user)
-    try:
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Registration conflict, please try again",
-        )
-    await db.refresh(user)
-    await db.refresh(org)
-
-    # Create trial subscription for the new org
-    await subscription_service.create_trial(db, org.id)
-    await db.commit()
+        db.add(user)
+        try:
+            await db.flush()
+            await subscription_service.create_trial(db, org.id)
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Registration conflict, please try again",
+            ) from exc
+        await db.refresh(user)
+        await db.refresh(org)
 
     # Send verification email in background — don't block registration
     token = create_email_verification_token(user.id, user.email)
@@ -4716,186 +4771,194 @@ async def google_callback(
     last_name = _google_str_field(google_user, "family_name")
 
     # Check if user already exists by email
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    lookup = select(User).where(User.email == email)
+    user = (await db.execute(lookup)).scalar_one_or_none()
     _phase("db_user_lookup_ok")
 
-    # DB-01: no new account under a non-ASCII address, and the
-    # accent-insensitive lookup above must not hand a look-alike address
-    # someone else's account. See ``google_sign_in_allowed``.
-    if not google_sign_in_allowed(email, user.email if user else None):
-        await _record_google_callback_failure(
-            session_factory,
-            request=request,
-            reason="email_unsupported",
-            actor_email=email,
-        )
-        return _google_error_redirect("email_unsupported")
+    # DB-01: an accent-insensitive lookup must not sign in the wrong user.
+    email_allowed = google_sign_in_allowed(email, user.email if user else None)
+    setup_candidate = email_allowed and user is None and await _is_first_user_setup(db)
+    if setup_candidate and not _setup_token_exempt():
+        return _google_error_redirect("setup_required")
 
-    # Track whether this callback created a new local user. The flag
-    # drives two downstream effects: an audit row distinct from the
-    # login-success row, and a fragment-only signal to the frontend
-    # so it can show the first-run privacy disclosure surface before
-    # the standard onboarding wizard.
-    created_user = False
-    # TBD-365: bound on EVERY path. `created_user = True` is set only in the
-    # `else:` branch that also assigns this, so the guards coincide BY
-    # CONSTRUCTION, not by luck — this default is what makes a future refactor
-    # that moves the read safe rather than a NameError.
-    #
-    # ⚠ It does not fail closed, and could not: the read sits after
-    # `db.commit()` and after the session is issued, so a NameError there would
-    # leave the user durably created WITH the flag and a live session, and
-    # return a 500. What actually catches a moved READ is the two-way audit
-    # invariant (a stale False against a True read off the row). A moved WRITE
-    # is invisible to that invariant — both values agree — and is caught
-    # instead by the cold-install SSO fence.
-    sso_first_user_setup = False
+    async with AsyncExitStack() as bootstrap:
+        if setup_candidate:
+            db = await bootstrap.enter_async_context(_bootstrap_lock(db))
+            # Another setup might have created this account while we waited.
+            user = (await db.execute(lookup)).scalar_one_or_none()
+            email_allowed = google_sign_in_allowed(email, user.email if user else None)
 
-    if user:
-        # Existing user — login
-        if not user.is_active:
+        failure_reason = None
+        if not email_allowed:
+            failure_reason = "email_unsupported"
+        elif user is not None and not user.is_active:
+            failure_reason = "deactivated"
+        if failure_reason:
+            await db.rollback()
+            await bootstrap.aclose()  # The refusal audit uses a separate session.
             await _record_google_callback_failure(
                 session_factory,
                 request=request,
-                reason="deactivated",
+                reason=failure_reason,
                 actor_email=email,
             )
-            return _google_error_redirect("deactivated")
-        # google_verified is guaranteed True by the guard above.
-        mutated = False
-        if not user.email_verified:
-            user.email_verified = True
-            # TBD-651: Google proved control of the email, but nobody proved
-            # the stored password belongs to that person (a pre-account
-            # attacker may have registered it). Discard it, as the new-user
-            # branch does. No credential other than the password can exist on an
-            # unverified row (login 403s it); attacker-chosen username, profile
-            # and org name can survive.
-            user.password_hash = await run_bcrypt(hash_password, secrets.token_urlsafe(32))
-            user.password_set = False
-            mutated = True
-        # Backfill profile fields from Google only when ours are empty so
-        # we never overwrite values the user has edited themselves. Useful
-        # when a password-registered user later links via Google and our
-        # side never had the name/avatar populated.
-        if not user.first_name and first_name:
-            user.first_name = first_name
-            mutated = True
-        if not user.last_name and last_name:
-            user.last_name = last_name
-            mutated = True
-        # A wrong-typed picture is the one that mutates ORM state before
-        # it fails: a dict has a ``len()`` of 1, so it passes
-        # ``_safe_avatar_url`` unchanged, is assigned here, and dies at
-        # ``commit``.
-        picture = _safe_avatar_url(_google_str_field(google_user, "picture"))
-        if not user.avatar_url and picture:
-            user.avatar_url = picture
-            mutated = True
-        if mutated:
-            await db.commit()
-    else:
-        created_user = True
-        # New user — register with Google profile
-        # TBD-365: the SAME single predicate as `register`. See
-        # `_is_first_user_setup` for why the flag count was removed.
-        sso_first_user_setup = await _is_first_user_setup(db)
+            return _google_error_redirect(failure_reason)
 
-        base_username = _suggest_username(first_name, last_name, email)
-        username = await _find_available_username(db, base_username)
+        # Track whether this callback created a new local user. The flag
+        # drives two downstream effects: an audit row distinct from the
+        # login-success row, and a fragment-only signal to the frontend
+        # so it can show the first-run privacy disclosure surface before
+        # the standard onboarding wizard.
+        created_user = False
+        # TBD-365: bound on EVERY path. `created_user = True` is set only in the
+        # `else:` branch that also assigns this, so the guards coincide BY
+        # CONSTRUCTION, not by luck — this default is what makes a future refactor
+        # that moves the read safe rather than a NameError.
+        #
+        # ⚠ It does not fail closed, and could not: the read sits after
+        # `db.commit()` and after the session is issued, so a NameError there would
+        # leave the user durably created WITH the flag and a live session, and
+        # return a 500. What actually catches a moved READ is the two-way audit
+        # invariant (a stale False against a True read off the row). A moved WRITE
+        # is invisible to that invariant — both values agree — and is caught
+        # instead by the cold-install SSO fence.
+        sso_first_user_setup = False
 
-        org = await _create_org_with_defaults(db, None, username=username)
+        if user:
+            # Existing user — login
+            # google_verified is guaranteed True by the guard above.
+            mutated = False
+            if not user.email_verified:
+                user.email_verified = True
+                # TBD-651: Google proved control of the email, but nobody proved
+                # the stored password belongs to that person (a pre-account
+                # attacker may have registered it). Discard it, as the new-user
+                # branch does. No credential other than the password can exist on an
+                # unverified row (login 403s it); attacker-chosen username, profile
+                # and org name can survive.
+                user.password_hash = await run_bcrypt(hash_password, secrets.token_urlsafe(32))
+                user.password_set = False
+                mutated = True
+            # Backfill profile fields from Google only when ours are empty so
+            # we never overwrite values the user has edited themselves. Useful
+            # when a password-registered user later links via Google and our
+            # side never had the name/avatar populated.
+            if not user.first_name and first_name:
+                user.first_name = first_name
+                mutated = True
+            if not user.last_name and last_name:
+                user.last_name = last_name
+                mutated = True
+            # A wrong-typed picture is the one that mutates ORM state before
+            # it fails: a dict has a ``len()`` of 1, so it passes
+            # ``_safe_avatar_url`` unchanged, is assigned here, and dies at
+            # ``commit``.
+            picture = _safe_avatar_url(_google_str_field(google_user, "picture"))
+            if not user.avatar_url and picture:
+                user.avatar_url = picture
+                mutated = True
+            if mutated:
+                await db.commit()
+        else:
+            created_user = True
+            # New user — register with Google profile
+            if setup_candidate:
+                sso_first_user_setup = await _is_first_user_setup(db)
 
-        user = User(
-            org_id=org.id,
-            username=username,
-            email=email,
-            first_name=first_name,
-            last_name=last_name,
-            avatar_url=_safe_avatar_url(_google_str_field(google_user, "picture")),
-            password_hash=await run_bcrypt(hash_password, secrets.token_urlsafe(32)),
-            email_verified=True,  # guaranteed by the verified_email guard
-            role=Role.OWNER,
-            is_superadmin=sso_first_user_setup,
-            is_founder=True,
-            # SSO users get a random unguessable hash they cannot use to
-            # sign in with. Flag the row so the change-password endpoint
-            # accepts a first-time set without `current_password` and so
-            # the email-change endpoint takes the step-up path. Flips
-            # back to True the moment they set a real password.
-            password_set=False,
+            base_username = _suggest_username(first_name, last_name, email)
+            username = await _find_available_username(db, base_username)
+
+            org = await _create_org_with_defaults(db, None, username=username)
+
+            user = User(
+                org_id=org.id,
+                username=username,
+                email=email,
+                first_name=first_name,
+                last_name=last_name,
+                avatar_url=_safe_avatar_url(_google_str_field(google_user, "picture")),
+                password_hash=await run_bcrypt(hash_password, secrets.token_urlsafe(32)),
+                email_verified=True,  # guaranteed by the verified_email guard
+                role=Role.OWNER,
+                is_superadmin=sso_first_user_setup,
+                is_founder=True,
+                # SSO users get a random unguessable hash they cannot use to
+                # sign in with. Flag the row so the change-password endpoint
+                # accepts a first-time set without `current_password` and so
+                # the email-change endpoint takes the step-up path. Flips
+                # back to True the moment they set a real password.
+                password_set=False,
+            )
+            db.add(user)
+            # Architect P1 finding on PR #306: do NOT commit yet. The session store
+            # session write below must succeed BEFORE we commit the new
+            # user + trial, otherwise a session store 503 leaves the user durably
+            # created without a session — the next Google SSO retry would
+            # treat them as existing and skip the ``created_user=true``
+            # first-run disclosure branch entirely.
+            await db.flush()
+            await db.refresh(user)
+
+            # Create trial subscription for the new org (same as register).
+            # Still no commit — single transaction across user, trial, and
+            # session store session-issue. Flush only so ``Subscription.id`` is
+            # populated for the audit row that follows.
+            await subscription_service.create_trial(db, org.id)
+            await db.flush()
+
+        _phase("user_prepare_ok")
+
+        # Issue tokens (or MFA challenge if enabled)
+        await db.refresh(user, ["organization"])
+        await wait_out_cutoff(user)  # BE-04, as in ``login``
+
+        if user.mfa_enabled:
+            mfa_token = create_mfa_challenge_token(user.id)
+            # FE-03. The challenge rides in the callback page's FRAGMENT, never a
+            # query string: a fragment is not sent to any server, so it stays out
+            # of access logs, Referer headers and the CSP report sink. The page
+            # checks the nonce (FE-02) and hands the challenge to /mfa-verify
+            # through sessionStorage, as the password login does.
+            resp = RedirectResponse(
+                url=(
+                    f"{app_settings.app_url}/auth/google/callback"
+                    f"#mfa_token={mfa_token}{_sso_nonce_param(oauth_nonce)}"
+                ),
+                status_code=302,
+            )
+            resp.delete_cookie("oauth_state", path="/api/v1/auth/google")
+            resp.delete_cookie(SSO_NONCE_COOKIE, path="/api/v1/auth/google")
+            return resp
+
+        access_token = create_access_token(user.id, user.org_id, user.role.value)
+        # PR 2: write the session family row BEFORE
+        # set_cookie. Fails closed (503) on unreachable session store.
+        #
+        # 2026-05-18 session-stability refactor: resolve the per-org TTL
+        # so the Google-SSO branch lands the same cookie / JWT / session store
+        # TTL as the password-login branch.
+        ttl_seconds = await get_org_session_ttl_seconds(db, user.org_id)
+        _phase("ttl_resolved")
+        refresh_token, _jti, _sid = await _issue_refresh_session(
+            user.id, ttl_seconds=ttl_seconds
         )
-        db.add(user)
-        # Architect P1 finding on PR #306: do NOT commit yet. The session store
-        # session write below must succeed BEFORE we commit the new
-        # user + trial, otherwise a session store 503 leaves the user durably
-        # created without a session — the next Google SSO retry would
-        # treat them as existing and skip the ``created_user=true``
-        # first-run disclosure branch entirely.
-        await db.flush()
-        await db.refresh(user)
+        _phase("session_issue_ok")
 
-        # Create trial subscription for the new org (same as register).
-        # Still no commit — single transaction across user, trial, and
-        # session store session-issue. Flush only so ``Subscription.id`` is
-        # populated for the audit row that follows.
-        await subscription_service.create_trial(db, org.id)
-        await db.flush()
-
-    _phase("user_prepare_ok")
-
-    # Issue tokens (or MFA challenge if enabled)
-    await db.refresh(user, ["organization"])
-    await wait_out_cutoff(user)  # BE-04, as in ``login``
-
-    if user.mfa_enabled:
-        mfa_token = create_mfa_challenge_token(user.id)
-        # FE-03. The challenge rides in the callback page's FRAGMENT, never a
-        # query string: a fragment is not sent to any server, so it stays out
-        # of access logs, Referer headers and the CSP report sink. The page
-        # checks the nonce (FE-02) and hands the challenge to /mfa-verify
-        # through sessionStorage, as the password login does.
-        resp = RedirectResponse(
-            url=(
-                f"{app_settings.app_url}/auth/google/callback"
-                f"#mfa_token={mfa_token}{_sso_nonce_param(oauth_nonce)}"
-            ),
-            status_code=302,
-        )
-        resp.delete_cookie("oauth_state", path="/api/v1/auth/google")
-        resp.delete_cookie(SSO_NONCE_COOKIE, path="/api/v1/auth/google")
-        return resp
-
-    access_token = create_access_token(user.id, user.org_id, user.role.value)
-    # PR 2: write the session family row BEFORE
-    # set_cookie. Fails closed (503) on unreachable session store.
-    #
-    # 2026-05-18 session-stability refactor: resolve the per-org TTL
-    # so the Google-SSO branch lands the same cookie / JWT / session store
-    # TTL as the password-login branch.
-    ttl_seconds = await get_org_session_ttl_seconds(db, user.org_id)
-    _phase("ttl_resolved")
-    refresh_token, _jti, _sid = await _issue_refresh_session(
-        user.id, ttl_seconds=ttl_seconds
-    )
-    _phase("session_issue_ok")
-
-    # Architect P1 finding on PR #306: on the new-user branch above we
-    # switched ``db.commit()`` to ``db.flush()`` so the user + trial
-    # creation only land in the database AFTER session store has accepted the
-    # session. A session store 503 above would have raised before reaching
-    # here, rolling back the entire transaction; the next Google SSO
-    # retry would correctly see no existing user and re-enter the
-    # ``created_user=true`` first-run disclosure branch. Now that
-    # ``_issue_refresh_session`` has succeeded, commit the user +
-    # trial so they survive past this handler.
-    #
-    # The existing-user branch (lines ~1565-1571 above) already
-    # committed any mutated-profile changes earlier, so this second
-    # commit is a no-op for it.
-    await db.commit()
-    _phase("db_commit_ok")
+        # Architect P1 finding on PR #306: on the new-user branch above we
+        # switched ``db.commit()`` to ``db.flush()`` so the user + trial
+        # creation only land in the database AFTER session store has accepted the
+        # session. A session store 503 above would have raised before reaching
+        # here, rolling back the entire transaction; the next Google SSO
+        # retry would correctly see no existing user and re-enter the
+        # ``created_user=true`` first-run disclosure branch. Now that
+        # ``_issue_refresh_session`` has succeeded, commit the user +
+        # trial so they survive past this handler.
+        #
+        # The existing-user branch (lines ~1565-1571 above) already
+        # committed any mutated-profile changes earlier, so this second
+        # commit is a no-op for it.
+        await db.commit()
+        _phase("db_commit_ok")
 
     # Redirect to frontend with the access token in the URL fragment. The
     # fragment stays client-side (not sent to servers, not logged), while
