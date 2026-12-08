@@ -445,12 +445,12 @@ describe("F3: Hide balances masks every figure on the page", () => {
     });
 
     it("a report with a KPI, a table and a bar widget", async () => {
-      renderPage(<ReportEditorPage params={{ id: "10" } as never} />);
+      renderPage(<ReportEditorPage />);
       await expectToggleMasksPage(3); // KPI value, table cell, table total
     });
 
     it("F5: CSV export stays unmasked while hidden", async () => {
-      renderPage(<ReportEditorPage params={{ id: "10" } as never} />);
+      renderPage(<ReportEditorPage />);
       await expectToggleMasksPage(3); // KPI value, table cell, table total
 
       const buttons = screen.getAllByTestId("widget-csv-export");

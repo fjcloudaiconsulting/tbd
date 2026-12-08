@@ -12,10 +12,10 @@ import { useAuth } from "@/components/auth/AuthProvider";
 // `&created_user=true` to the fragment then). Cleared by the wizard
 // after the user accepts the disclosure so the surface never repeats.
 //
-// Exported as a named constant so the onboarding component and tests
-// can reference the exact key — drift between writer + reader would
-// silently disable the disclosure for every new SSO user.
-export const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
+// Not exported: a page module may only export what Next allows. The reader
+// (components/onboarding/OnboardingPageBody.tsx) keeps its own copy, and the
+// tests assert the literal key, so drift between writer and reader fails CI.
+const SSO_DISCLOSURE_PENDING_KEY = "tbd-sso-disclosure-pending";
 
 export default function GoogleCallbackPage() {
   const router = useRouter();
