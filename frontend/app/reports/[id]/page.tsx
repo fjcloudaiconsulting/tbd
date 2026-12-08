@@ -22,8 +22,8 @@
  * (PATCH)" — both align with explicit-save.
  */
 import { TriangleAlert } from "lucide-react";
-import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 
 import AppShell from "@/components/AppShell";
@@ -61,13 +61,6 @@ import { useIsMobile } from "@/lib/hooks/use-is-mobile";
 import { btnCanvas, btnCanvasActive } from "@/lib/styles";
 import { useReportSources } from "@/lib/reports/use-report-sources";
 
-interface PageProps {
-  // Next 15 makes ``params`` a promise on server-rendered pages; in
-  // tests we can also pass a plain object so we don't have to wrap
-  // every render in a Suspense boundary that handles ``use()``.
-  params: Promise<{ id: string }> | { id: string };
-}
-
 const DEFAULT_LAYOUT: LayoutJson = { version: 1, widgets: [] };
 
 /**
@@ -79,16 +72,10 @@ const DEFAULT_LAYOUT: LayoutJson = { version: 1, widgets: [] };
  * now exactly one factory; do not reintroduce a local copy.
  */
 
-export default function ReportEditorPage({ params }: PageProps) {
-  // Next 15 makes ``params`` a promise; ``use()`` unwraps it on the
-  // client without awaiting at the top level. In test harnesses we
-  // can pass a plain object and skip the promise branch entirely so
-  // the editor doesn't suspend.
-  const resolvedParams =
-    params && typeof (params as Promise<{ id: string }>).then === "function"
-      ? use(params as Promise<{ id: string }>)
-      : (params as { id: string });
-  const { id } = resolvedParams;
+export default function ReportEditorPage() {
+  // A client page reads its route params with useParams, like the admin
+  // [id] pages: a `params` prop typed as a union fails Next's page type check.
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { user, loading: authLoading, features } = useAuth();
   const isSmallScreen = useIsMobile();
