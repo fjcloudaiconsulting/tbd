@@ -1,10 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import BudgetsPage from "@/app/budgets/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
 import { useAiStatus } from "@/lib/hooks/use-ai-status";
+import { renderChartsWithReducedMotion } from "@/tests/utils/recharts";
 
 vi.mock("@/components/AppShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => (
@@ -103,14 +104,19 @@ beforeEach(() => {
   setupAuth();
 });
 
+renderChartsWithReducedMotion();
+
+async function renderBudgets() {
+  const page = render(<BudgetsPage />);
+  await act(async () => {}); // Flush the mocked API responses.
+  await act(() => vi.dynamicImportSettled());
+  return page;
+}
+
 describe("Budgets page — proportional layout", () => {
   it("WITH budgets: Budget Overview card is in an xl:col-span-3 ancestor, Details card in xl:col-span-2 ancestor", async () => {
     setupApiFetch([BUDGET]);
-    render(<BudgetsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Budget Overview")).toBeInTheDocument();
-    });
+    await renderBudgets();
 
     const overviewHeading = screen.getByText("Budget Overview");
     expect(overviewHeading.closest('[class*="xl:col-span-3"]')).not.toBeNull();
@@ -121,11 +127,7 @@ describe("Budgets page — proportional layout", () => {
 
   it("EMPTY (no budgets): Details card is in an xl:col-span-5 ancestor, Budget Overview chart is absent", async () => {
     setupApiFetch([]);
-    render(<BudgetsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Details")).toBeInTheDocument();
-    });
+    await renderBudgets();
 
     const detailsHeading = screen.getByText("Details");
     expect(detailsHeading.closest('[class*="xl:col-span-5"]')).not.toBeNull();
@@ -140,15 +142,12 @@ describe("Budgets page — proportional layout", () => {
     // match is right and no category_match is sent.
     push.mockReset();
     setupApiFetch([BUDGET]);
-    const { container } = render(<BudgetsPage />);
+    const { container } = await renderBudgets();
 
-    const bar = await waitFor(() => {
-      const el = container.querySelector(".recharts-bar .recharts-bar-rectangle");
-      expect(el).not.toBeNull();
-      return el!;
-    }, { timeout: 5000 }); // recharts draws the bar asynchronously; the 1s default times out on a loaded runner
-    fireEvent.click(bar);
+    const bar = container.querySelector(".recharts-bar .recharts-bar-rectangle");
+    expect(bar).not.toBeNull();
+    fireEvent.click(bar!);
 
     expect(push).toHaveBeenCalledWith("/transactions?category_id=10");
-  }, 10_000); // above the bar wait, so a slow runner gets the DOM dump, not a bare test timeout
+  });
 });
