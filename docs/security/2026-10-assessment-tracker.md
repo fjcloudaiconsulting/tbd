@@ -21,14 +21,12 @@ exploit detail into public issues, PRs or commit messages.
 ## Current state
 
 - **2026-12-08 (latest):**
-  - **Merged:** stored scheduler failure message cleanup ([#1169](https://github.com/fjcloudaiconsulting/tbd/pull/1169), TBD-822)
-    and migration CI coverage ([#1187](https://github.com/fjcloudaiconsulting/tbd/pull/1187), TBD-833).
+  - **Merged:** stored scheduler failure message cleanup ([#1169](https://github.com/fjcloudaiconsulting/tbd/pull/1169), TBD-822).
     The dependency table records the five dependency PRs merged today.
   - **Dependabot:** 0 open alerts after [#1178](https://github.com/fjcloudaiconsulting/tbd/pull/1178) (TBD-831).
-  - **In review:** [#1095](https://github.com/fjcloudaiconsulting/tbd/pull/1095) (TBD-654 PR 3).
-    INF-05 remains Partial.
-  - **Open:** logging test reliability ([#1190](https://github.com/fjcloudaiconsulting/tbd/pull/1190), TBD-834)
-    and frontend build types ([#1191](https://github.com/fjcloudaiconsulting/tbd/pull/1191), TBD-832).
+  - **INF-05 is Fixed.** [#1095](https://github.com/fjcloudaiconsulting/tbd/pull/1095)
+    merged the first-user bootstrap token (TBD-654 PR 3). The account purge
+    (PR 4) remains open work.
 - **2026-11-26:**
   - **#1007, #1089 and #1096 are merged** (2026-11-26) after the owner's
     production checks: the committed-secret check (TBD-739), then the
@@ -175,6 +173,7 @@ exploit detail into public issues, PRs or commit messages.
 | [#1007](https://github.com/fjcloudaiconsulting/tbd/pull/1007) | `security/config-infra` | Production config, compose, export CLI, apex deploy, dependencies | INF-01, INF-03, INF-04, INF-05, INF-07, INF-10, INF-11, INF-15, DB-05 | Merged 2026-11-26 as `f54d37da` |
 | [#1089](https://github.com/fjcloudaiconsulting/tbd/pull/1089) | `security/config-infra-followups` | Org workflow pins, apex build/deploy split, per-run smoke secrets (stacked on #1007) | INF-03, INF-06, INF-07 | Merged 2026-11-26 as `2155bd52` |
 | [#1096](https://github.com/fjcloudaiconsulting/tbd/pull/1096) | `security/config-infra-followups-2` | `APP_ENV` defaults to production, dev DB password and open captcha refused in production (stacked on #1089) | INF-04, INF-05 | Merged 2026-11-26 as `a76290b1` |
+| [#1095](https://github.com/fjcloudaiconsulting/tbd/pull/1095) | `TBD-654-register-setup-only` | Setup-only registration and first-user bootstrap token (TBD-654 PR 3) | INF-05 | Merged 2026-12-08 as `9d778b17` |
 | [#1010](https://github.com/fjcloudaiconsulting/tbd/pull/1010) | `docs/security-assessment-tracker` | This file | none | Merged 2026-10-24 as `35caaab9` |
 | [#1019](https://github.com/fjcloudaiconsulting/tbd/pull/1019) | `security/auth-audit-decisions` | Owner decisions: MFA email fallback, audit growth | BE-03, BE-10 | Merged 2026-10-24 as `a131686a` |
 | [#1020](https://github.com/fjcloudaiconsulting/tbd/pull/1020) | `security/tenant-data-decisions` | Owner decisions: billing entitlements, org names, email addresses, tag dictionary | BE-05, DB-03, DB-01, BE-18 | Merged 2026-10-24 as `9c6f8148` |
@@ -252,9 +251,9 @@ shows the date every listed PR reached `main`, `partly` when only some have,
 |---|---|---|---|---|---|---|
 | High | 1 | 1 | 0 | 0 | 0 | 0 |
 | Medium | 11 | 8 | 3 | 0 | 0 | 0 |
-| Low | 33 | 25 | 6 | 2 | 0 | 0 |
+| Low | 33 | 26 | 5 | 2 | 0 | 0 |
 | Info | 13 | 6 | 4 | 2 | 0 | 1 |
-| **All** | **58** | **40** | **13** | **4** | **0** | **1** |
+| **All** | **58** | **41** | **12** | **4** | **0** | **1** |
 
 | ID | Title | Severity | Status | PR | Merged | Commit | Owner action | Jira |
 |---|---|---|---|---|---|---|---|---|
@@ -297,7 +296,7 @@ shows the date every listed PR reached `main`, `partly` when only some have,
 | INF-02 | MCP failed-auth ceiling keying | Low | Fixed | #1021 | 2026-10-24 | `e06d770a` | Carry the same setting to the production MCP when it deploys (TBD-610) | TBD-723 |
 | INF-03 | Production secret validation coverage | Low | Fixed | #1007 | 2026-11-26 | `f5d32fec` | Deploy gate passed: the owner checked the production secrets before the merge (TBD-739) | TBD-724 |
 | INF-04 | `APP_ENV` default | Low | Fixed | #1007, #1096 | 2026-11-26 | `6c668014`, `21476d7d` and its follow-up | Unset means production; an unrecognised value refuses to boot | TBD-725 |
-| INF-05 | Captcha and first-user bootstrap defaults | Low | Partial | #1007, #1096, #1095 | partly | `588344e3`, `2e0ce55b` | #1095 (TBD-654 PR 3) is in review | TBD-673 |
+| INF-05 | Captcha and first-user bootstrap defaults | Low | Fixed | #1007, #1096, #1095 | 2026-11-26, 2026-12-08 | `588344e3`, `2e0ce55b`, `e28002d6` | | TBD-673 |
 | INF-06 | Reusable workflow pinning and secret inheritance | Low | Partial | #1089 | 2026-11-26 | `2301e541` | Known gap: nested org-workflow calls are still at `@v1`; pin them in `fjcloudaiconsulting/.github`, then bump tbd's pin to that release; drop `secrets: inherit` and confirm with one release run | TBD-675 |
 | INF-07 | Deploy secret isolation and wrangler pinning | Low | Fixed | #1007, #1089 | 2026-11-26 | `700aa0f3`, `79984cdd` | The first split apex deploy after the merge succeeded on `2155bd52` | TBD-679 |
 | INF-08 | Smoke-account identifier in history | Low | Needs owner | | – | | Rotate the smoke account identifier | TBD-681 |
@@ -325,7 +324,7 @@ Ordered by urgency. Each item is also an **Owner action** above.
    in `_PUBLIC_SECRET_VALUES` or starts with `dev-only`. The backend Deployment
    uses `strategy: Recreate`, so a match stops the API until that secret is
    rotated.
-2. (TBD-745) INF-05 remains Partial. TBD-654 PR 3 (#1095) is in review.
+2. (TBD-745) The production configuration ticket remains To Do. INF-05 is Fixed.
 3. (TBD-744) Production data clean-ups: stored CSP rows (FE-03), AI base URLs (DB-02),
    settings keys (BE-19).
 4. (TBD-742) BE-10: the CSP drop alert is applied (cloud-infra #281); confirm
@@ -353,14 +352,14 @@ titles only; the detail is in Jira.
 |---|---|---|---|
 | TBD-653 | Sign-in and MFA attempt limits (earlier audit) | BE-02, BE-26 | Checked 2026-10-25: all three items shipped in #1009; the remaining paths are in #1033. Close when #1033 merges |
 | TBD-611 | Login timing (earlier audit) | BE-25 | Confirmed shipped in #1009; closed 2026-10-25 |
-| TBD-654 | Auth hardening lows (earlier audit) | BE-25, FE-03, INF-05 | Items 1 and 3 (backend) shipped in #1009; item 3 (frontend) in #1034; item 4 in #1033. For item 2, PRs 1 and 2 merged in #1077 and #1087. PR 3 (#1095) is in review. PR 4 follows |
+| TBD-654 | Auth hardening lows (earlier audit) | BE-25, FE-03, INF-05 | Jira is Done. Items 1 and 3 (backend) shipped in #1009; item 3 (frontend) in #1034; item 4 in #1033. For item 2, PRs 1–3 merged in #1077, #1087 and #1095. PR 4, the purge of never-verified accounts, remains open work. TBD-778, TBD-779 and TBD-780 remain To Do |
 | TBD-609 | AI credential base URL handling | DB-02 | Confirmed: #1008 masks the stored URL; #1121 adds tests that keep it masked. Closed 2026-11-08 |
 | TBD-655 | Database user separation | DB-04 | Same work as DB-04; the app part is #1030, the user split follows in cloud-infra |
 | TBD-477, TBD-401, TBD-475 | CSP report writer, audit retention, audit UI | BE-10 | The writer is bounded by #1008, and CSP rows have a 30-day retention since #1019; check each, then narrow or close |
 | TBD-607 | AI adapter error handling | BE-09 | Related hardening in the same code; #1042, stacked on #1035 |
 | TBD-661 | Founder-count endpoint and apex connect-src | FE-01 | The apex CSP was already fixed in #1004; docs in #1040; keeping or dropping the endpoint needs an owner decision |
 | TBD-656 | Supply-chain and CI settings | INF-06, INF-07 | Same area as owner item 6 |
-| TBD-442 | First-user setup | INF-05 | Same area as owner item 2 |
+| TBD-442 | First-user setup | INF-05 | Setup-only registration and the bootstrap token merged in #1095 |
 | TBD-610 | MCP server deployment | INF-02 | When it deploys: the same client-IP settings and network policy as staging, and the OAuth discovery paths routed to the backend |
 | TBD-658, TBD-659, TBD-639 | Python, Renovate and toolchain upgrades | INF-15 | Same decision as owner item 9 |
 | TBD-749 | A KPI test fails between local and UTC midnight | none | Root cause was in the service (local date); fixed in #1029 |
@@ -372,10 +371,14 @@ Newest first. Add your entry at the top; keep entries short and public-safe.
 ### 2026-12-08: TBD Triager coordination session
 
 - **Did:** Verified today's merges and open PRs in GitHub and confirmed zero open
-  Dependabot alerts after #1178.
-- **Changed here:** Updated current state, the dependency table, and the INF-05
-  and INF-15 rows. Reconciled the counts with the findings table.
-- **Next:** Complete review of #1095, then prepare the release.
+  Dependabot alerts after #1178. Confirmed #1095 merged as `9d778b17`.
+- **Other merges** covered migration CI (#1187), logging test reliability (#1190),
+  frontend build types (#1191), and the CI route-type check (#1194).
+- **Changed here:** Updated current state, the PR tables, and the INF-05 and
+  INF-15 rows. Reconciled the counts with the findings table and recorded the
+  outstanding TBD-654 follow-ups.
+- **Next:** Publish the release through release-please
+  ([#1188](https://github.com/fjcloudaiconsulting/tbd/pull/1188)), then deploy.
 
 ### 2026-11-26: wave A and B merge (Claude Code, with Jira)
 
