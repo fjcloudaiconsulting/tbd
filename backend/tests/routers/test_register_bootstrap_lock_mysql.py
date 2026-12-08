@@ -109,17 +109,25 @@ async def test_register_commits_one_first_user_and_handles_completed_setup(monke
 
             statements = []
 
+            def unexpected_bootstrap_lock(*args, **kwargs):
+                pytest.fail("A completed setup must never acquire the bootstrap lock")
+
             def capture(conn, cursor, statement, parameters, context, executemany):
                 statements.append(statement)
 
+            monkeypatch.setattr(auth_module, "_bootstrap_lock", unexpected_bootstrap_lock)
             event.listen(engine.sync_engine, "before_cursor_execute", capture)
             try:
-                for i in range(3):
-                    warm = await client.post(REGISTER, json=_body(username=f"warm{i}"))
-                    assert warm.status_code == 403
-                    assert warm.json() == refusal.json()
+                warm_responses = await asyncio.gather(*(
+                    client.post(REGISTER, json=_body(username=f"warm{i}"))
+                    for i in range(3)
+                ))
             finally:
                 event.remove(engine.sync_engine, "before_cursor_execute", capture)
+
+            for warm in warm_responses:
+                assert warm.status_code == 403
+                assert warm.json() == refusal.json()
             assert len(statements) == 3
             assert all("count(*)" in statement.lower() for statement in statements)
 
