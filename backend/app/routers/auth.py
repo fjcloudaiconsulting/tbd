@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
+import anyio
 import httpx
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, Cookie, status
@@ -408,11 +409,20 @@ async def _bootstrap_lock(db: AsyncSession) -> AsyncIterator[AsyncSession]:
             async with AsyncSession(bind=conn, expire_on_commit=False) as locked_db:
                 yield locked_db
         finally:
-            try:
-                await conn.scalar(text("SELECT RELEASE_LOCK(:name)"), {"name": BOOTSTRAP_LOCK_NAME})
-            except BaseException:
-                await conn.invalidate()
-                raise
+            # Dispose an uncertain lock without replacing the registration outcome.
+            with anyio.CancelScope(shield=True):
+                try:
+                    released = await conn.scalar(
+                        text("SELECT RELEASE_LOCK(:name)"), {"name": BOOTSTRAP_LOCK_NAME}
+                    )
+                except Exception:
+                    released = None
+                if released != 1:
+                    _LOGGER.warning("auth.bootstrap_lock_release_failed")
+                    try:
+                        await conn.invalidate()
+                    except Exception:
+                        _LOGGER.warning("auth.bootstrap_lock_invalidate_failed")
 
 
 def _setup_complete() -> HTTPException:

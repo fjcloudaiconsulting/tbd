@@ -19,8 +19,12 @@ that route.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
+import anyio
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -470,8 +474,6 @@ async def test_the_first_user_check_and_commit_run_under_the_bootstrap_lock(
     count zero users and both mint a superadmin. The real lock is MySQL's
     ``GET_LOCK``, fenced in ``test_register_bootstrap_lock_mysql.py``.
     """
-    from contextlib import asynccontextmanager
-
     events: list[str] = []
     real_count = auth_module._is_first_user_setup
 
@@ -500,6 +502,66 @@ async def test_the_bootstrap_lock_is_a_no_op_off_mysql(session_factory) -> None:
     async with session_factory() as db:
         async with auth_module._bootstrap_lock(db) as locked_db:
             assert locked_db is db
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body_fails", [False, True], ids=["created", "body-error"])
+async def test_bootstrap_release_failure_preserves_registration_outcome(
+    session_factory, monkeypatch, body_fails
+):
+    await _seed_default_plan(session_factory)
+    monkeypatch.setattr(app_settings, "app_env", "development")
+    monkeypatch.setattr(auth_module, "send_verification_email", lambda *args: None)
+    warning = Mock()
+    monkeypatch.setattr(auth_module._LOGGER, "warning", warning)
+    original_lock = auth_module._bootstrap_lock
+    body_error = RuntimeError("registration body failed")
+
+    invalidated = []
+
+    async def invalidate():
+        await anyio.lowlevel.checkpoint()
+        invalidated.append(True)
+
+    @asynccontextmanager
+    async def lock_with_release_failure(db):
+        with anyio.CancelScope() as scope:
+            async def scalar(statement, params):
+                if str(statement).startswith("SELECT GET_LOCK"):
+                    return 1
+                assert str(statement).startswith("SELECT RELEASE_LOCK")
+                scope.cancel()
+                await anyio.lowlevel.checkpoint()
+                raise RuntimeError("synthetic release failure")
+
+            conn = SimpleNamespace(scalar=scalar, rollback=AsyncMock(), invalidate=invalidate)
+            engine = SimpleNamespace(
+                dialect=SimpleNamespace(name="mysql"),
+                connect=lambda: nullcontext(conn),
+            )
+            request_db = SimpleNamespace(bind=engine, rollback=db.rollback)
+            with monkeypatch.context() as patch:
+                patch.setattr(auth_module, "AsyncSession", lambda **kwargs: nullcontext(db))
+                async with original_lock(request_db) as session:
+                    yield session
+
+    monkeypatch.setattr(auth_module, "_bootstrap_lock", lock_with_release_failure)
+    if body_fails:
+        monkeypatch.setattr(auth_module.subscription_service, "create_trial", AsyncMock(side_effect=body_error))
+
+    with TestClient(_make_app(session_factory)) as client:
+        if body_fails:
+            with pytest.raises(RuntimeError) as error:
+                client.post(REGISTER, json=_body())
+            assert error.value is body_error
+        else:
+            response = client.post(REGISTER, json=_body())
+            assert response.status_code == 201, response.text
+
+    assert invalidated == [True]
+    warning.assert_called_once_with("auth.bootstrap_lock_release_failed")
+    audit_rows = await _all_audit_rows(session_factory)
+    assert [row.event_type for row in audit_rows] == ([] if body_fails else ["auth.register.success"])
 
 
 @pytest.mark.asyncio
