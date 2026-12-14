@@ -22,6 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app import logs
 from app.models.account import Account, AccountType
 from app.models.category import Category, CategoryType
 from app.models.import_batch import ImportBatch, ImportBatchStatus, ImportSourceFormat
@@ -130,7 +131,12 @@ async def _retry_once(make):
     try:
         return await make()
     except OperationalError as exc:
-        if "1213" not in str(exc) and "1205" not in str(exc):
+        # A deadlock inside a SAVEPOINT surfaces as 1305 (MySQL rolled the whole transaction
+        # back, so ROLLBACK TO SAVEPOINT finds nothing): count it as the error before it.
+        errno = logs.mysql_errno(exc)
+        if errno == logs.SAVEPOINT_DOES_NOT_EXIST:
+            errno = logs.original_errno(exc)
+        if errno not in (1213, 1205):
             raise
         return await make()
 

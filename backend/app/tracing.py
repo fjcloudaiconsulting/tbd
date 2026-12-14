@@ -17,7 +17,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-import pymysql
 from opentelemetry import metrics, trace
 from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
@@ -39,6 +38,7 @@ from opentelemetry.trace import Span, SpanKind
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from sqlalchemy import Engine, event
 
+from app import logs
 from app.config import settings
 
 # Only W3C traceparent: never the global propagator, whose default also reads baggage, which is
@@ -133,12 +133,16 @@ def configure(service: str) -> None:
 
 def error_summary(error: BaseException) -> str:
     """The error's class, plus the MySQL error number for a driver error (1062 duplicate, 1213
-    deadlock, 2013 lost connection); never its message, which quotes row values."""
-    for candidate in (error, getattr(error, "orig", None)):
-        if isinstance(candidate, pymysql.err.MySQLError) and candidate.args:
-            if isinstance(candidate.args[0], int):
-                return f"{type(error).__name__} errno={candidate.args[0]}"
-    return type(error).__name__
+    deadlock, 2013 lost connection); never its message, which quotes row values. A 1305 raised
+    after an earlier MySQL error (the deadlock rolled the transaction and its savepoint back)
+    reports that earlier number and keeps the 1305 beside it."""
+    errno = logs.mysql_errno(error)
+    if errno is None:
+        return type(error).__name__
+    original = logs.original_errno(error)
+    if errno == logs.SAVEPOINT_DOES_NOT_EXIST and original is not None:
+        return f"{type(error).__name__} errno={original} savepoint_errno={errno}"
+    return f"{type(error).__name__} errno={errno}"
 
 
 def mark_error(current: Span, error: BaseException) -> None:

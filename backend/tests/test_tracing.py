@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind
 from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -442,6 +442,32 @@ def test_error_summary_is_the_class_and_mysql_errno_never_the_message():
     assert tracing.error_summary(driver) == "IntegrityError errno=1062"
     assert tracing.error_summary(KeyError(42)) == "KeyError"
     assert tracing.error_summary(ValueError("a@b.c")) == "ValueError"
+
+
+def test_error_summary_reports_the_deadlock_hidden_behind_a_lost_savepoint():
+    """TBD-819: InnoDB rolled the whole transaction back for a 1213, so ROLLBACK TO SAVEPOINT failed
+    with 1305. The summary leads with the 1213 and keeps the 1305 beside it, numbers only."""
+    try:
+        try:
+            raise pymysql.err.OperationalError(1213, "Deadlock found; row 'a@b.c'")
+        except pymysql.err.OperationalError as first:
+            raise OperationalError("UPDATE ...", {"email": "a@b.c"}, first) from first
+    except OperationalError:
+        try:
+            raise pymysql.err.OperationalError(1305, "SAVEPOINT sa_savepoint_1 does not exist")
+        except pymysql.err.OperationalError as driver:
+            lost = OperationalError("ROLLBACK TO SAVEPOINT sa_savepoint_1", None, driver)
+            lost.__cause__ = driver
+            summary = tracing.error_summary(lost)
+            # The driver error alone, as the engine's handle_error hook sees it, reaches the same 1213.
+            assert tracing.error_summary(driver) == "OperationalError errno=1213 savepoint_errno=1305"
+    assert summary == "OperationalError errno=1213 savepoint_errno=1305"
+    assert "a@b.c" not in summary
+
+
+def test_error_summary_leaves_a_lone_1305_alone():
+    driver = pymysql.err.OperationalError(1305, "SAVEPOINT x does not exist")
+    assert tracing.error_summary(driver) == "OperationalError errno=1305"
 
 
 # ── exporter gate ──────────────────────────────────────────────────────────

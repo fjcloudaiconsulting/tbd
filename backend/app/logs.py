@@ -76,8 +76,49 @@ def _causes(error: BaseException | None) -> Iterator[BaseException]:
         error = error.__cause__ or (None if suppressed else error.__context__)
 
 
+SAVEPOINT_DOES_NOT_EXIST = 1305
+
+
+def mysql_errno(error: BaseException) -> int | None:
+    """The MySQL error number of a driver error, or of the driver error a SQLAlchemy error wraps;
+    never the message, which quotes row values."""
+    for candidate in (error, getattr(error, "orig", None)):
+        if isinstance(candidate, pymysql.err.MySQLError) and candidate.args:
+            if isinstance(candidate.args[0], int):
+                return candidate.args[0]
+    return None
+
+
+def original_errno(error: BaseException | None) -> int | None:
+    """When MySQL rolls the whole transaction back (a 1213 deadlock victim), the later ROLLBACK TO
+    SAVEPOINT fails with 1305 and SQLAlchemy raises that over the 1213. Return the number of the
+    earlier MySQL error reachable from a 1305, or None when there is no 1305 or nothing before it.
+    Follows __context__ and __cause__ alike, suppression included: ``raise ... from`` hides the
+    context that holds the 1213."""
+    found: list[int] = []
+    saw_1305 = False
+    seen: set[int] = set()
+    stack = [error]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        errno = mysql_errno(current)
+        if errno == SAVEPOINT_DOES_NOT_EXIST:
+            saw_1305 = True
+        elif errno is not None:
+            found.append(errno)
+        # Last in, first out: the context is visited before the cause, so the older error is the
+        # earlier find; the first one found is the original.
+        stack.append(current.__cause__)
+        stack.append(current.__context__)
+    return found[0] if saw_1305 and found else None
+
+
 def _chain(error: BaseException | None) -> list[dict[str, Any]]:
     links: list[dict[str, Any]] = []
+    original = original_errno(error)
     for cause in _causes(error):
         kind = type(cause)
         link: dict[str, Any] = {
@@ -92,6 +133,10 @@ def _chain(error: BaseException | None) -> list[dict[str, Any]]:
         if isinstance(cause, pymysql.err.MySQLError) and cause.args:
             if isinstance(cause.args[0], int):
                 link["errno"] = cause.args[0]
+        # A 1305 after an earlier MySQL error is that error's aftermath (the transaction is gone,
+        # and so is the savepoint): say which, so triage does not read it as a savepoint bug.
+        if link.get("errno") == SAVEPOINT_DOES_NOT_EXIST and original is not None:
+            link["original_errno"] = original
         links.append(link)
     return links
 
