@@ -21,7 +21,7 @@
       "ForecastPlansClient": 1
     },
     "tests/app/recurring-demotion-notice.test.tsx": {
-      "RecurringPage": 6
+      "RecurringPage": 7
     },
     "tests/app/reports-editor-page.test.tsx": {
       "TagFilter": 1

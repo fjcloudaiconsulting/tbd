@@ -724,6 +724,49 @@ async def test_accepted_state_referrer_is_also_demoted(db_session):
 
 
 @pytest.mark.asyncio
+async def test_demoting_a_surviving_referrer_leaves_row_count_unchanged(db_session):
+    """TBD-405. A demoted referrer is NOT deleted, so it is still a live row
+    of its import batch and ``row_count`` must not move.
+
+    Kills: a ``row_delta`` increment in the ``for r in demoted:`` loop of
+    ``plan_batch_settlement``. ``row_count`` is the reconcile denominator
+    and must keep agreeing with the live table; counting a demoted-but-kept
+    row out of it breaks that in the opposite direction to TBD-311.
+    Only the accepted/pending counters move for a demotion (F10, F11).
+    """
+    seed = await _seed(db_session)
+    # A second row keeps the batch OPEN; accepting every row would close it.
+    await _create(
+        db_session, seed, account_id=seed["acct_a_id"],
+        amount="1.00", in_batch=True,
+    )
+    dup, canonical = await _make_matched_pair(
+        db_session, seed, amount="32.00",
+    )
+    await _reconcile(
+        db_session, seed, _transition(dup.id, ReconciliationState.ACCEPTED),
+    )
+    # Scalars, not the identity-mapped instance (see F34).
+    b = await _batch(db_session, seed)
+    before = (b.row_count, b.accepted_count, b.pending_count)
+    assert before == (2, 1, 1)
+
+    demoted = await transaction_service.delete_transaction(
+        db_session, seed["org_id"], canonical.id,
+    )
+
+    assert demoted == [dup.id]
+    assert (await _reload(db_session, dup.id)).reconciliation_state == "rejected"
+    after = await _batch(db_session, seed)
+    assert after.row_count == before[0], (
+        "the demoted row survives, so it is still counted in the batch"
+    )
+    assert after.accepted_count == before[1] - 1
+    assert after.pending_count == before[2]
+    await assert_invariant(db_session, seed)
+
+
+@pytest.mark.asyncio
 async def test_pending_review_referrer_demotion_decrements_pending_count_and_closes_batch(
     db_session,
 ):

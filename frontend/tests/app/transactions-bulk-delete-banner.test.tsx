@@ -408,6 +408,38 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     expect(region.getAttribute("aria-live")).toBe("polite");
   });
 
+  it("the bulk delete announces the demoted duplicates it reports (TBD-405)", async () => {
+    // Kills: removing `setNotice(demotionNotice(res?.demoted_ids ?? []))` from
+    // handleBulkDelete. The bulk path can demote as irreversibly as the single
+    // one, and the user must be told. Two ids, so the plural sentence is the
+    // one pinned here.
+    setupApiFetch({
+      requested_count: 4,
+      deleted_count: 4,
+      skipped_ids: [],
+      demoted_ids: [9001, 9002],
+    });
+    confirmBulkDelete(await openBulkDeleteDialog());
+
+    const notice = await screen.findByTestId("transactions-notice");
+    expect(notice.textContent).toBe(
+      "2 matched duplicates were marked rejected. They no longer count toward balances or reports.",
+    );
+  });
+
+  it("a bulk delete that demoted nothing shows no demotion notice (over-reach fence)", async () => {
+    setupApiFetch({
+      requested_count: 4,
+      deleted_count: 3,
+      skipped_ids: [4],
+      demoted_ids: [],
+    });
+    confirmBulkDelete(await openBulkDeleteDialog());
+
+    await screen.findByText(/^Deleted /);
+    expect(screen.queryByTestId("transactions-notice")).toBeNull();
+  });
+
   it("the demotion warning survives next to a partial success, in the same interaction", async () => {
     // Kills the naive setError -> setNotice swap: `notice` already holds the
     // demotion sentence one line earlier, and overwriting it drops a warning

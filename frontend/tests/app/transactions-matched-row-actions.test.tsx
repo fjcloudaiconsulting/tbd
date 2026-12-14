@@ -327,6 +327,32 @@ describe("TBD-294 — the delete says what it did", () => {
     expect(notice.textContent).toMatch(/balances or reports/i);
   });
 
+  it("reports every demoted duplicate in the plural after a single delete (TBD-405)", async () => {
+    const mock = setupApiFetch([ORDINARY]);
+    mock.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url.startsWith("/api/v1/accounts")) return [ACCT_CHECKING, ACCT_SAVINGS] as never;
+      if (url.startsWith("/api/v1/categories")) return [CATEGORY] as never;
+      if (url.startsWith("/api/v1/settings/billing-periods")) return [] as never;
+      if (opts?.method === "DELETE")
+        return { deleted: true, demoted_ids: [1, 2] } as never;
+      if (url.startsWith("/api/v1/transactions"))
+        return { items: [ORDINARY], total: 1, limit: 25, offset: 0 } as never;
+      return null as never;
+    });
+    render(<TransactionsPage />);
+    await screen.findAllByText(ORDINARY.description);
+
+    fireEvent.click(screen.getAllByLabelText(`Delete: ${ORDINARY.description}`)[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    // Kills: emptying the plural branch of `demotionNotice`. Every other
+    // fixture in this file passes one id, so a delete that demotes two or
+    // more duplicates could tell the user nothing at all.
+    const notice = await screen.findByTestId("transactions-notice");
+    expect(notice.textContent).toMatch(/2 matched duplicates were marked rejected/i);
+    expect(notice.textContent).toMatch(/They no longer count toward balances or reports/i);
+  });
+
   it("says nothing when nothing was demoted (over-reach fence)", async () => {
     // Without this, hard-coding the banner passes the fence above.
     setupApiFetch([ORDINARY]);

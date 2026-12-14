@@ -156,6 +156,27 @@ describe("recurring page — irreversible demotion is reported (TBD-312)", () =>
     });
   });
 
+  it("fence: two demoted duplicates are announced in the plural (TBD-405)", async () => {
+    mockApi({ stopped: true, pending_removed: 1, demoted_ids: [1, 2] });
+    render(<RecurringPage />);
+    await stopAndConfirm();
+
+    // Kills: emptying the plural branch of `demotionNotice`. Every other
+    // fixture in this file passes ONE id, so the plural sentence was never
+    // rendered and a user who demoted two or more duplicates could be told
+    // nothing at all.
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /2 matched duplicates were marked rejected\. They no longer count toward balances or reports\./,
+        ),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/1 pending transaction\(s\) removed/i),
+    ).toBeInTheDocument();
+  });
+
   it("control: a stop that demoted nothing says nothing about demotions", async () => {
     mockApi({ stopped: true, pending_removed: 2, demoted_ids: [] });
     render(<RecurringPage />);
