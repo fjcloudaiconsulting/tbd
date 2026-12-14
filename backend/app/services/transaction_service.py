@@ -818,11 +818,20 @@ async def _propagate_fields_to_series(
 
 async def refuse_row_date_at_frontier(
     db: AsyncSession, org_id: int, recurring_id: int, new_date: datetime.date,
+    current_date: datetime.date,
 ) -> None:
     """Refuse moving one series row onto or past where generation will probe
     next (TBD-509): its ``exists`` branch would find the row and spend that
     occurrence without writing one. Shared by ``update_transaction`` and the
     import inbox's edits (``reconciliation_service._apply_edits``).
+
+    Also refuse moving a row that already sits at or past the frontier
+    (TBD-806). A promoted source row whose ``next_due_date`` is on or before
+    its own date IS the frontier occurrence (``occurrences_elapsed=0``);
+    moving it to any other date leaves generation's ``exists`` probe empty at
+    ``next_due_date`` and generation writes a SECOND charge instead of
+    consuming this row. Such a row can only move after the series' next due
+    date changes. Rows strictly before the frontier move freely.
 
     A paused template resumes on a frontier re-anchored to at least ``p_start``,
     so its bound is the later of the two. An exhausted plan generates nothing
@@ -844,6 +853,16 @@ async def refuse_row_date_at_frontier(
             f"The series' next occurrence is due {bound.isoformat()}, so this "
             f"transaction's date must be before it. Choose an earlier date, or "
             f"change the series' next due date first."
+        )
+    if current_date >= bound and new_date != current_date:
+        # TBD-806: the row is (or is past) the frontier occurrence; any move
+        # desyncs generation's probe from the row. Reuses the TBD-755 PR1
+        # code so clients treat both surfaces the same way.
+        raise ConflictError(
+            "This transaction is still the series' next occurrence, so it "
+            "cannot move to an earlier date. Change the series' next due "
+            "date first.",
+            code="occurrence_on_frontier",
         )
 
 
@@ -936,7 +955,11 @@ async def update_transaction(
         and tx.recurring_id is not None
         and body.series_scope != "future"
     ):
-        await refuse_row_date_at_frontier(db, org_id, tx.recurring_id, body.date)
+        # TBD-509/TBD-806: refuse a move to or past the frontier, and a move
+        # away from a row that already sits at it (see the helper's docstring).
+        await refuse_row_date_at_frontier(
+            db, org_id, tx.recurring_id, body.date, tx.date,
+        )
 
     # Race detection: the unlocked preview saw an unlinked row, but a concurrent
     # pair_existing_transactions may have linked it. If the locked tx now has a

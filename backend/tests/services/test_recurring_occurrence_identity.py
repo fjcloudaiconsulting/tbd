@@ -980,3 +980,119 @@ async def test_x9_an_exhausted_plan_does_not_bound_row_dates(db_session):
         db_session, seed["org_id"], row_id, TransactionUpdate(date=frontier),
     )
     assert await _row_keys(db_session, seed["org_id"]) == {(tid, frontier)}
+
+
+async def test_x10_a_row_promoted_at_the_frontier_cannot_move_earlier(db_session):
+    """GUARD. TBD-806 repro. Promote a Rent row dated the 1st with ``next_due``
+    on the same date: the source row IS the frontier occurrence
+    (``occurrences_elapsed=0``). Moving it EARLIER used to pass
+    ``refuse_row_date_at_frontier`` (it only refused ``new_date >= bound``),
+    leaving generation's ``exists`` probe empty at the frontier so generation
+    wrote a SECOND charge. Now the move is refused and generation consumes the
+    existing row instead: one row, one charge."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+
+    src = Transaction(
+        org_id=seed["org_id"], account_id=seed["account_a"],
+        category_id=seed["cat_id"], description="rent", amount=Decimal("10.00"),
+        type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+        date=p_start,
+    )
+    db_session.add(src)
+    await db_session.commit()
+    promoted = await transaction_service.promote_to_recurring(
+        db_session, seed["org_id"], src.id,
+        PromoteToRecurringRequest(
+            frequency="monthly", next_due_date=p_start, occurrence_count=1,
+        ),
+        today=today,
+    )
+    tid = promoted.recurring_id
+    t = await _reload(db_session, tid)
+    assert (t.next_due_date, t.occurrences_elapsed) == (p_start, 0)
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, p_start)}
+
+    with pytest.raises(ConflictError, match="cannot move to an earlier date"):
+        await transaction_service.update_transaction(
+            db_session, seed["org_id"], src.id,
+            TransactionUpdate(date=p_start - DAY),
+        )
+    await db_session.rollback()
+
+    await recurring_service.generate_due_transactions(
+        db_session, seed["org_id"], today=today
+    )
+    # The refused edit left the row at the frontier, so generation's probe
+    # finds it and spends the single instalment: no second row is written.
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, p_start)}
+    assert (await _reload(db_session, tid)).occurrences_elapsed == 1
+
+
+async def test_x11_paused_bound_is_the_later_of_next_due_and_cycle_start(db_session):
+    """GUARD. TBD-806, paused variant. A paused template resumes on a frontier
+    re-anchored to at least ``p_start``, so the bound is the later of the two.
+    A row past the frozen ``next_due_date`` but BEFORE ``p_start`` still moves
+    earlier; a row AT ``p_start`` (the ``max()``'s term) does not."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+    frozen = p_start - relativedelta(months=2)
+    tid = (await _add(db_session, _template(
+        seed, frequency="monthly", next_due_date=frozen, is_active=False,
+        occurrences_elapsed=1, last_spent_date=frozen - relativedelta(months=1),
+    ))).id
+
+    mid = frozen + relativedelta(days=10)
+    row_mid = await _row_of(db_session, seed, tid, mid)
+    await transaction_service.update_transaction(
+        db_session, seed["org_id"], row_mid, TransactionUpdate(date=mid - DAY),
+    )
+
+    row_at = await _row_of(db_session, seed, tid, p_start)
+    with pytest.raises(ConflictError, match="cannot move to an earlier date"):
+        await transaction_service.update_transaction(
+            db_session, seed["org_id"], row_at,
+            TransactionUpdate(date=p_start - DAY),
+        )
+    await db_session.rollback()
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, mid - DAY), (tid, p_start)}
+
+
+async def test_x12_an_exhausted_plan_lets_a_frontier_row_move_earlier(db_session):
+    """GUARD. TBD-806, exhausted variant. A finished plan generates nothing
+    further, so nothing is refused -- mirror of ``X9`` with the row ON the
+    far side of the bound."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+    frontier = p_start + relativedelta(months=1)
+    tid = (await _add(db_session, _template(
+        seed, frequency="monthly", next_due_date=frontier, occurrence_count=1,
+        occurrences_elapsed=1, last_spent_date=p_start,
+    ))).id
+    row_id = await _row_of(db_session, seed, tid, frontier)
+
+    await transaction_service.update_transaction(
+        db_session, seed["org_id"], row_id, TransactionUpdate(date=p_start),
+    )
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, p_start)}
+
+
+async def test_x13_a_row_strictly_before_the_frontier_still_moves_earlier(db_session):
+    """GUARD. TBD-806, the allowed side. The refusal is about the frontier
+    occurrence only: a row strictly before it moving EARLIER stays legal."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+    frontier = p_start + relativedelta(months=1)
+    tid = (await _add(db_session, _template(
+        seed, frequency="monthly", next_due_date=frontier, occurrence_count=12,
+    ))).id
+    row_id = await _row_of(db_session, seed, tid, frontier - WEEK)
+
+    await transaction_service.update_transaction(
+        db_session, seed["org_id"], row_id, TransactionUpdate(date=p_start),
+    )
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, p_start)}
