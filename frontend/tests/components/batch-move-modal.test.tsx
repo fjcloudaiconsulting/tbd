@@ -237,8 +237,12 @@ describe("BatchMoveModal async onSuccess", () => {
     );
 
     fireEvent.click(await screen.findByTestId("batch-move-target-200"));
+    // `batch-move-preview` renders as soon as a target is picked, including
+    // while the preview is still loading, and confirm stays disabled until
+    // the preview resolves. Wait for the loaded counts before clicking
+    // confirm, or the click can land on the disabled button (TBD-515).
     await waitFor(() => {
-      expect(screen.getByTestId("batch-move-preview")).toBeInTheDocument();
+      expect(screen.getByTestId("batch-move-preview").textContent).toMatch(/Reassigns/);
     });
     fireEvent.click(screen.getByTestId("batch-move-confirm"));
 
