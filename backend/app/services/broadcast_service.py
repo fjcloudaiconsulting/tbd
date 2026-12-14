@@ -47,6 +47,7 @@ from app.services.email_service import (
     BatchSendResult,
     SendDisposition,
     send_batch,
+    send_failure_summary,
 )
 from app import tracing
 
@@ -894,8 +895,8 @@ async def _run_drain_loop(
             # fail-safe classification is INDETERMINATE, never REJECTED.
             result = BatchSendResult(
                 SendDisposition.INDETERMINATE,
-                f"send_batch raised: {exc}; Mailgun's answer is unknown, so "
-                "these rows are NOT re-sent",
+                f"send_batch raised ({send_failure_summary(exc)}); Mailgun's "
+                "answer is unknown, so these rows are NOT re-sent",
             )
         did_send = True
 

@@ -166,6 +166,20 @@ def _classify_send_exception(exc: BaseException) -> SendDisposition:
     return SendDisposition.INDETERMINATE
 
 
+def send_failure_summary(exc: BaseException) -> str:
+    """The text a failed send may carry into a stored or logged reason.
+
+    ``tracing.error_summary(exc)`` (the class, never the message: a provider's
+    error text can quote recipient addresses or request data) plus the HTTP
+    status when the exception carries a response (``httpx.HTTPStatusError``).
+    """
+    summary = tracing.error_summary(exc)
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        summary = f"{summary} status={status}"
+    return summary
+
+
 # ─── Brand surface constants (mirrors frontend/lib/brand.ts) ───
 # Email clients can't import a TS module, so we hold the canonical values
 # as hex literals here. If ``frontend/lib/brand.ts`` changes, update this
@@ -549,9 +563,9 @@ async def send_batch(
         )
     except Exception as exc:
         # Never log to_list / recipient_variables / bodies (MA5) — only the
-        # count, subject, and the exception's str() (httpx surfaces status /
-        # reason there, not our request payload). ``error_type`` rides along
-        # because ``str(exc)`` is empty for any zero-message exception.
+        # count, subject, and the exception's class (``error_summary``). The
+        # exception's message is neither logged nor stored in ``reason``: a
+        # provider's error text can quote recipient addresses (TBD-825).
         logger.error(
             "broadcast_batch_failed",
             extra={
@@ -564,14 +578,13 @@ async def send_batch(
         disposition = _classify_send_exception(exc)
         if disposition is SendDisposition.REJECTED:
             reason = (
-                f"Mailgun did not accept the batch ({type(exc).__name__}: "
-                f"{exc}); nothing was queued"
+                f"Mailgun did not accept the batch ({send_failure_summary(exc)}); "
+                "nothing was queued"
             )
         else:
             reason = (
-                f"the batch send did not complete ({type(exc).__name__}: "
-                f"{exc}) and Mailgun's answer is unknown, so these rows are "
-                "NOT re-sent"
+                f"the batch send did not complete ({send_failure_summary(exc)}) "
+                "and Mailgun's answer is unknown, so these rows are NOT re-sent"
             )
         return BatchSendResult(disposition, reason)
 
