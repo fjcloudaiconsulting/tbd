@@ -1248,3 +1248,78 @@ async def test_launch_on_an_already_active_id_logs_the_skip(
     skips = [ln for ln in log_lines() if ln["msg"] == "broadcast_drain_already_active"]
     assert skips, "a launch skipped because of the registry must be observable"
     assert skips[0]["broadcast_id"] == stale_id
+
+
+# ─── TBD-825: a failed send's error text never reaches the row or the logs ──
+
+
+def _every_column(row: EmailBroadcastRecipient) -> str:
+    """Every column of a recipient row, rendered, so a leak cannot hide in one."""
+    return json.dumps(
+        {c.name: str(getattr(row, c.name)) for c in row.__table__.columns}
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_batch_raising_stores_and_logs_only_the_summary(
+    session_factory, monkeypatch, log_lines
+):
+    """(b) The drain's own ``except`` around ``send_batch``: the stored reason
+    and the ``broadcast_batch_indeterminate`` record hold the class and the
+    status, never the exception's message."""
+    from tests.services.test_batch_send_error_redaction import SECRET, _status_error
+
+    monkeypatch.setattr(
+        broadcast_service, "send_batch", AsyncMock(side_effect=_status_error(503))
+    )
+    broadcast_id, _users, _recips = await _seed(session_factory, [{}, {}])
+
+    await broadcast_service._drain(session_factory, broadcast_id)
+
+    rows = await _recipient_rows(session_factory, broadcast_id)
+    # Disposition untouched: unknown answer, rows stay ``sent``, not re-sent.
+    assert [r.status for r in rows.values()] == [RecipientStatus.SENT] * 2
+    for r in rows.values():
+        assert r.error == (
+            "send_batch raised (HTTPStatusError status=503); Mailgun's answer "
+            "is unknown, so these rows are NOT re-sent"
+        )
+        assert "SECRET" not in _every_column(r)
+    lines = log_lines()
+    events = [ln for ln in lines if ln["msg"] == "broadcast_batch_indeterminate"]
+    assert len(events) == 1
+    assert events[0]["reason"] == rows["user0@x.io"].error
+    assert SECRET not in json.dumps(lines)
+
+
+@pytest.mark.asyncio
+async def test_real_send_batch_failure_leaves_no_secret_in_row_or_logs(
+    session_factory, monkeypatch, log_lines
+):
+    """(a)+(b) end to end: the real ``send_batch`` classifies a 4xx whose
+    message holds SECRET as REJECTED; the rows revert to ``failed`` with the
+    summary only, and no log record carries SECRET in its message or extras."""
+    from tests.services.test_batch_send_error_redaction import (
+        SECRET,
+        _install_exploding_transport,
+        _prod_mailgun,
+        _status_error,
+    )
+
+    _prod_mailgun(monkeypatch)
+    _install_exploding_transport(monkeypatch, _status_error(400))
+    broadcast_id, _users, _recips = await _seed(session_factory, [{}, {}])
+
+    await broadcast_service._drain(session_factory, broadcast_id)
+
+    rows = await _recipient_rows(session_factory, broadcast_id)
+    assert [r.status for r in rows.values()] == [RecipientStatus.FAILED] * 2
+    for r in rows.values():
+        assert r.error == (
+            "Mailgun did not accept the batch (HTTPStatusError status=400); "
+            "nothing was queued"
+        )
+        assert "SECRET" not in _every_column(r)
+    lines = log_lines()
+    assert [ln for ln in lines if ln["msg"] == "broadcast_batch_failed"]
+    assert SECRET not in json.dumps(lines)
