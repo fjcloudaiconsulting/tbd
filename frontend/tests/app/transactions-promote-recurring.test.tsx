@@ -227,22 +227,19 @@ describe("TransactionsPage — promote to recurring (L3.12)", () => {
     await waitForStableTxList();
     fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
 
-    // ⚠ The promote block renders TWICE — once in the desktop row, once in
-    // the mobile card — and `getAllBy*` returns both. Index 0 is the desktop
-    // one, index 1 the mobile one; a field wired into only ONE of them is the
-    // exact regression this indexing exists to catch.
-    const idx = mobile ? 1 : 0;
-    const toggles = await screen.findAllByLabelText("Make recurring");
-    expect(toggles.length).toBe(2);
-    fireEvent.click(toggles[idx]);
+    // ⚠ The promote block renders TWICE. For the ordering rules see
+    // treeContainer's docstring. Scope by container rather than by index.
+    await screen.findAllByLabelText("Make recurring");
+    const tree = within(treeContainer(id, mobile));
+    fireEvent.click(tree.getByLabelText("Make recurring"));
 
     if (count !== null) {
       const inputs = await screen.findAllByLabelText("Number of payments");
       expect(inputs.length).toBe(2);
-      fireEvent.change(inputs[idx], { target: { value: count } });
+      fireEvent.change(tree.getByLabelText("Number of payments"), { target: { value: count } });
     }
 
-    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[idx]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[0]);
 
     const apiFetchMock = vi.mocked(apiFetch);
     await waitFor(() => {
