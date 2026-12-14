@@ -29,7 +29,7 @@ app = [
     "python-dateutil==4.0.0",
     "httpx==0.29.0",
     "slowapi==0.1.10",
-    "pyotp==2.12.4",
+    "pyotp==2.12.5",
     "qrcode[pil]==8.2",
     "cryptography==51.0.1",
     "ofxtools~=1.2.0",
@@ -43,7 +43,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-split==0.11.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "pytest-cov==7.1.0",
     "aiosqlite==0.22.1",
 ]
