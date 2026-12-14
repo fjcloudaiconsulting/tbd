@@ -22,7 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app import logs
+from app import logs, tracing
 from app.models.account import Account, AccountType
 from app.models.category import Category, CategoryType
 from app.models.import_batch import ImportBatch, ImportBatchStatus, ImportSourceFormat
@@ -41,6 +41,7 @@ from app.services import (
     recurring_service,
     transaction_service,
 )
+from tests.services._mysql_retry import _retry_once
 
 URL = os.environ.get("OCCURRENCE_BIND_MYSQL_URL")
 if not URL:
@@ -125,20 +126,6 @@ def _bind_body(seed, *, amount: str, on: datetime.date, due: datetime.date,
             bind_due_date=due, bind_occurrence_id=occurrence_id,
         )],
     )
-
-
-async def _retry_once(make):
-    try:
-        return await make()
-    except OperationalError as exc:
-        # A deadlock inside a SAVEPOINT surfaces as 1305 (MySQL rolled the whole transaction
-        # back, so ROLLBACK TO SAVEPOINT finds nothing): count it as the error before it.
-        errno = logs.mysql_errno(exc)
-        if errno == logs.SAVEPOINT_DOES_NOT_EXIST:
-            errno = logs.original_errno(exc)
-        if errno not in (1213, 1205):
-            raise
-        return await make()
 
 
 async def _confirm(factory, seed, body, today):
@@ -281,6 +268,55 @@ async def test_create_path_bind_races_generation(factory, monkeypatch, first):
     # One bank row either way, and only its 365.00 in the balance.
     assert len([t for t in rows if t.recurring_id is None]) == 1
     assert balance == _counted(rows) == Decimal("-365.00")
+
+
+async def test_a_deadlock_inside_a_savepoint_keeps_the_1213_reachable(factory):
+    """TBD-819: the real error shape of a deadlock victim inside a SAVEPOINT.
+
+    Two sessions, each in a transaction with a SAVEPOINT, lock the organization row and the
+    account row in opposite order. InnoDB picks one victim and rolls its whole transaction back,
+    so the victim's ROLLBACK TO SAVEPOINT fails with 1305. Triage must still see the 1213: in
+    the log chain (``original_errno`` on the 1305 link) and in the trace's error summary.
+    Ordered with events, no sleeps.
+    """
+    seed = await _seed(factory, next_due=JUL_1, generate_today=None)
+    org_row = text("SELECT id FROM organizations WHERE id = :i FOR UPDATE"), {"i": seed["org_id"]}
+    account_row = text("SELECT id FROM accounts WHERE id = :i FOR UPDATE"), {"i": seed["account_id"]}
+    holds_first = {"a": asyncio.Event(), "b": asyncio.Event()}
+
+    async def side(name: str, other: str, first, second) -> OperationalError | None:
+        async with factory() as db:
+            try:
+                async with db.begin_nested():
+                    await db.execute(*first)
+                    holds_first[name].set()
+                    await holds_first[other].wait()
+                    await db.execute(*second)
+            except OperationalError as exc:
+                return exc
+            finally:
+                await db.rollback()
+        return None
+
+    try:
+        async with asyncio.timeout(30):
+            results = await asyncio.gather(
+                side("a", "b", org_row, account_row),
+                side("b", "a", account_row, org_row),
+            )
+    finally:
+        for event in holds_first.values():
+            event.set()
+
+    victims = [exc for exc in results if exc is not None]
+    assert len(victims) == 1, "InnoDB must pick exactly one deadlock victim"
+    victim = victims[0]
+    links = logs._chain(victim)
+    assert any(
+        link.get("errno") == logs.SAVEPOINT_DOES_NOT_EXIST and link.get("original_errno") == 1213
+        for link in links
+    ), links
+    assert tracing.error_summary(victim).startswith("OperationalError errno=1213")
 
 
 async def test_bind_races_a_reconcile_match(factory):

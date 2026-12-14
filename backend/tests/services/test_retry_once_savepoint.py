@@ -5,7 +5,7 @@ import pymysql
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from tests.services.test_occurrence_bind_mysql import _retry_once
+from tests.services._mysql_retry import _retry_once
 
 
 def _driver(errno: int) -> pymysql.err.OperationalError:
