@@ -494,6 +494,77 @@ def test_fr4_tightened_limits_hold():
         Args.model_validate({"date_from": "2026-01-01", "date_to": "2026-01-31"})  # no category_match
 
 
+def _missing_route_limit(tool: ToolSpec, route) -> str | None:
+    """TBD-829: a failure message when ``route`` (the tool's mirrored route)
+    carries a per-user slowapi limit and ``tool.route_limit`` is not that
+    route's handler, else None. ``registry.register`` only validates a
+    ``route_limit`` that is set; this is the opposite case, where the agent
+    would skip a limit REST draws and stop sharing its bucket. Per-address
+    limits are ignored, as ``actions.route_gate`` ignores them."""
+    from app.agent.actions import route_limits
+    from app.rate_limit import user_rate_limit_key
+
+    endpoint = route.endpoint
+    if not any(lim.key_func is user_rate_limit_key for lim in route_limits(endpoint)):
+        return None
+    name = f"{endpoint.__module__}.{endpoint.__name__}"
+    fn = tool.route_limit
+    if fn is not None and f"{fn.__module__}.{fn.__name__}" == name:
+        return None
+    method, path = tool.mirrors_route
+    return (
+        f"{tool.name}: route {method} {path} has a per-user limit but the tool has no "
+        f"route_limit={name} (set route_limit to the route's handler)"
+    )
+
+
+@pytest.mark.parametrize("tool", TOOLS, ids=lambda t: t.name)
+def test_route_limit_is_declared_when_the_mirrored_route_has_a_per_user_limit(tool):
+    """FENCE (TBD-829). Wrong implementation: a per-user ``@limiter.limit`` added
+    to a route whose tool has no ``route_limit``, so the agent skips it."""
+    route = _live_routes()[tool.mirrors_route]
+    assert _missing_route_limit(tool, route) is None
+
+
+def _unlimited_tool_and_route():
+    from app.agent.actions import route_limits
+
+    routes = _live_routes()
+    for tool in TOOLS:
+        route = routes[tool.mirrors_route]
+        if tool.route_limit is None and not route_limits(route.endpoint):
+            return tool, route
+    raise AssertionError("no tool mirrors a route with no limit at all")
+
+
+def test_route_limit_fence_bites_on_a_new_per_user_limit(monkeypatch):
+    """The fence helper fails once an unlimited mirrored route gains a per-user
+    limit, names the tool and route, and stays quiet for a per-address one."""
+    from app.rate_limit import get_client_ip, limiter, user_rate_limit_key
+
+    tool, route = _unlimited_tool_and_route()
+    name = f"{route.endpoint.__module__}.{route.endpoint.__name__}"
+    assert _missing_route_limit(tool, route) is None
+
+    # monkeypatch restores the registry entry after the test.
+    monkeypatch.setitem(limiter._route_limits, name, [SimpleNamespace(key_func=get_client_ip, scope=None)])
+    assert _missing_route_limit(tool, route) is None  # per-address only
+
+    monkeypatch.setitem(limiter._route_limits, name, [SimpleNamespace(key_func=user_rate_limit_key, scope=None)])
+    msg = _missing_route_limit(tool, route)
+    assert msg is not None
+    assert tool.name in msg and route.path in msg and f"route_limit={name}" in msg
+
+    # A route_limit on some other handler does not satisfy it.
+    other = next(t for t in TOOLS if t.route_limit is not None)
+    wrong = SimpleNamespace(name=tool.name, mirrors_route=tool.mirrors_route, route_limit=other.route_limit)
+    assert _missing_route_limit(wrong, route) is not None
+
+    # The tool declaring the route's own handler satisfies it.
+    own = SimpleNamespace(name=tool.name, mirrors_route=tool.mirrors_route, route_limit=route.endpoint)
+    assert _missing_route_limit(own, route) is None
+
+
 # ── F-R5 ──────────────────────────────────────────────────────────────────
 
 _EGRESS = re.compile(
