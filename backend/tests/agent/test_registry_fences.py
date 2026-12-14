@@ -12,22 +12,16 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from fastapi.dependencies.utils import request_params_to_args
-from limits import parse
 from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
-from slowapi.util import get_remote_address
-from slowapi.wrappers import Limit
 from starlette.datastructures import QueryParams
 
 import app.agent.registry as registry
-from app.agent.actions import route_limits
 from app.agent.route_tool import _without_none
-from app.rate_limit import limiter, user_rate_limit_key
 from app.agent.registry import (
     ROLE_RANK,
     ToolError,
