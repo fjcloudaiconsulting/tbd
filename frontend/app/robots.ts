@@ -36,7 +36,8 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
     ],
+    // No `host` directive (TBD-596): it is non-standard and the sitemap
+    // pointer below already advertises the canonical host.
     sitemap: `${siteUrl}/sitemap.xml`,
-    host: siteUrl,
   };
 }
