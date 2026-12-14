@@ -9,4 +9,4 @@ permissions:
 
 jobs:
   pr-title:
-    uses: fjcloudaiconsulting/.github/.github/workflows/pr-title.yml@37942ebe72f7f8ce06d988a075d195ad871ebde6 # v1.7.0
+    uses: fjcloudaiconsulting/.github/.github/workflows/pr-title.yml@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
