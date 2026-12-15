@@ -13,6 +13,7 @@ from pathlib import Path
 import pymysql
 import pytest
 import uvicorn.config
+from sqlalchemy.exc import OperationalError
 
 from app import logs, tracing
 from opentelemetry.trace import SpanKind
@@ -136,6 +137,83 @@ def test_f6_a_mysql_error_is_its_number_never_its_row(log_lines):
     line = log_lines()[-1]
     assert line["exc"][0]["errno"] == 1062
     assert "a@b.c" not in json.dumps(line)
+
+
+def _deadlock_then_savepoint_lost(*, driver_in_context: bool) -> BaseException:
+    """What SQLAlchemy raises when InnoDB picks the transaction as a deadlock victim inside a
+    SAVEPOINT: MySQL rolled everything back, so ROLLBACK TO SAVEPOINT fails with 1305. The 1305
+    wrapper is ``raise ... from`` its driver error. The 1213 is that driver error's context when the
+    driver raised while the deadlock was handled; otherwise only the wrapper holds it, and the
+    ``from`` hides it from a walk of __cause__."""
+    driver_1305 = pymysql.err.OperationalError(1305, "SAVEPOINT sa_savepoint_1 does not exist")
+    try:
+        try:
+            try:
+                raise pymysql.err.OperationalError(1213, f"Deadlock found; row '{VALUE}'")
+            except pymysql.err.OperationalError as driver:
+                raise OperationalError("UPDATE accounts ...", {}, driver) from driver
+        except OperationalError:
+            if driver_in_context:
+                try:
+                    raise driver_1305
+                except pymysql.err.OperationalError:
+                    pass
+            raise OperationalError("ROLLBACK TO SAVEPOINT sa_savepoint_1", None, driver_1305) from driver_1305
+    except OperationalError as error:
+        return error
+    raise AssertionError("unreachable")
+
+
+# TBD-819: a deadlock inside a SAVEPOINT must log as 1213, not as the 1305 that hides it.
+@pytest.mark.parametrize("driver_in_context", [True, False])
+def test_a_savepoint_lost_after_a_deadlock_logs_the_original_1213(log_lines, driver_in_context):
+    log.error("m", exc_info=_deadlock_then_savepoint_lost(driver_in_context=driver_in_context))
+
+    line = log_lines()[-1]
+    lost = [link for link in line["exc"] if link.get("errno") == 1305]
+    # The 1305 stays visible, tagged with the deadlock behind it; only numbers are logged.
+    assert [link["original_errno"] for link in lost] == [1213]
+    assert "SECRET" not in json.dumps(line)
+    assert "does not exist" not in json.dumps(line)
+
+
+def test_a_lone_1305_or_another_error_carries_no_original_errno(log_lines):
+    log.error("m", exc_info=_raised(pymysql.err.OperationalError, 1305, "savepoint gone"))
+    log.error("m", exc_info=_raised(pymysql.err.OperationalError, 1213, "deadlock"))
+
+    lone, deadlock = log_lines()[-2:]
+    assert "original_errno" not in lone["exc"][0]
+    assert "original_errno" not in deadlock["exc"][0]
+    assert deadlock["exc"][0]["errno"] == 1213
+
+
+@pytest.mark.parametrize("driver_in_context", [True, False])
+def test_a_later_error_above_the_lost_savepoint_is_not_its_original(log_lines, driver_in_context):
+    """The handler runs another statement that fails with 1062: that error sits above the 1305 and
+    must not be named as the cause of the lost savepoint; the 1213 behind it still is."""
+    try:
+        try:
+            raise _deadlock_then_savepoint_lost(driver_in_context=driver_in_context)
+        except OperationalError:
+            raise pymysql.err.IntegrityError(1062, f"Duplicate entry '{VALUE}'")
+    except pymysql.err.IntegrityError as later:
+        error = later
+
+    log.error("m", exc_info=error)
+
+    line = log_lines()[-1]
+    assert line["exc"][0]["errno"] == 1062
+    assert "original_errno" not in line["exc"][0]
+    lost = [link for link in line["exc"] if link.get("errno") == 1305]
+    assert [link["original_errno"] for link in lost] == [1213]
+    assert logs.original_errno(error) == 1213
+
+
+def test_original_errno_prefers_the_earliest_error_and_ignores_a_chain_without_1305():
+    for in_context in (True, False):
+        assert logs.original_errno(_deadlock_then_savepoint_lost(driver_in_context=in_context)) == 1213
+    assert logs.original_errno(_raised(pymysql.err.OperationalError, 1213, "x")) is None
+    assert logs.original_errno(None) is None
 
 
 # F7: a non-string message is its class.
