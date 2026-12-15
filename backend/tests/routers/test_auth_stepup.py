@@ -748,9 +748,16 @@ async def test_stepup_token_post_timeout_redirects_and_audits_timeout(
     user_id = await _seed_user(session_factory, email="alice@acme.io")
     app = _make_app(session_factory, user_id)
     monkeypatch.setattr(auth_module, "GOOGLE_OAUTH_TOTAL_TIMEOUT_S", 0.05)
-    _patch_httpx_for_email(monkeypatch, "alice@acme.io", hang_on="post", delay_s=2.0)
+    # TBD-828: the hang is far longer than any plausible runner stall, so
+    # the bound below is a fraction of it and cannot flake. Only the
+    # callback request is timed (app startup and `initiate` are not part
+    # of the timeout path). Without the aggregate timeout the mocked POST
+    # sleeps the whole `hang_s`, which exceeds the bound.
+    hang_s = 30.0
+    _patch_httpx_for_email(
+        monkeypatch, "alice@acme.io", hang_on="post", delay_s=hang_s
+    )
 
-    started = time.monotonic()
     with TestClient(app) as client:
         init = client.post(
             "/api/v1/auth/sso-stepup/initiate", json={"action": "email_change"}
@@ -759,17 +766,21 @@ async def test_stepup_token_post_timeout_redirects_and_audits_timeout(
         state = init.cookies.get("oauth_state")
         client.cookies.set("oauth_state", state)
 
+        started = time.monotonic()
         res = client.get(
             "/api/v1/auth/sso-stepup/callback",
             params={"code": "fake-google-code", "state": state},
             follow_redirects=False,
         )
-    elapsed = time.monotonic() - started
+        elapsed = time.monotonic() - started
 
     assert res.status_code == 307, res.text
     location = res.headers.get("location", "")
     assert location.endswith("/settings?sso_stepup_error=token"), location
-    assert elapsed < 1.0, elapsed
+    # The request returned long before the hang would have finished: the
+    # 0.05s aggregate timeout fired. hang_s / 2 leaves 15s of headroom
+    # for a slow runner while still failing if the timeout is not applied.
+    assert elapsed < hang_s / 2, elapsed
 
     set_cookies = res.headers.get_list("set-cookie")
     cleared = [c for c in set_cookies if c.startswith('oauth_state=""')]
