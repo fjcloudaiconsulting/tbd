@@ -30,6 +30,7 @@ vi.mock("next/navigation", () => ({
 // land in the DOM with their fill attribute. The dashboard's Forecast by
 // Category bar passes a list of Cell children whose fills encode the
 // over/under-plan classification, that's what this test asserts.
+// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
 vi.mock("recharts", () => {
   return {
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
