@@ -15,6 +15,7 @@ import {
   type CompareProjection,
 } from "@/components/scenarios/ComparisonView";
 
+// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-responsive">{children}</div>
