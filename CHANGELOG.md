@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.315.2](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.1...v0.315.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **email:** keep exception text out of batch send reasons (TBD-825) ([#1202](https://github.com/fjcloudaiconsulting/tbd/issues/1202)) ([fcf5bb4](https://github.com/fjcloudaiconsulting/tbd/commit/fcf5bb45310618c7bb652eff315fd43647186292))
+* **frontend:** scope promoteWithCount queries to the named render tree (TBD-313) ([#1209](https://github.com/fjcloudaiconsulting/tbd/issues/1209)) ([149eb88](https://github.com/fjcloudaiconsulting/tbd/commit/149eb8801e2f2db8cf3833cbaae970745b94a443))
+* **logs:** report the deadlock behind a lost savepoint (TBD-819) ([#1205](https://github.com/fjcloudaiconsulting/tbd/issues/1205)) ([be30565](https://github.com/fjcloudaiconsulting/tbd/commit/be30565e21ea5ce8ec3e5c7786e36ef8ff8b79a6))
+* **recurring:** refuse moving a just-promoted row earlier (TBD-806) ([#1204](https://github.com/fjcloudaiconsulting/tbd/issues/1204)) ([20e5459](https://github.com/fjcloudaiconsulting/tbd/commit/20e54590a2f9f39ec596f9e58b9ebac7df517958))
+* **seo:** app-host sitemap lists only /register; drop robots host (TBD-596) ([#1201](https://github.com/fjcloudaiconsulting/tbd/issues/1201)) ([9b1ae4d](https://github.com/fjcloudaiconsulting/tbd/commit/9b1ae4dd4085bd9b3615431430c524b933874cc4))
+
 ## [0.315.1](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.0...v0.315.1) (2026-12-08)
 
 
