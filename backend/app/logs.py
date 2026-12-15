@@ -94,7 +94,9 @@ def original_errno(error: BaseException | None) -> int | None:
     SAVEPOINT fails with 1305 and SQLAlchemy raises that over the 1213. Return the number of the
     earlier MySQL error reachable from a 1305, or None when there is no 1305 or nothing before it.
     Follows __context__ and __cause__ alike, suppression included: ``raise ... from`` hides the
-    context that holds the 1213."""
+    context that holds the 1213. Errors above the 1305 (a later 1062 or 2013 raised while handling
+    it) come first in the walk and are not the original: only what is reached after the 1305
+    counts."""
     found: list[int] = []
     saw_1305 = False
     seen: set[int] = set()
@@ -107,7 +109,7 @@ def original_errno(error: BaseException | None) -> int | None:
         errno = mysql_errno(current)
         if errno == SAVEPOINT_DOES_NOT_EXIST:
             saw_1305 = True
-        elif errno is not None:
+        elif errno is not None and saw_1305:
             found.append(errno)
         # Last in, first out: the context is visited before the cause, so the older error is the
         # earlier find; the first one found is the original.

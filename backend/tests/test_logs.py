@@ -187,6 +187,28 @@ def test_a_lone_1305_or_another_error_carries_no_original_errno(log_lines):
     assert deadlock["exc"][0]["errno"] == 1213
 
 
+@pytest.mark.parametrize("driver_in_context", [True, False])
+def test_a_later_error_above_the_lost_savepoint_is_not_its_original(log_lines, driver_in_context):
+    """The handler runs another statement that fails with 1062: that error sits above the 1305 and
+    must not be named as the cause of the lost savepoint; the 1213 behind it still is."""
+    try:
+        try:
+            raise _deadlock_then_savepoint_lost(driver_in_context=driver_in_context)
+        except OperationalError:
+            raise pymysql.err.IntegrityError(1062, f"Duplicate entry '{VALUE}'")
+    except pymysql.err.IntegrityError as later:
+        error = later
+
+    log.error("m", exc_info=error)
+
+    line = log_lines()[-1]
+    assert line["exc"][0]["errno"] == 1062
+    assert "original_errno" not in line["exc"][0]
+    lost = [link for link in line["exc"] if link.get("errno") == 1305]
+    assert [link["original_errno"] for link in lost] == [1213]
+    assert logs.original_errno(error) == 1213
+
+
 def test_original_errno_prefers_the_earliest_error_and_ignores_a_chain_without_1305():
     for in_context in (True, False):
         assert logs.original_errno(_deadlock_then_savepoint_lost(driver_in_context=in_context)) == 1213
