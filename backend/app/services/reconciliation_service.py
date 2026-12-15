@@ -1482,9 +1482,17 @@ async def _reconcile_one(
         )
 
     source_state = tx.reconciliation_state
-    if source_state == target_state:
+    if source_state == target_state and target_state not in (
+        ReconciliationState.EDITED.value,
+        ReconciliationState.MATCHED.value,
+    ):
         # No-op: idempotent self-transition. Skip counter updates so the
-        # batch stays consistent.
+        # batch stays consistent. Only targets that carry no payload qualify
+        # (``_validate_payload_shape`` allows ``edits`` solely for EDITED and
+        # ``match_with_transaction_id`` solely for MATCHED). EDITED -> EDITED
+        # and MATCHED -> MATCHED carry one, so returning here would drop it
+        # and answer success; they fall through to ``_validate_transition``,
+        # which refuses both (TBD-408).
         return tx
 
     _validate_transition(
