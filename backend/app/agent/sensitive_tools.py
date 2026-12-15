@@ -31,6 +31,7 @@ from app.services import transaction_service
 from app.services.category_rules_service import normalize_description
 from app.services.currency_service import normalise_currency
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.recurring_service import _validate_skip_candidate
 from app.services.reconciliation_service import PENDING_STATES
 from app.services.transaction_filters import (
     contributes_to_cached_balance,
@@ -646,9 +647,8 @@ register(route_tool(
 async def _skip_preview(ctx: ToolContext, args) -> Preview:
     """Preview for skipping an already-generated recurring occurrence.
 
-    Replicates the validation from ``recurring_service.skip_occurrence``:
-    the row must be a PENDING, accepted, recurring occurrence with no links
-    in either direction and no import batch.
+    Validates with the shared ``_validate_skip_candidate`` so the two cannot drift
+    from ``skip_occurrence``.
     """
     tx = await ctx.db.scalar(
         select(Transaction)
@@ -656,18 +656,7 @@ async def _skip_preview(ctx: ToolContext, args) -> Preview:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if tx is None:
-        raise NotFoundError("Transaction")
-    if tx.recurring_id is None:
-        raise ConflictError("Only a recurring occurrence can be skipped.")
-    if tx.status != TransactionStatus.PENDING:
-        raise ConflictError("Only a pending occurrence can be skipped.")
-    if tx.reconciliation_state != "accepted":
-        raise ConflictError(f"This transaction is already {tx.reconciliation_state}.")
-    if tx.import_batch_id is not None:
-        raise ConflictError("An imported transaction cannot be skipped.")
-    if tx.linked_transaction_id is not None:
-        raise ConflictError("A linked transaction cannot be skipped; unlink it first.")
+    _validate_skip_candidate(tx)
     referrer = await ctx.db.scalar(
         select(Transaction.id)
         .where(Transaction.org_id == ctx.org_id, Transaction.linked_transaction_id == tx.id)
