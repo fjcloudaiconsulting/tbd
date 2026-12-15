@@ -699,7 +699,12 @@ async def _apply_edits(
     # invariant (and the period-bucket query) stay coherent ──
     if edits.date is not None:
         if tx.recurring_id is not None and edits.date != tx.date:
-            await refuse_row_date_at_frontier(db, org_id, tx.recurring_id, edits.date)
+            # TBD-509/TBD-806: same guard as ``update_transaction`` -- refuse a
+            # move to or past the frontier, and a move away from a row that
+            # already sits at it.
+            await refuse_row_date_at_frontier(
+                db, org_id, tx.recurring_id, edits.date, tx.date,
+            )
         tx.date = edits.date
         if tx.status.value == "settled":
             tx.settled_date = edits.date

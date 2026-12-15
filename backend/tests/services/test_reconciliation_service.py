@@ -461,6 +461,43 @@ async def test_edited_date_cannot_reach_the_recurring_frontier(db_session):
     assert (await db_session.get(Transaction, tx_id)).date == date(2026, 5, 10)
 
 
+@pytest.mark.asyncio
+async def test_edited_date_cannot_move_a_frontier_row_earlier(db_session):
+    """TBD-806: the inbox edit path shares the guard. A promoted row that IS
+    the series' next occurrence (date Jun 1, next due Jun 1) edited to May 30
+    leaves generation's ``exists`` probe empty at the frontier, so generation
+    would write a SECOND charge. The edit is refused with the same
+    ``occurrence_on_frontier`` conflict as ``update_transaction``."""
+    seed = await _seed(db_session)
+    rt = RecurringTransaction(
+        org_id=seed["org_id"], account_id=seed["account_id"],
+        category_id=seed["category_id"], description="Row 0",
+        amount=Decimal("12.50"), type="expense", frequency=Frequency.MONTHLY,
+        next_due_date=date(2026, 6, 1), occurrences_elapsed=0,
+        last_spent_date=None,
+    )
+    db_session.add(rt)
+    await db_session.flush()
+    tx_id = seed["tx_ids"][0]
+    tx = await db_session.get(Transaction, tx_id)
+    tx.recurring_id = rt.id
+    tx.date = date(2026, 6, 1)
+    tx.settled_date = date(2026, 6, 1)
+    await db_session.commit()
+
+    body = ReconcileBatchRequest(transitions=[ReconciliationTransition(
+        transaction_id=tx_id, to_state=ReconciliationState.EDITED,
+        edits=ReconciliationEdits(date=date(2026, 5, 30)),
+    )])
+    with pytest.raises(ConflictError, match="cannot move to an earlier date"):
+        await reconciliation_service.reconcile_request(
+            db_session, org_id=seed["org_id"], batch_id=seed["batch_id"], request=body,
+        )
+    await db_session.rollback()
+    db_session.expire_all()
+    assert (await db_session.get(Transaction, tx_id)).date == date(2026, 6, 1)
+
+
 # ── Cross-org isolation ─────────────────────────────────────────────────────
 
 
