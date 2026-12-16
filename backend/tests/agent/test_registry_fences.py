@@ -124,7 +124,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plan_goal_create", "plan_goal_update", "plan_goal_delete",
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
-        "transactions_pair", "transactions_unpair",
+        "transactions_pair", "transactions_unpair", "transactions_skip",
     ])
     assert {t.name for t in TOOLS if t.risk == "write"} == {
         "budgets_update_amount", "transactions_set_category", "transactions_update",
@@ -165,6 +165,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plan_goal_create", "plan_goal_update", "plan_goal_delete",
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
+        "transactions_skip",
     }
 
 
@@ -398,6 +399,7 @@ def _valid_base(tool) -> dict:
         "transactions_unpair": {
             "transaction_id": 1, "expense_fallback_category_id": 1, "income_fallback_category_id": 2,
         },
+        "transactions_skip": {"transaction_id": 1},
     }.get(tool.name, {})
 
 

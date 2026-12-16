@@ -30,7 +30,8 @@ from app.schemas.transaction import TransactionPairRequest, TransferCreate
 from app.services import transaction_service
 from app.services.category_rules_service import normalize_description
 from app.services.currency_service import normalise_currency
-from app.services.exceptions import NotFoundError, ValidationError
+from app.services.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.recurring_service import _validate_skip_candidate
 from app.services.reconciliation_service import PENDING_STATES
 from app.services.transaction_filters import (
     contributes_to_cached_balance,
@@ -637,4 +638,50 @@ register(route_tool(
         f"Account balances stay the same. {CONFIRM}"
     ),
     preview=_unpair_preview,
+))
+
+
+# ── transactions_skip ──────────────────────────────────────────────────────
+
+
+async def _skip_preview(ctx: ToolContext, args) -> Preview:
+    """Preview for skipping an already-generated recurring occurrence.
+
+    Validates with the shared ``_validate_skip_candidate`` so the two cannot drift
+    from ``skip_occurrence``.
+    """
+    tx = await ctx.db.scalar(
+        select(Transaction)
+        .where(Transaction.id == args.transaction_id, Transaction.org_id == ctx.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    _validate_skip_candidate(tx)
+    referrer = await ctx.db.scalar(
+        select(Transaction.id)
+        .where(Transaction.org_id == ctx.org_id, Transaction.linked_transaction_id == tx.id)
+        .limit(1)
+        .with_for_update()
+    )
+    if referrer is not None:
+        raise ConflictError(
+            f"Transaction {referrer} is linked to this one; unlink it before skipping."
+        )
+    return Preview(
+        f"Skip recurring occurrence {tx.id}",
+        [Change("transactions", tx.id, "reconciliation_state", "accepted", "skipped")],
+    )
+
+
+register(route_tool(
+    name="transactions_skip", risk="sensitive",
+    router=ROUTER, method="POST", path="/api/v1/transactions/{transaction_id}/skip",
+    fields=(),
+    product_area=None, min_role=Role.MEMBER,
+    description=(
+        "Skip one already-generated recurring occurrence. Terminal: there is no "
+        f"restore. The occurrence stays in the account history but is excluded from "
+        f"balances and future counts. {CONFIRM}"
+    ),
+    preview=_skip_preview,
 ))
