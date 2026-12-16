@@ -1694,8 +1694,9 @@ async def test_transaction_skip_refusal_writes_nothing(factory, w, case, code): 
             (await db.get(Transaction, tx_id)).reconciliation_state = "matched"
             await db.commit()
     elif case == "import_batch":
+        [bid] = await _ids(factory, _batch(a))
         async with factory() as db:
-            (await db.get(Transaction, tx_id)).import_batch_id = 1
+            (await db.get(Transaction, tx_id)).import_batch_id = bid
             await db.commit()
     elif case == "linked":
         async with factory() as db:
