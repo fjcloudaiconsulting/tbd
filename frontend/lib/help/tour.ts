@@ -96,7 +96,7 @@ export const STEP_COPY: Record<string, TourStepCopy> = {
   },
   "dashboard.account-forecast": {
     title: "Account forecast",
-    body: "We project each account out to the end of the period using your recurring transactions and budgets.",
+    body: "We project each account out to the end of the period using your recurring transactions and budgets. Docs covers how card charges and payments move through it under Credit cards in your forecast.",
   },
   "dashboard.accounts-tile": {
     title: "Your accounts",

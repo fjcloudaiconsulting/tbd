@@ -77,6 +77,7 @@ const sections = [
   { id: "dashboard", label: "Dashboard" },
   { id: "transactions", label: "Transactions" },
   { id: "transfers", label: "Transfers and paying a credit card" },
+  { id: "credit-cards-forecast", label: "Credit cards in your forecast" },
   { id: "recurring", label: "Recurring transactions" },
   { id: "accounts", label: "Accounts" },
   { id: "categories", label: "Categories" },
@@ -599,6 +600,51 @@ export default async function DocsPage() {
               the backend rejects them on the API, since an
               expense-only category cannot apply to the incoming leg
               that lands on the credit card account.
+            </p>
+          </section>
+
+          <section>
+            <h2 id="credit-cards-forecast">Credit cards in your forecast</h2>
+            <p>
+              A credit card moves money on two dates: the day you buy
+              something and the day the statement gets paid. The forecast
+              keeps them separate so nothing counts twice. Take a card
+              whose statement closes on the 25th and is paid on the 1st.
+            </p>
+            <ul>
+              <li>
+                A purchase on Dec 26 counts in December&#39;s budget and
+                forecast, once. It does not count again when the bill is
+                paid.
+              </li>
+              <li>
+                Card payments are transfers between your accounts, so
+                they never count as spending.
+              </li>
+              <li>
+                Projected balances move on the day money actually moves.
+                The card balance drops on the purchase date; your bank
+                account drops on the payment date (Feb 1 for the Dec 26
+                purchase, because Dec 26 starts the statement that closes
+                Jan 25).
+              </li>
+            </ul>
+            <p>
+              Projections only include what is already booked:
+              transactions, pending charges, and recurring items.
+              Everyday spending that has not happened yet is not in a
+              future card payment. To plan for it, use Plans budgets: a
+              budget for a category you mostly pay by card leaves your
+              bank account on the card&#39;s payment date.
+            </p>
+            <p>
+              Pay your card with a transfer (or a recurring transfer),
+              not an expense. Booked as an expense, the spending counts
+              twice; the dashboard warns you when it finds one.
+            </p>
+            <p>
+              Averages of past spending use your recent months: 3
+              months, or 12 on Pro.
             </p>
           </section>
 
