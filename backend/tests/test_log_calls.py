@@ -237,15 +237,6 @@ def test_f15_the_scanner_passes_the_right_shape():
 PERSONAL_DATA_KEYS = {
     "ip", "ip_address", "client_ip", "remote_addr", "actor_email", "target_email", "email", "to",
 }
-# Remove each TBD-846 service exemption along with its log field.
-TBD_846_EMAIL_EXEMPTIONS = (
-    ("app/services/admin_users_service.py", "admin.user.delete", "target_email"),
-    ("app/services/email_service.py", "email_sent_dev", "to"),
-    ("app/services/email_service.py", "email_sent", "to"),
-    ("app/services/email_service.py", "email_send_timeout", "to"),
-    ("app/services/email_service.py", "email_send_failed", "to"),
-    ("app/services/subscription_service.py", "trial_reminder_email_failed", "email"),
-)
 
 
 def personal_data_fields(source: str) -> list[tuple[int, str | None, str]]:
@@ -264,18 +255,12 @@ def personal_data_fields(source: str) -> list[tuple[int, str | None, str]]:
 
 
 def test_no_log_field_carries_personal_data():
-    problems = []
-    remaining_exemptions = set(TBD_846_EMAIL_EXEMPTIONS)
-    for path in RUNTIME:
-        relative = path.relative_to(BACKEND).as_posix()
-        for line, event, key in personal_data_fields(path.read_text(encoding="utf-8")):
-            exemption = (relative, event, key)
-            if exemption in remaining_exemptions:
-                remaining_exemptions.remove(exemption)
-            else:
-                problems.append(f"{relative}:{line}: {key!r}")
+    problems = [
+        f"{path.relative_to(BACKEND).as_posix()}:{line}: {key!r}"
+        for path in RUNTIME
+        for line, _event, key in personal_data_fields(path.read_text(encoding="utf-8"))
+    ]
     assert not problems, "\n".join(problems)
-    assert not remaining_exemptions, f"Remove stale TBD-846 exemptions: {sorted(remaining_exemptions)}"
 
 
 @pytest.mark.parametrize("key", sorted(PERSONAL_DATA_KEYS))
