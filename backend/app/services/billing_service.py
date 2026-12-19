@@ -122,7 +122,10 @@ async def get_current_period(
     is not "any midnight straddle".
 
     Settings' billing cycle update and current-period GET have no clock to
-    pass. :func:`ensure_future_periods` anchors its cycles to the open row.
+    pass. ``budget_service.create_budgets_from_forecast`` also omits the
+    clock and reaches this through :func:`resolve_period` when no period
+    start is supplied. :func:`ensure_future_periods` anchors its cycles to
+    the open row.
     TBD-845 tracks the settings close handler, which omits ``today`` but
     needs to share the close operation's clock with bootstrap.
 
@@ -207,11 +210,7 @@ async def resolve_open_period(
     """
     if period_start is None:
         return await find_open_period(db, org_id)
-
-    period = await _find_period_by_start(db, org_id, period_start)
-    if period is None:
-        raise ValidationError("Billing period not found")
-    return period
+    return await resolve_period(db, org_id, period_start)
 
 
 async def list_periods(db: AsyncSession, org_id: int) -> list[BillingPeriod]:
