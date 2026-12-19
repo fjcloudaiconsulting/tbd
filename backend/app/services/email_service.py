@@ -17,10 +17,9 @@ Security stance (audited L5.6):
 * URL params carrying tokens go through :func:`urllib.parse.quote_plus`
   so an attacker-controlled token shape cannot break out of the query
   string.
-* Dev-mode logging redacts the rendered body and the bare token. We log
-  ``to`` and ``subject`` only; the rendered HTML and plain-text bodies
-  are NOT logged because they carry the reset/verify link with the raw
-  token in plain view.
+* In development, single-email sends log only the subject. The rendered
+  HTML and plain-text bodies contain raw reset or verification tokens and
+  stay out of the logs.
 * The Mailgun sender identity / DKIM is unchanged.
 """
 
