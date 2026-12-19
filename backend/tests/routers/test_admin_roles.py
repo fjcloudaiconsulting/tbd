@@ -11,7 +11,6 @@ Pins:
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import AsyncIterator
 
 import pytest
@@ -27,7 +26,6 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-from app import logs
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models import Base
@@ -324,10 +322,9 @@ async def test_list_roles_sort_dir_without_sort_by_returns_400(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_create_role_persists(session_factory, caplog):
+async def test_create_role_persists(session_factory, log_lines):
     seed = await _seed_users(session_factory)
     app = make_app(session_factory, _superadmin_resolver())
-    caplog.set_level(logging.INFO, logger="app.routers.admin_roles")
     with TestClient(app) as client:
         res = client.post(
             "/api/v1/admin/roles",
@@ -344,10 +341,10 @@ async def test_create_role_persists(session_factory, caplog):
     assert body["is_system_frozen"] is False
     assert sorted(body["permissions"]) == ["admin.view", "orgs.view"]
 
-    (record,) = (record for record in caplog.records if record.msg == "admin.role.created")
-    line = logs.Formatter().format(record)
-    assert "root@platform.io" not in line
-    assert json.loads(line)["actor_user_id"] == seed["sa_id"]
+    lines = log_lines()
+    (created,) = (line for line in lines if line["msg"] == "admin.role.created")
+    assert created["actor_user_id"] == seed["sa_id"]
+    assert "root@platform.io" not in json.dumps(lines)
 
     async with session_factory() as db:
         result = await db.execute(

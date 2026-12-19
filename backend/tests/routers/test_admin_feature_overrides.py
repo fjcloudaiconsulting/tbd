@@ -164,7 +164,7 @@ async def test_put_sets_new_override(session_factory, log_lines):
     assert kwargs["new_value"] is True
     assert kwargs["note_present"] is True
     assert kwargs["actor_user_id"] == seed["admin_user_id"]
-    assert seed["admin_email"] not in json.dumps(kwargs)
+    assert seed["admin_email"] not in json.dumps(log_lines())
     # Note text NEVER lands in the audit payload.
     assert "note" not in kwargs or kwargs.get("note") is None
     assert "internal beta" not in json.dumps(log_lines())
@@ -284,7 +284,7 @@ async def test_delete_revokes_existing_override(session_factory, log_lines):
     assert kwargs["feature_key"] == "ai.budget"
     assert kwargs["old_value"] is True
     assert kwargs["actor_user_id"] == seed["admin_user_id"]
-    assert seed["admin_email"] not in json.dumps(kwargs)
+    assert seed["admin_email"] not in json.dumps(log_lines())
 
 
 @pytest.mark.asyncio
