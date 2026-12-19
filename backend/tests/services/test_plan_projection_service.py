@@ -587,3 +587,206 @@ async def test_a_plan_charge_from_the_previous_statement_is_not_read(db_session)
         today=datetime.date(2026, 5, 1), horizon_end=HORIZON, window_start=P_START)
     may = _month(result, MAY)
     assert (may.free_pool_net, may.surplus_ex_plans) == (D("-150.00"), D("-150.00"))
+
+
+# ── Card-funded plan budgets (TBD-852) ──────────────────────────────────────
+
+
+def _hist(books, account_id, cat, amount, day, *, rid=None):
+    """A settled, reportable expense before the walk: the funding-card
+    evidence the budget reads. ``rid`` marks it a claimed series' settled
+    occurrence — already in F, not evidence."""
+    return Transaction(
+        org_id=books["org_id"], account_id=account_id, category_id=cat,
+        amount=D(amount), type=TransactionType.EXPENSE,
+        status=TransactionStatus.SETTLED, date=day, settled_date=day,
+        description="x", is_imported=False, is_manual_adjustment=False,
+        recurring_id=rid)
+
+
+def _spent_by_day(result):
+    """How much the overlays have subtracted from the pool by each day."""
+    return {day: a - w for (day, a), (_, w)
+            in zip(result.actual, result.with_plans)}
+
+
+async def test_a_card_paid_category_leaves_the_pool_on_the_payment_date(db_session):
+    """The card closes on the 25th and is paid on the 1st of the next month.
+    Trip spend is mostly on it (200 on the card + 150 in a child category on
+    the card vs 100 on Main, and the child counts toward the plan's
+    category), so each month's budget overlay leaves the pool on the card's
+    payment date — May's on Jun 1, not on the walk's first day."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    child = Category(org_id=books["org_id"], name="Flights", slug="flights",
+                     type=CategoryType.EXPENSE, parent_id=books["trip"])
+    db_session.add(child)
+    await db_session.flush()
+    db_session.add_all([
+        _hist(books, books["card"], books["trip"], "200.00", datetime.date(2026, 4, 20)),
+        _hist(books, books["card"], child.id, "150.00", datetime.date(2026, 4, 21)),
+        _hist(books, books["main"], books["trip"], "100.00", datetime.date(2026, 4, 22)),
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == datetime.date(2026, 6, 1)
+    assert overlays[JUNE].on == datetime.date(2026, 7, 1)
+    spent = _spent_by_day(result)
+    assert spent[datetime.date(2026, 5, 31)] == D("0.00")
+    assert spent[datetime.date(2026, 6, 1)] == D("100.00")
+    assert spent[datetime.date(2026, 7, 1)] == D("200.00")
+    # Reconciliation is per allocation month, independent of the overlay date.
+    assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+async def test_a_category_mostly_on_a_pool_account_keeps_the_first(db_session):
+    """Same seed, but Trip is mostly charged to Main: no funding card, every
+    overlay keeps the plain 1st-of-month landing."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    db_session.add_all([
+        _hist(books, books["main"], books["trip"], "300.00", datetime.date(2026, 4, 20)),
+        _hist(books, books["card"], books["trip"], "100.00", datetime.date(2026, 4, 21)),
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == TODAY
+    assert overlays[JUNE].on == JUNE
+    spent = _spent_by_day(result)
+    assert spent[TODAY] == D("100.00")
+    assert spent[datetime.date(2026, 12, 1)] == D("800.00")
+    assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+async def test_a_fifty_fifty_split_keeps_the_first(db_session):
+    """Half on the card, half on Main: "more than half" does not trigger."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    db_session.add_all([
+        _hist(books, books["card"], books["trip"], "100.00", datetime.date(2026, 4, 20)),
+        _hist(books, books["main"], books["trip"], "100.00", datetime.date(2026, 4, 21)),
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == TODAY
+    assert overlays[JUNE].on == JUNE
+    assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+async def test_a_card_not_paid_from_the_pool_keeps_the_first(db_session):
+    """The card's spend is all Trip's, but its payment source is the USD
+    account — not part of the EUR free pool — so nothing changes."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    card = await db_session.get(Account, books["card"])
+    card.payment_source_account_id = books["usd"]
+    db_session.add(_hist(books, books["card"], books["trip"], "400.00",
+                         datetime.date(2026, 4, 20)))
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == TODAY
+    assert overlays[JUNE].on == JUNE
+    assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+async def test_the_last_months_card_overlay_is_paid_past_the_horizon(db_session):
+    """December's budget would be paid Jan 1 — after the walk ends — so it
+    never lands in ``with_plans`` (``compose`` drops it), while earlier
+    card-funded overlays do."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    db_session.add(_hist(books, books["card"], books["trip"], "400.00",
+                         datetime.date(2026, 4, 20)))
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[datetime.date(2026, 12, 1)].on == datetime.date(2027, 1, 1)
+    spent = _spent_by_day(result)
+    # May–Nov's budgets landed (Jun 1 … Dec 1); December's never does.
+    assert spent[HORIZON] == D("700.00")
+    assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+# ── Claimed series are not funding-card evidence (TBD-852 review) ────────────
+
+
+async def test_a_claimed_series_on_the_card_is_not_evidence(db_session):
+    """A $1000/month insurance series the plan already claims lives on the
+    card; only ~$200/month of Trip's discretionary spend is on Main,
+    budget $1200. The claimed rows are already in F, so they cannot be
+    evidence of where the residual is paid: counted, the card would win
+    the funding card and the overlay would move to the payment date;
+    excluded, no card qualifies and every overlay keeps the 1st."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    insurance = _series(books["org_id"], books["card"], books["trip"], "1000.00",
+                        datetime.date(2026, 5, 15))
+    db_session.add(insurance)
+    await db_session.flush()
+    db_session.add_all([
+        *[_hist(books, books["card"], books["trip"], "1000.00",
+                datetime.date(2026, m, 15), rid=insurance.id)
+          for m in (2, 3, 4)],
+        *[_hist(books, books["main"], books["trip"], "200.00",
+                datetime.date(2026, m, 20))
+          for m in (2, 3, 4)],
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("1200.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == TODAY
+    assert overlays[JUNE].on == JUNE
+    assert [m.allocated for m in result.months] == [D("1200.00")] * len(result.months)
+
+
+async def test_a_claimed_series_on_a_pool_account_is_not_evidence(db_session):
+    """The mirror: a $1000/month rent series the plan claims is on Main,
+    while Trip's discretionary spend is mostly on the card. Counting the
+    claimed rows would hide the card as the funding account; excluded,
+    the card carries most of what is left and the overlay leaves on the
+    card's payment date."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    rent = _series(books["org_id"], books["main"], books["trip"], "1000.00",
+                   datetime.date(2026, 5, 15))
+    db_session.add(rent)
+    await db_session.flush()
+    db_session.add_all([
+        *[_hist(books, books["main"], books["trip"], "1000.00",
+                datetime.date(2026, m, 15), rid=rent.id)
+          for m in (2, 3, 4)],
+        *[_hist(books, books["card"], books["trip"], "300.00",
+                datetime.date(2026, m, 20))
+          for m in (2, 3, 4)],
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("1200.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == datetime.date(2026, 6, 1)
+    assert overlays[JUNE].on == datetime.date(2026, 7, 1)
+    assert [m.allocated for m in result.months] == [D("1200.00")] * len(result.months)
