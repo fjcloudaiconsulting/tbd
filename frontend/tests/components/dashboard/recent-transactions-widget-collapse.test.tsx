@@ -70,6 +70,7 @@ const BASE: DashboardData = {
   pendingByAccount: {},
   forecast: null,
   forecastProjection: null,
+  paymentWarnings: [],
   projectionFailed: false,
   projectionLoading: false,
   onRetryProjection: vi.fn(),

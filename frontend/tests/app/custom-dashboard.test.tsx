@@ -175,6 +175,12 @@ vi.mock("@/components/dashboard/DashboardDataProvider", () => ({
   useDashboard: vi.fn(),
 }));
 
+// Stub PaymentWarningsBanner — reads useDashboard() like the tile widgets;
+// for these frame tests a null render is enough.
+vi.mock("@/components/dashboard/PaymentWarningsBanner", () => ({
+  default: () => null,
+}));
+
 // Stub DashboardPeriodNav — avoids the useDashboard() context requirement.
 // The "period nav renders" tests check for this testid directly.
 vi.mock("@/components/dashboard/DashboardPeriodNav", () => ({

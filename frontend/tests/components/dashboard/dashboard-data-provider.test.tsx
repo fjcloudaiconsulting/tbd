@@ -265,6 +265,9 @@ function makeApiFetchHandler(overrides: Record<string, unknown> = {}) {
       return overrides.forecastPlan ?? null;
     if (url.startsWith("/api/v1/forecast/account-balances"))
       return overrides.accountMonthEnd ?? ACCOUNT_MONTH_END;
+    // ⚠ MUST precede the generic /api/v1/forecast branch (TBD-851).
+    if (url.startsWith("/api/v1/forecast/payment-warnings"))
+      return overrides.paymentWarnings ?? { warnings: [] };
     if (url.startsWith("/api/v1/forecast"))
       return overrides.projection ?? FORECAST_PROJECTION;
     // ⚠ MUST precede the generic /api/v1/transactions branch: the rollup lives
@@ -604,7 +607,7 @@ describe("DashboardDataProvider — projection failure + retry", () => {
       if (url.startsWith("/api/v1/settings/billing-cycle")) return Promise.resolve({ billing_cycle_day: 1 });
       if (url.startsWith("/api/v1/forecast-plans/current")) return Promise.resolve(null);
       if (url.startsWith("/api/v1/forecast/account-balances")) return Promise.resolve(null);
-      if (url.startsWith("/api/v1/forecast")) {
+      if (url.startsWith("/api/v1/forecast?")) {
         projectionCalls += 1;
         if (projectionCalls === 1) return Promise.reject(new Error("first attempt fails"));
         return Promise.resolve(FORECAST_PROJECTION);
@@ -1109,8 +1112,28 @@ describe("DashboardDataProvider — show all categories (no slice cap)", () => {
   });
 });
 
+/**
+ * TBD-851: the payment-warnings fetch is period-keyed like the projection —
+ * it fires once realPeriodStart resolves (and again on a period switch) and
+ * its setState lands a microtask after the call is logged. A test that ends
+ * before then leaves a stray act() warning; drain it here.
+ */
+async function settlePaymentWarnings() {
+  await waitFor(() =>
+    expect(
+      vi.mocked(apiFetch).mock.calls.some((c) =>
+        String(c[0]).startsWith("/api/v1/forecast/payment-warnings"),
+      ),
+    ).toBe(true),
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 describe("DashboardDataProvider — Phase 2b: toggleSpendingSort", () => {
-  it("toggleSpendingSort calls setSort with new field + default dir on field change", () => {
+  it("toggleSpendingSort calls setSort with new field + default dir on field change", async () => {
     const mockSetSort = vi.fn();
     vi.mocked(usePersistedSortModule.usePersistedSort).mockReturnValue({
       field: "amount",
@@ -1130,9 +1153,10 @@ describe("DashboardDataProvider — Phase 2b: toggleSpendingSort", () => {
     });
 
     expect(mockSetSort).toHaveBeenCalledWith("name", "asc");
+    await settlePaymentWarnings();
   });
 
-  it("toggleSpendingSort flips direction when same field", () => {
+  it("toggleSpendingSort flips direction when same field", async () => {
     const mockSetSort = vi.fn();
     vi.mocked(usePersistedSortModule.usePersistedSort).mockReturnValue({
       field: "name",
@@ -1152,6 +1176,7 @@ describe("DashboardDataProvider — Phase 2b: toggleSpendingSort", () => {
     });
 
     expect(mockSetSort).toHaveBeenCalledWith("name", "desc");
+    await settlePaymentWarnings();
   });
 });
 
@@ -1216,6 +1241,7 @@ describe("DashboardDataProvider — Phase 2b: chartFilter", () => {
     });
 
     expect(screen.getByTestId("chart-filter").textContent).toBe("null");
+    await settlePaymentWarnings();
   });
 
   it("jumpToCurrentPeriod clears chartFilter", async () => {
@@ -1287,6 +1313,7 @@ describe("DashboardDataProvider — Phase 2b: chartFilter", () => {
     });
 
     expect(screen.getByTestId("chart-filter").textContent).toBe("null");
+    await settlePaymentWarnings();
   });
 });
 
