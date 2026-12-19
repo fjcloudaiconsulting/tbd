@@ -17,24 +17,17 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 // so every chart in the page renders NOTHING and no bar can be clicked. F8d
 // needs a real click on the Budget Progress bar (the only production path that
 // sets a chart filter naming a category with no matching transaction), so give
-// the container a fixed size. Measured: without this stub the page renders 0
-// `.recharts-bar-rectangle` elements; with it, 2.
+// the container a fixed size (400 x 300). Measured: without this stub the page
+// renders 0 `.recharts-bar-rectangle` elements; with it, 2.
 vi.mock("recharts", async () => {
-  const actual = await vi.importActual<typeof import("recharts")>("recharts");
-  return {
-    ...actual,
-    ResponsiveContainer: ({ children }: { children: React.ReactElement }) => (
-      <div style={{ width: 400, height: 300 }}>
-        {React.cloneElement(children, { width: 400, height: 300 } as never)}
-      </div>
-    ),
-  };
+  const { rechartsWithFixedSize } = await import("@/tests/utils/recharts");
+  return rechartsWithFixedSize();
 });
 
 import DashboardPage from "@/app/dashboard/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { barPathWidth } from "@/tests/utils/recharts";
+import { barPathWidth, renderChartsWithReducedMotion } from "@/tests/utils/recharts";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -498,5 +491,122 @@ describe("Dashboard — transfer collapse (TBD-268 F8)", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// ── TBD-446: the page's own donut Pie and forecast `planned` Bar ─────────────
+// The widget copies of these handlers are fenced in
+// tests/components/dashboard/spending-donut-output.test.tsx and
+// chart-widgets.test.tsx; this page carries a verbatim second copy of each
+// `onClick` that nothing clicked a rendered shape of. Real recharts, real
+// click on the drawn shape, assertion on the drilldown the server is asked for.
+describe("Dashboard — chart shapes render and take real clicks (TBD-446)", () => {
+  // Reduced motion: a recharts 3 <Pie> draws no path while animating.
+  renderChartsWithReducedMotion();
+
+  // Home is a master with a subcategory (rolled into ONE 250.00 slice), plus a
+  // second master so the click has to pick the right slice by index.
+  const FOOD_ID = 20;
+  const ROLLUP = [
+    ...HOME_ROLLUP,
+    { category_id: FOOD_ID, category_name: "Food", parent_id: null, parent_name: null, executed: "100.00" },
+  ];
+  const FOOD_ROW = tx({ id: 301, amount: "100.00", category_id: FOOD_ID, category_name: "Food", description: "Food direct" });
+  const PLAN = {
+    ...HOME_PLAN,
+    items: [
+      ...HOME_PLAN.items,
+      {
+        id: 2, plan_id: 1, category_id: FOOD_ID, category_name: "Food", parent_id: null,
+        type: "expense", planned_amount: "120.00", source: "manual",
+        actual_amount: "100.00", variance: "20.00",
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset();
+    window.history.pushState({}, "", "/dashboard");
+    window.localStorage.clear();
+    vi.mocked(useAuth).mockReturnValue({
+      user: USER as never, loading: false, needsSetup: false,
+      login: vi.fn(), register: vi.fn(), logout: vi.fn(), refreshMe: vi.fn(),
+    } as never);
+  });
+
+  const slices = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".recharts-pie-sector"));
+  const drillsFor = (id: number) => listUrls.filter((u) => u.includes(`category_id=${id}&`));
+
+  function withFood() {
+    mockDashboard([tx()], [], ROLLUP, PLAN);
+    const inner = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url.includes(`category_id=${FOOD_ID}&`)) {
+        listUrls.push(url);
+        return Promise.resolve({ items: [FOOD_ROW], total: 1, limit: 10, offset: 0 });
+      }
+      return inner(url);
+    }) as never);
+  }
+
+  it("the donut draws one sector per main category, and a click on one drills into THAT category as a subtree", async () => {
+    withFood();
+    const { container } = render(<DashboardPage />);
+    await screen.findByTestId("dash-settled-1");
+
+    // Home + Utilities fold into one slice, so two sectors, not three.
+    await waitFor(() => expect(slices(container)).toHaveLength(2));
+    // Painted, not empty: a donut sector is an annular arc.
+    for (const s of slices(container)) {
+      expect(s.querySelector("path")?.getAttribute("d")).toMatch(/A/);
+    }
+
+    // Slices run in amount-desc order: Home (250.00), then Food (100.00).
+    fireEvent.click(slices(container)[1]);
+
+    await waitFor(() => expect(drillsFor(FOOD_ID).length).toBeGreaterThan(0));
+    expect(drillsFor(FOOD_ID).at(-1)).toContain("category_match=subtree");
+    expect(drillsFor(HOME_ID)).toEqual([]);
+    await screen.findByTestId("dash-settled-301");
+    expect(screen.getByText(/Filtering: Food/)).toBeInTheDocument();
+  });
+
+  it("clicking the selected donut sector again clears the filter", async () => {
+    withFood();
+    const { container } = render(<DashboardPage />);
+    await screen.findByTestId("dash-settled-1");
+    await waitFor(() => expect(slices(container)).toHaveLength(2));
+
+    fireEvent.click(slices(container)[0]);
+    await screen.findByText(/Filtering: Home/);
+    await screen.findByTestId("dash-settled-202");
+
+    fireEvent.click(slices(container)[0]);
+    await waitFor(() => expect(screen.queryByText(/Filtering:/)).toBeNull());
+    await screen.findByTestId("dash-settled-1");
+  });
+
+  it("the forecast planned bars draw per category, and the SECOND one drills into its own category as exact", async () => {
+    withFood();
+    const { container } = render(<DashboardPage />);
+    await screen.findByTestId("dash-settled-1");
+
+    // No budgets, so the forecast chart is the only bar chart; its first <Bar>
+    // (`planned`) is the clickable one and draws one rectangle per item.
+    const planned = await waitFor(() => {
+      const layer = container.querySelector(".recharts-bar");
+      const rects = Array.from(layer?.querySelectorAll(".recharts-bar-rectangle") ?? []);
+      expect(rects).toHaveLength(2);
+      return rects;
+    });
+    // Rows keep plan order (Home, Food). Clicking index 1 must open Food, not
+    // Home: it fails a handler that ignores `idx`.
+    fireEvent.click(planned[1]);
+
+    await waitFor(() => expect(drillsFor(FOOD_ID).length).toBeGreaterThan(0));
+    expect(drillsFor(FOOD_ID).at(-1)).toContain("category_match=exact");
+    expect(drillsFor(HOME_ID)).toEqual([]);
+    await screen.findByTestId("dash-settled-301");
   });
 });
