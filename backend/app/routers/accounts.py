@@ -772,7 +772,6 @@ async def _update_account_atomic(
             "account.type_changed",
             extra={
                 "actor_user_id": actor_user_id,
-                "actor_email": actor_email,
                 "target_org_id": actor_org_id,
                 "account_id": account_id,
                 "old_type_slug": type_result.old_type_slug,
@@ -1010,7 +1009,6 @@ async def adjust_balance(
         "org.account.balance.adjust",
         extra={
             "actor_user_id": actor_user_id,
-            "actor_email": actor_email,
             "target_org_id": actor_org_id,
             "account_id": account_id,
             "old_balance": str(old_balance),

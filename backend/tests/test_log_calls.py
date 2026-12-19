@@ -263,6 +263,35 @@ def test_the_address_scanner_catches_each_key(key):
     assert address_problems("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={'org_id': 1})\n") == []
 
 
+EMAIL_KEYS = {"actor_email", "target_email", "email", "to"}
+# Remove these exemptions when TBD-846 (service logs) lands.
+TBD_846_EMAIL_EXEMPTIONS = (
+    ("app/services/admin_users_service.py", "admin.user.delete", "target_email"),
+    ("app/services/email_service.py", "email_sent_dev", "to"),
+    ("app/services/email_service.py", "email_sent", "to"),
+    ("app/services/email_service.py", "email_send_timeout", "to"),
+    ("app/services/email_service.py", "email_send_failed", "to"),
+    ("app/services/subscription_service.py", "trial_reminder_email_failed", "email"),
+)
+
+
+def test_no_log_field_carries_an_email_address():
+    problems = []
+    for path in sorted((BACKEND / "app").rglob("*.py")):
+        relative = path.relative_to(BACKEND).as_posix()
+        for call in logger_calls(ast.parse(path.read_text(encoding="utf-8"))):
+            if (extra := _extra_dict(call)) is None:
+                continue
+            event = call.args[0] if call.args else None
+            event_name = event.value if isinstance(event, ast.Constant) else None
+            for key in extra.keys:
+                if not isinstance(key, ast.Constant) or key.value not in EMAIL_KEYS:
+                    continue
+                if (relative, event_name, key.value) not in TBD_846_EMAIL_EXEMPTIONS:
+                    problems.append(f"{relative}:{call.lineno}: {key.value!r}")
+    assert not problems, "\n".join(problems)
+
+
 # F16 ------------------------------------------------------------------------------------------
 def test_f16_no_exception_message_reaches_a_log_line():
     problems = {}

@@ -149,7 +149,6 @@ async def update_org_subscription(
         "admin.org.subscription.override",
         extra={
             "actor_user_id": current_user.id,
-            "actor_email": current_user.email,
             "target_org_id": org_id,
             "target_org_name": detail["name"],
             "before": before,
@@ -344,7 +343,6 @@ async def delete_org(
             "admin.org.delete.refused",
             extra={
                 "actor_user_id": actor_id,
-                "actor_email": actor_email,
                 "target_org_id": org_id,
                 "reason": e.code,
             },
@@ -374,7 +372,6 @@ async def delete_org(
             "admin.org.delete.failed",
             extra={
                 "actor_user_id": actor_id,
-                "actor_email": actor_email,
                 "target_org_id": org_id,
                 "target_org_name": detail["name"],
                 "error": tracing.error_summary(e),
@@ -410,7 +407,6 @@ async def delete_org(
         "admin.org.delete",
         extra={
             "actor_user_id": actor_id,
-            "actor_email": actor_email,
             "target_org_id": org_id,
             "target_org_name": detail["name"],
             "deleted_rows_by_table": counts,
@@ -574,7 +570,6 @@ async def sweep_expired_feature_overrides(
         "admin.feature_override.expired_swept",
         extra={
             "actor_user_id": user.id,
-            "actor_email": user.email,
             "deleted_count": feature_deleted,
             "limit_overrides_deleted": limit_deleted,
         },
@@ -679,7 +674,6 @@ async def set_feature_override(
             "old_expires_at": old_expires_at.isoformat() if old_expires_at else None,
             "new_expires_at": body.expires_at.isoformat() if body.expires_at else None,
             "actor_user_id": user.id,
-            "actor_email": user.email,
             "note_present": body.note is not None,
         },
     )
@@ -758,7 +752,6 @@ async def revoke_feature_override(
             "feature_key": feature_key,
             "old_value": old_value,
             "actor_user_id": user.id,
-            "actor_email": user.email,
         },
     )
     await audit_service.record_audit_event(
@@ -889,7 +882,6 @@ async def set_limit_override(
         extra={
             "target_org_id": org_id,
             "actor_user_id": actor_id,
-            "actor_email": actor_email,
             **detail,
         },
     )
@@ -954,7 +946,6 @@ async def revoke_limit_override(
         extra={
             "target_org_id": org_id,
             "actor_user_id": actor_id,
-            "actor_email": actor_email,
             **detail,
         },
     )
@@ -1226,7 +1217,6 @@ async def update_org_member(
             event_type,
             extra={
                 "actor_user_id": current_user.id,
-                "actor_email": current_user.email,
                 "target_org_id": org_id,
                 "target_org_name": target_org_name,
                 "target_user_id": target.id,

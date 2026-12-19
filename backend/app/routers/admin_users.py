@@ -362,7 +362,6 @@ async def list_users(
         "admin.user.list.viewed",
         extra={
             "actor_user_id": actor.id,
-            "actor_email": actor.email,
             "query_length": len(q) if q else 0,
             "org_filter": org_id,
             "role_filter": role,
@@ -424,7 +423,6 @@ async def get_user_detail(
         "admin.user.viewed",
         extra={
             "actor_user_id": actor.id,
-            "actor_email": actor.email,
             "target_user_id": user_id,
         },
     )

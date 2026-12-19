@@ -106,7 +106,6 @@ async def reset_org_data(
             "org.data.reset.failed",
             extra={
                 "actor_user_id": actor_user_id,
-                "actor_email": actor_email,
                 "actor_role": actor_role,
                 "org_id": org_id,
                 "org_name": org_name,
@@ -147,7 +146,6 @@ async def reset_org_data(
         "org.data.reset",
         extra={
             "actor_user_id": actor_user_id,
-            "actor_email": actor_email,
             "actor_role": actor_role,
             "org_id": org_id,
             "org_name": org_name,
