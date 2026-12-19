@@ -34,6 +34,7 @@ from app.models.forecast_plan import (
     PlanStatus,
 )
 from app.models.recurring import Frequency, RecurringTransaction
+from app.models.subscription import Plan, Subscription, SubscriptionStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Organization
 from app.services import forecast_plan_service
@@ -227,8 +228,9 @@ async def test_current_period_pending_counts_history_pending_excluded(session_fa
             db, org_id=seed["org_id"], period_start=seed["may_start"],
         )
 
-    # H' = two settled history months ($100, $200) -> 150.00; the Apr pending
-    # $9999 stays out. B' = current period ($300, pending).
+    # H' = two settled history months ($100, $200) over the Feb–Apr span ->
+    # 100.00; the Apr pending $9999 stays out. B' = current period ($300,
+    # pending).
     # TBD-764: planned = max(H', B') = 300.00. It was (100 + 200 + 300) / 3 =
     # 200.00 while the current period was one slot of the average.
     items = [
@@ -282,8 +284,9 @@ async def test_history_settled_only(session_factory):
         if i.category_id == seed["groceries_id"] and i.type == "expense"
     ]
     assert len(items) == 1
-    # Average of only the two settled months = (200 + 400) / 2 = 300
-    assert items[0].planned_amount == Decimal("300.00")
+    # The divisor is the Feb–Apr SPAN, not the two settled months:
+    # (200 + 400) / 3 = 200.
+    assert items[0].planned_amount == Decimal("200.00")
 
 
 @pytest.mark.asyncio
@@ -617,10 +620,11 @@ async def test_history_buckets_by_effective_settled_date(session_factory):
         i for i in resp.items
         if i.category_id == seed["groceries_id"] and i.type == "expense"
     ]
-    # GBLT in Feb ($200) + Mar ($400) → 2 history months → avg = 300.00.
+    # GBLT in Feb ($200) + Mar ($400) → 2 history months, but the divisor is
+    # the Feb–Apr span → avg = 600 / 3 = 200.00.
     assert len(items) == 1
     assert items[0].source == "history"
-    assert items[0].planned_amount == Decimal("300.00")
+    assert items[0].planned_amount == Decimal("200.00")
 
 
 # ── TBD-764: one per-group computation, planned = R + max(H', B') ───────────
@@ -1051,8 +1055,8 @@ async def test_variable_rows_in_a_template_category_still_count(session_factory)
     [
         # Exactly -10% and +10%: matched, H' empty, the template alone.
         ("900.00", "1100.00", "1000.00"),
-        # One cent outside on each side: unmatched, H' = 1000.00 on top.
-        ("899.99", "1100.01", "2000.00"),
+        # One cent outside on each side: unmatched, H' = 2000 / 3 span on top.
+        ("899.99", "1100.01", "1666.67"),
     ],
 )
 @pytest.mark.asyncio
@@ -1078,7 +1082,9 @@ async def test_template_matches_at_most_its_occurrences_closest_first(
     session_factory,
 ):
     """A monthly template matches ONE row per history month, the closest in
-    amount: the 1000 rows go, the 950 rows (also within 10%) stay in H'."""
+    amount: the 1000 rows go, the 950 rows (also within 10%) stay in H'.
+    Their 1900 divides by the Feb–Apr span of 3, not the 2 months that kept
+    a residue."""
     seed = await _seed(session_factory)
     loan = await _category(session_factory, seed, "Loan")
     async with session_factory() as db:
@@ -1091,7 +1097,7 @@ async def test_template_matches_at_most_its_occurrences_closest_first(
     )
 
     [item] = _expense_items(await _populate(session_factory, seed), loan)
-    assert item.planned_amount == Decimal("1950.00")
+    assert item.planned_amount == Decimal("1633.33")
 
 
 @pytest.mark.asyncio
@@ -1284,8 +1290,9 @@ async def test_generated_history_rows_use_up_the_templates_monthly_cap(
     [
         # Residue 200 + 0 + 100 over three months: 80 + 100 = 180 (not 230).
         ({2: (80, 200), 3: (80,), 4: (80, 100)}, "180.00"),
-        # Residue in ONE month only: Mar still counts, 80 + 200 / 2 = 180.
-        ({2: (80, 200), 3: (80,)}, "180.00"),
+        # Residue in ONE month only: the divisor is the Feb–Apr SPAN (a
+        # matched-out Mar and an empty Apr both count), 80 + 200 / 3 = 146.67.
+        ({2: (80, 200), 3: (80,)}, "146.67"),
     ],
 )
 @pytest.mark.asyncio
@@ -1396,3 +1403,105 @@ async def test_rejected_occurrence_this_period_does_not_hold_the_slot(
     [item] = _expense_items(await _populate(session_factory, seed), rent)
     assert item.planned_amount == Decimal("1500.00")
     assert item.source == "history"
+
+
+# ── History lookback: span divisor and plan-tier window ─────────────────────
+
+
+@pytest.mark.asyncio
+async def test_history_average_divides_by_month_span_not_months_with_rows(
+    session_factory,
+):
+    """200 in Feb + 400 in Apr over the Feb–Apr window: the gap month
+    counts in the divisor — 600 / 3 = 200, not 600 / 2 = 300."""
+    seed = await _seed(session_factory)
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        db.add(_settled(seed, gid, 200, datetime.date(2026, 2, 10)))
+        db.add(_settled(seed, gid, 400, datetime.date(2026, 4, 10)))
+        await db.commit()
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("200.00")
+    assert item.source == "history"
+
+
+@pytest.mark.asyncio
+async def test_history_average_contiguous_months_divide_by_span(
+    session_factory,
+):
+    """200 in Mar + 400 in Apr: the span Mar–Apr is 2, so the average is
+    600 / 2 = 300 — contiguous history is unaffected by the span rule."""
+    seed = await _seed(session_factory)
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        db.add(_settled(seed, gid, 200, datetime.date(2026, 3, 10)))
+        db.add(_settled(seed, gid, 400, datetime.date(2026, 4, 10)))
+        await db.commit()
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("300.00")
+    assert item.source == "history"
+
+
+async def _subscribe(factory, seed: dict, slug: str) -> None:
+    async with factory() as db:
+        plan = Plan(slug=slug, name=slug, features={})
+        db.add(plan)
+        await db.flush()
+        db.add(Subscription(
+            org_id=seed["org_id"], plan_id=plan.id,
+            status=SubscriptionStatus.ACTIVE,
+        ))
+        await db.commit()
+
+
+async def _seed_old_and_recent_history(session_factory, seed: dict) -> int:
+    """Groceries: 500 settled Jul 2025 (10 months before May 2026) + 400
+    settled Apr 2026. Under the 3-month lookback only April is inside the
+    window — one month, below the 2-month gate, so no item. Under pro's
+    12-month lookback both rows are inside: 900 over the Jul–Apr span of
+    10 -> 90."""
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        db.add(_settled(seed, gid, 500, datetime.date(2025, 7, 10)))
+        db.add(_settled(seed, gid, 400, datetime.date(2026, 4, 10)))
+        await db.commit()
+    return gid
+
+
+@pytest.mark.asyncio
+async def test_pro_subscription_extends_history_lookback_to_twelve(
+    session_factory,
+):
+    seed = await _seed(session_factory)
+    gid = await _seed_old_and_recent_history(session_factory, seed)
+    await _subscribe(session_factory, seed, "pro")
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("90.00")
+    assert item.source == "history"
+
+
+@pytest.mark.asyncio
+async def test_no_subscription_keeps_the_three_month_lookback(session_factory):
+    """Same seed: with no subscription the Jul 2025 row falls outside the
+    window, one history month is below the 2-month gate, and nothing is
+    suggested."""
+    seed = await _seed(session_factory)
+    gid = await _seed_old_and_recent_history(session_factory, seed)
+
+    assert _expense_items(await _populate(session_factory, seed), gid) == []
+
+
+@pytest.mark.asyncio
+async def test_unknown_plan_slug_keeps_the_three_month_lookback(
+    session_factory,
+):
+    """A subscribed org on a slug the catalog does not know resolves the
+    default lookback, same as no subscription."""
+    seed = await _seed(session_factory)
+    gid = await _seed_old_and_recent_history(session_factory, seed)
+    await _subscribe(session_factory, seed, "custom-tier")
+
+    assert _expense_items(await _populate(session_factory, seed), gid) == []

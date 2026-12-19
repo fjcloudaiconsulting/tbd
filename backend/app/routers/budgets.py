@@ -117,10 +117,10 @@ async def draft_next_period(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Draft budgets for a (next) period from the last 3 months of spend.
+    """Draft budgets for a (next) period from recent months of spend.
 
     Projection-only (no LLM): each expense category with spend history
-    gets a proposed amount equal to its trailing 3-month average, skipping
+    gets a proposed amount equal to its trailing lookback average, skipping
     categories already budgeted in the target period. Advisory — the
     frontend applies accepted rows by CREATING budgets."""
     return await budget_draft_service.suggest_next_period_budget(

@@ -26,7 +26,7 @@ from app.models import Budget, Category, Organization
 from app.models.billing import BillingPeriod
 from app.models.user import Role
 from app.routers import budgets as budgets_router
-from app.services import billing_service, budget_service, currency_service
+from app.services import billing_service, budget_service, currency_service, feature_service
 from app.services.exceptions import NotFoundError, ValidationError
 from app.services.feature_gate import Feature
 
@@ -221,9 +221,10 @@ register(route_tool(
 async def _draft_preview(ctx: ToolContext, args) -> Preview:
     stubs = await billing_service.plan_future_periods(ctx.db, ctx.org_id, (await _open_period(ctx)).start_date)
     start, _, _ = await _period(ctx, args.period_start, stubs)
+    lookback = (await feature_service.get_entitlements(ctx.db, ctx.org_id)).history_lookback_months
     return Preview(
         summary=(
-            f"Draft budgets for the period starting {start.isoformat()} from the last 3 months "
+            f"Draft budgets for the period starting {start.isoformat()} from the last {lookback} months "
             "of spending. The draft creates no budget."
         ),
         changes=_stub_changes(stubs), warnings=[STUBS] if stubs else [],

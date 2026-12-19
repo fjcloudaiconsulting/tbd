@@ -49,9 +49,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.billing import BillingPeriod
 from app.models.category import Category
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
-from app.services import currency_service
+from app.services import currency_service, feature_service
 from app.services.billing_service import get_current_period, period_spend_window_end
 from app.services.transaction_filters import (
+    effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
 )
@@ -114,6 +115,50 @@ async def resolve_spend_window(
             p_start + relativedelta(months=1) - datetime.timedelta(days=1)
         )
     return p_start, window_end
+
+
+async def resolve_history_lookback(
+    db: AsyncSession, org_id: int, *, window_end_exclusive: datetime.date
+) -> tuple[int, int]:
+    """``(lookback_months, average_divisor)`` for a trailing-history window.
+
+    The window is the ``lookback_months`` complete calendar months before
+    ``window_end_exclusive`` — the org's plan-tier value from
+    ``feature_service.get_entitlements`` (3 by default).
+
+    ``average_divisor`` is ``min(lookback_months, org history months)``, org
+    history months being the calendar-month count from the org's earliest
+    SETTLED reportable transaction's effective month through the window's
+    last month, inclusive, min 1 — a new org's one month of history divides
+    by 1, not by the full window. Deliberately NOT a per-category span of
+    months-with-rows (a one-off would average to a whole budget). No history
+    at all keeps the full window as divisor: an all-zero window averages to
+    zero either way.
+    """
+    lookback = (
+        await feature_service.get_entitlements(db, org_id)
+    ).history_lookback_months
+    last_month = window_end_exclusive - datetime.timedelta(days=1)
+    first_eff = (
+        await db.execute(
+            select(func.min(effective_period_date_expr())).where(
+                Transaction.org_id == org_id,
+                Transaction.status == TransactionStatus.SETTLED,
+                reportable_transaction_filter(),
+            )
+        )
+    ).scalar()
+    if first_eff is None:
+        return lookback, lookback
+    # A COALESCE can come back as a string on some drivers (projection_kernel._as_date).
+    if isinstance(first_eff, str):
+        first_eff = datetime.date.fromisoformat(first_eff[:10])
+    org_months = (
+        (last_month.year - first_eff.year) * 12
+        + last_month.month - first_eff.month
+        + 1
+    )
+    return lookback, min(lookback, max(1, org_months))
 
 
 async def executed_expense_by_category(

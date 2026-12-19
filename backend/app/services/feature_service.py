@@ -17,8 +17,10 @@ from app._time import utcnow_naive
 from app.auth.feature_catalog import (
     ALL_FEATURE_KEYS,
     ALL_METER_KEYS,
+    DEFAULT_HISTORY_LOOKBACK_MONTHS,
     DEFAULT_TURN_INPUT_TOKENS,
     FRONTIER_PLAN_SLUGS,
+    HISTORY_LOOKBACK_MONTHS_BY_PLAN_SLUG,
     TURN_INPUT_TOKENS_BY_PLAN_SLUG,
     PlanFeatures,
     PlanUsageLimits,
@@ -82,6 +84,7 @@ class Entitlements:
     has_plan: bool
     overridden: frozenset[str]
     turn_input_tokens: int = DEFAULT_TURN_INPUT_TOKENS
+    history_lookback_months: int = DEFAULT_HISTORY_LOOKBACK_MONTHS
     frontier_models: bool = False
 
 
@@ -163,6 +166,12 @@ async def get_entitlements(
         turn_input_tokens=(
             TURN_INPUT_TOKENS_BY_PLAN_SLUG.get(plan.slug, DEFAULT_TURN_INPUT_TOKENS)
             if plan else DEFAULT_TURN_INPUT_TOKENS
+        ),
+        history_lookback_months=(
+            HISTORY_LOOKBACK_MONTHS_BY_PLAN_SLUG.get(
+                plan.slug, DEFAULT_HISTORY_LOOKBACK_MONTHS
+            )
+            if plan else DEFAULT_HISTORY_LOOKBACK_MONTHS
         ),
         frontier_models=plan is not None and plan.slug in FRONTIER_PLAN_SLUGS,
     )

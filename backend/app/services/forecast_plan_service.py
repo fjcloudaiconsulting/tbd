@@ -31,7 +31,7 @@ from app.schemas.forecast_plan import (
     ForecastPlanItemUpdate,
     ForecastPlanResponse,
 )
-from app.services import currency_service
+from app.services import currency_service, feature_service
 from app.services.billing_service import period_spend_window_end, resolve_period
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import NotFoundError, ValidationError
@@ -538,7 +538,7 @@ async def populate_from_sources(
     pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
 ) -> ForecastPlanResponse:
     """Auto-populate plan items from recurring obligations, the period's own
-    rows and 3-month history averages: per group, R + max(H', B') (TBD-764).
+    rows and history averages: per group, R + max(H', B') (TBD-764).
 
     Only adds items for categories not already in the plan.
 
@@ -691,7 +691,7 @@ async def plan_populate(
     #        no row yet.
     #   B' = settled + pending rows WITHOUT ``recurring_id`` in the period.
     #   H' = monthly average of SETTLED history rows without ``recurring_id``
-    #        over the three months before the period.
+    #        over the lookback months before the period (plan tier).
     #
     # Every row is split on ``recurring_id``, so a template's money lives in R
     # and nowhere else, and a group holding rent AND variable spend plans both.
@@ -866,7 +866,7 @@ async def plan_populate(
         bucket = r_totals if is_generated else b_totals
         bucket[key] = bucket.get(key, Decimal("0")) + amt
 
-    # ── H': 3-month history average ──
+    # ── H': history average over the plan tier's lookback ──
     # SETTLED only. Pending transactions from months ago shouldn't drive
     # averages — if they never settled, treating them as real history would
     # inflate the suggestion. Generated rows belong to R, never to H': a
@@ -875,7 +875,12 @@ async def plan_populate(
     # Month bucketing happens in Python (not SQL date_format) so the
     # query stays portable between MySQL and SQLite (test fixtures run
     # in-memory SQLite).
-    three_months_ago = p_start - relativedelta(months=3)
+    lookback_months = (
+        await feature_service.get_entitlements(db, org_id)
+    ).history_lookback_months
+    history_floor = p_start - relativedelta(months=lookback_months)
+    # The last calendar month of the history window — the divisor's end.
+    window_last = p_start - datetime.timedelta(days=1)
     hist_q = (
         select(
             Transaction.category_id,
@@ -889,7 +894,7 @@ async def plan_populate(
             Transaction.org_id == org_id,
             Transaction.status == TransactionStatus.SETTLED,
             Transaction.recurring_id.is_(None),
-            eff_date >= three_months_ago,
+            eff_date >= history_floor,
             eff_date < p_start,
             Transaction.type.in_(["income", "expense"]),
             reportable_transaction_filter(),
@@ -967,10 +972,15 @@ async def plan_populate(
                 k = (rid, (d.year, d.month))
                 generated_counts[k] = generated_counts.get(k, 0) + 1
 
-    # Structure: {(group_id, type): {eff_month: total}}. EVERY month that had
-    # a history row counts in the divisor and the 2-month gate, even when the
-    # match took all of it (it holds 0): electricity 80 with 80+200, 80,
-    # 80+100 averages 300 over 3 months, not 2.
+    # Structure: {(group_id, type): {eff_month: total}}. The divisor below is
+    # the calendar-month SPAN from the key's earliest history month through
+    # the month before the period, capped at the lookback — NOT the count of
+    # months still holding a residue: a month the match emptied (it holds 0)
+    # counts, and so does a gap month with no row at all, so a quarterly bill
+    # divides by the months it spans rather than the months it fired. The
+    # 2-month gate still counts only months that had a history row (matched
+    # or not): electricity 80 with 80+200, 80, 80+100 over Feb–Apr averages
+    # 300 over 3 months → 80 + 100 = 180.
     hist_monthly: dict[tuple[int, str], dict[tuple[int, int], Decimal]] = {}
     for key, rows in hist_rows.items():
         months = hist_monthly.setdefault(key, {})
@@ -1010,7 +1020,14 @@ async def plan_populate(
         months = hist_monthly.get(key, {})
         h_avg = Decimal("0")
         if len(months) >= 2:
-            h_avg = Decimal(str(round(float(sum(months.values()) / len(months)), 2)))
+            span = (
+                (window_last.year - min(months)[0]) * 12
+                + window_last.month - min(months)[1]
+                + 1
+            )
+            h_avg = Decimal(str(round(float(
+                sum(months.values()) / min(span, lookback_months)
+            ), 2)))
         planned = r_total + max(h_avg, b_totals.get(key, Decimal("0")))
         if planned <= 0:
             continue

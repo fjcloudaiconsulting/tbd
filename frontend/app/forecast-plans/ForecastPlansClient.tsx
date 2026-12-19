@@ -54,7 +54,7 @@ const ForecastPlanChart = dynamic(() => import("./ForecastPlanChart"), {
 });
 
 // "Auto" is the honest label for source=history (PR #146 #1). populate
-// surfaces both 3-month-average rows AND current-period-only rows under
+// surfaces both lookback-average rows AND current-period-only rows under
 // the same flag, so calling the bucket "Avg (3mo)" was a lie when a one-off
 // furniture purchase showed up. Matches the L3.10 import preview "Auto"
 // badge convention.
@@ -69,7 +69,7 @@ const SOURCE_LABELS: Record<string, string> = {
 const HELP_VARIANCE =
   "Actual minus planned, per category. Negative means you spent less than planned for an expense category (good); positive means you spent more (over budget). Income variance flips: positive is good, negative is short of plan.";
 const HELP_AUTO_POPULATE =
-  "Fill the empty plan from your recurring bills, your last 3 months of activity, and what's already booked this period. Use this when you first build the plan.";
+  "Fill the empty plan from your recurring bills, your recent months of activity, and what's already booked this period. Use this when you first build the plan.";
 const HELP_REFRESH =
   "Re-run the auto-fill against today's templates and history. Drops Recurring and Auto rows, keeps anything you typed by hand. Drafts only.";
 const HELP_EDIT_PLAN =
