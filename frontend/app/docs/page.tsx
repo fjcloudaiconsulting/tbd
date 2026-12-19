@@ -343,14 +343,14 @@ export default async function DocsPage() {
                 up.
               </li>
               <li>
-                <strong>Your last 3 months of activity</strong>, averaged.
+                <strong>Your recent months of activity</strong>, averaged.
                 Used for categories that don&#39;t have a recurring bill.
               </li>
               <li>
                 <strong>Whatever you&#39;ve already booked in this period</strong>,
-                blended in with the past 3 months so the suggestion reflects
+                blended in with the recent months so the suggestion reflects
                 your most recent reality. A category can be seeded from
-                current-period activity alone, even if it has no 3-month
+                current-period activity alone, even if it has no prior
                 history.
               </li>
             </ol>
@@ -613,9 +613,10 @@ export default async function DocsPage() {
             </p>
             <ul>
               <li>
-                A purchase on Dec 26 counts in December&#39;s budget and
-                forecast, once. It does not count again when the bill is
-                paid.
+                A purchase counts in the billing period it settles in
+                (usually the purchase date): one on Dec 26 lands in
+                December&#39;s budget and forecast, once. It does not
+                count again when the bill is paid.
               </li>
               <li>
                 Card payments are transfers between your accounts, so
@@ -626,7 +627,10 @@ export default async function DocsPage() {
                 The card balance drops on the purchase date; your bank
                 account drops on the payment date (Feb 1 for the Dec 26
                 purchase, because Dec 26 starts the statement that closes
-                Jan 25).
+                Jan 25). The bank drop is booked only when the card has a
+                payment source account set in the same currency, and its
+                amount follows the card&#39;s payment strategy: the full
+                balance, or a fixed or per-cycle amount.
               </li>
             </ul>
             <p>
@@ -640,11 +644,13 @@ export default async function DocsPage() {
             <p>
               Pay your card with a transfer (or a recurring transfer),
               not an expense. Booked as an expense, the spending counts
-              twice; the dashboard warns you when it finds one.
+              twice; the dashboard warns you when a payment is booked in
+              the Credit Card Payment or Transfer category, or as an
+              expense with a matching income on the card.
             </p>
             <p>
               Averages of past spending use your recent months: 3
-              months, or 12 on Pro.
+              months by default; some plans look back further.
             </p>
           </section>
 
@@ -682,8 +688,9 @@ export default async function DocsPage() {
               accounts, credit cards, cash, savings. Each account has a
               type, a currency, and a balance derived from its
               transactions plus pending items. Credit-card accounts also
-              carry a close day, which drives the billing period for
-              charges on that card. From here you can add new accounts,
+              carry a close day and a payment day, which set when each
+              statement closes and when it is paid, not the billing
+              period a charge counts in. From here you can add new accounts,
               set the default one (it shows first on the Dashboard
               strip), close an account, or post a manual balance
               adjustment when the in-app total drifts from the bank&#39;s.
@@ -728,7 +735,7 @@ export default async function DocsPage() {
               Forecast Plans is where you build and adjust the wish list
               of what you expect to spend and earn per category for a
               billing period. Auto-populate fills the plan from
-              recurring bills, your last 3 months of activity, and
+              recurring bills, your recent months of activity, and
               anything already booked in the period. The Show details
               toggle reveals variance, source attribution, the planned
               vs actual chart, and Refresh from sources, which re-runs
