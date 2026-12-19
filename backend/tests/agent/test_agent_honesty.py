@@ -1607,6 +1607,7 @@ _UNPAIR_TOOL = _tool(
     "transactions_unpair", transaction_id="@income_tx",
     expense_fallback_category_id="@c1", income_fallback_category_id="@income_cat",
 )
+_SKIP_TOOL = _tool("transactions_skip", transaction_id="@rec_next")
 
 
 async def _match_to_pair_leg(f, a, *, bound=False):
@@ -1668,6 +1669,73 @@ async def test_transaction_pair_refusal_writes_nothing(factory, w, operation, ca
         assert await _snap(await db.connection()) == before
 
 
+@pytest.mark.parametrize("case,code", [
+    ("foreign", "not_found"),
+    ("non_recurring", "conflict"),
+    ("not_pending", "conflict"),
+    ("not_accepted", "conflict"),
+    ("import_batch", "conflict"),
+    ("linked", "conflict"),
+    ("referrer", "conflict"),
+])
+async def test_transaction_skip_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """Every branch of _skip_preview's refusal gates persists nothing."""
+    a = w["A"]
+    await _series(factory, a)
+    tx_id = a["rec_next"]
+    if case == "foreign":
+        tx_id = w["B"]["tx"]
+    elif case == "non_recurring":
+        tx_id = a["tx"]
+    elif case == "not_pending":
+        tx_id = a["rec_settled"]
+    elif case == "not_accepted":
+        async with factory() as db:
+            (await db.get(Transaction, tx_id)).reconciliation_state = "matched"
+            await db.commit()
+    elif case == "import_batch":
+        [bid] = await _ids(factory, _batch(a))
+        async with factory() as db:
+            (await db.get(Transaction, tx_id)).import_batch_id = bid
+            await db.commit()
+    elif case == "linked":
+        async with factory() as db:
+            (await db.get(Transaction, tx_id)).linked_transaction_id = a["tx"]
+            await db.commit()
+    elif case == "referrer":
+        async with factory() as db:
+            (await db.get(Transaction, a["tx"])).linked_transaction_id = tx_id
+            await db.commit()
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_skip", {"transaction_id": tx_id}))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noqa: F811
+    """The skip is terminal, so the confirm screen must say WHICH occurrence:
+    the date, the amount with the row's account currency and the template id.
+    The bank-written description reaches the model only as untrusted context,
+    and the single Change stays the accepted -> skipped flip."""
+    a = w["A"]
+    await _series(factory, a)
+    out = await _invoke(
+        factory, a["member"], "transactions_skip", {"transaction_id": a["rec_next"]}
+    )
+    due = (TODAY + 10 * DAY).isoformat()
+    assert out["summary"] == (
+        f"Skip the {due} occurrence of recurring transaction {a['rec']}: 9.99 EUR"
+    )
+    assert out["context"]["description"] == {"untrusted": "SPOTIFY PREMIUM"}
+    assert out["changes"] == [{
+        "entity": "transactions", "id": a["rec_next"],
+        "field": "reconciliation_state", "before": "accepted", "after": "skipped",
+        "currency": None,
+    }]
+
+
 async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
     a = w["A"]
     await _linked_transactions(factory, a)
@@ -1701,6 +1769,7 @@ SCENARIOS = [
         "transactions_pair", expense_id="@tx", income_id="@income_tx", recategorize=False),
      _unlinked_transactions, False),
     ("unpair-existing-transactions", _UNPAIR_TOOL, _linked_transactions, False),
+    ("skip-occurrence", _SKIP_TOOL, _series, False),
     *SENSITIVE_SCENARIOS,
     *RECURRING_SCENARIOS,
     *ACCOUNT_SCENARIOS,

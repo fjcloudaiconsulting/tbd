@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent_pending_action import ActionStatus, AgentPendingAction as Action
 from app.models.user import Role, User
 from app.services import feature_service, usage_service
-from app.services.exceptions import NotFoundError, ValidationError
+from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.feature_gate import Feature, resolve_feature
 
 logger = logging.getLogger(__name__)
@@ -423,6 +423,8 @@ async def call_mapped(fn: Callable[..., Awaitable[Any]], *a: Any) -> Any:
         raise ToolError("not_found", str(exc)) from None
     except ValidationError as exc:
         raise ToolError("invalid_arguments", str(exc)) from None
+    except ConflictError as exc:
+        raise ToolError("conflict", str(exc)) from None
 
 
 async def invoke(

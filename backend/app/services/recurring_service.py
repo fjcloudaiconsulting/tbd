@@ -1223,6 +1223,26 @@ async def materialise_next_no_commit(
     return tx
 
 
+def _validate_skip_candidate(tx: Transaction | None) -> None:
+    """Raise if a transaction row cannot be skipped.
+
+    The referrer probe (whether another row links TO this one) is separate —
+    the caller owns its locking discipline.
+    """
+    if tx is None:
+        raise NotFoundError("Transaction")
+    if tx.recurring_id is None:
+        raise ConflictError("Only a recurring occurrence can be skipped.")
+    if tx.status != TransactionStatus.PENDING:
+        raise ConflictError("Only a pending occurrence can be skipped.")
+    if tx.reconciliation_state != "accepted":
+        raise ConflictError(f"This transaction is already {tx.reconciliation_state}.")
+    if tx.import_batch_id is not None:
+        raise ConflictError("An imported transaction cannot be skipped.")
+    if tx.linked_transaction_id is not None:
+        raise ConflictError("A linked transaction cannot be skipped; unlink it first.")
+
+
 async def skip_occurrence(db: AsyncSession, org_id: int, transaction_id: int) -> Transaction:
     """Skip an already-generated occurrence ("skip this month", TBD-272).
 
@@ -1250,18 +1270,7 @@ async def skip_occurrence(db: AsyncSession, org_id: int, transaction_id: int) ->
         .with_for_update()
         .execution_options(populate_existing=True)
     )).scalar_one_or_none()
-    if tx is None:
-        raise NotFoundError("Transaction")
-    if tx.recurring_id is None:
-        raise ConflictError("Only a recurring occurrence can be skipped.")
-    if tx.status != TransactionStatus.PENDING:
-        raise ConflictError("Only a pending occurrence can be skipped.")
-    if tx.reconciliation_state != "accepted":
-        raise ConflictError(f"This transaction is already {tx.reconciliation_state}.")
-    if tx.import_batch_id is not None:
-        raise ConflictError("An imported transaction cannot be skipped.")
-    if tx.linked_transaction_id is not None:
-        raise ConflictError("A linked transaction cannot be skipped; unlink it first.")
+    _validate_skip_candidate(tx)
     referrer = await db.scalar(
         select(Transaction.id)
         .where(Transaction.org_id == org_id, Transaction.linked_transaction_id == tx.id)

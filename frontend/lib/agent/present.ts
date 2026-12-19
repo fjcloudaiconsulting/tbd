@@ -119,6 +119,7 @@ const TOOL_LABELS: Record<string, string> = {
   tags_rename: "Rename a tag",
   tags_delete: "Delete a tag",
   transactions_replace_tags: "Replace tags on a transaction",
+  transactions_skip: "Skip a recurring occurrence",
 };
 
 export function toolLabel(name: string): string {
