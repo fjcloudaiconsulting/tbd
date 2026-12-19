@@ -547,13 +547,16 @@ async def populate_from_sources(
     before its own delete; by default it is read from the plan's current
     items. See the double-planning guard below.
     """
+    # One clock read for the period anchor AND the history window.
+    today = today or datetime.date.today()
     period = await resolve_period(db, org_id, period_start, today=today)
     plan = await _get_or_create_plan_row(db, org_id, period.id)
     _require_draft(plan)
     await db.refresh(plan, ["billing_period", "items"])
 
     rows, currency_scope = await plan_populate(
-        db, org_id, period, plan.items, pre_existing_sub_pairs=pre_existing_sub_pairs,
+        db, org_id, period, plan.items, today=today,
+        pre_existing_sub_pairs=pre_existing_sub_pairs,
     )
     for category_id, item_type, planned, source in rows:
         db.add(ForecastPlanItem(
@@ -570,7 +573,8 @@ async def populate_from_sources(
 
 async def plan_populate(
     db: AsyncSession, org_id: int, period: BillingPeriod, items: list[ForecastPlanItem],
-    *, pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
+    *, today: datetime.date | None = None,
+    pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
 ) -> tuple[list[tuple[int, ForecastItemType, Decimal, ItemSource]], dict]:
     """The read-only decision half of :func:`populate_from_sources` (TBD-668):
     the ``(category_id, type, planned_amount, source)`` rows populate would add
@@ -878,9 +882,17 @@ async def plan_populate(
     lookback_months = (
         await feature_service.get_entitlements(db, org_id)
     ).history_lookback_months
-    history_floor = p_start - relativedelta(months=lookback_months)
+    # History must be real, not merely possible: for a FUTURE period the
+    # window ends at today's month, not the period's — the empty months
+    # between now and p_start are neither queried nor counted in the span
+    # divisor below, or auto-populate would under-plan next/future periods
+    # (TBD-849 review; same anchor as budget_draft's lookback_upper). For a
+    # current or past period history_end == p_start, unchanged.
+    today = today or datetime.date.today()
+    history_end = min(p_start, today.replace(day=1))
+    history_floor = history_end - relativedelta(months=lookback_months)
     # The last calendar month of the history window — the divisor's end.
-    window_last = p_start - datetime.timedelta(days=1)
+    window_last = history_end - datetime.timedelta(days=1)
     hist_q = (
         select(
             Transaction.category_id,
@@ -895,7 +907,7 @@ async def plan_populate(
             Transaction.status == TransactionStatus.SETTLED,
             Transaction.recurring_id.is_(None),
             eff_date >= history_floor,
-            eff_date < p_start,
+            eff_date < history_end,
             Transaction.type.in_(["income", "expense"]),
             reportable_transaction_filter(),
             # TBD-325 PR 2. Currency is on ``accounts.currency`` only, so an
@@ -974,7 +986,7 @@ async def plan_populate(
 
     # Structure: {(group_id, type): {eff_month: total}}. The divisor below is
     # the calendar-month SPAN from the key's earliest history month through
-    # the month before the period, capped at the lookback — NOT the count of
+    # the history window's last month, capped at the lookback — NOT the count of
     # months still holding a residue: a month the match emptied (it holds 0)
     # counts, and so does a gap month with no row at all, so a quarterly bill
     # divides by the months it spans rather than the months it fired. The

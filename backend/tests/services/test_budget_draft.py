@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from dateutil.relativedelta import relativedelta
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -87,7 +88,8 @@ async def _seed(factory, *, months_back: tuple[int, ...] = (1, 2, 3)) -> dict:
                 settled_date=settled, date=settled,
             ))
         await db.commit()
-        return {"org_id": org_id, "cats": cats}
+        return {"org_id": org_id, "cats": cats, "account_id": acct.id,
+                "account_type_id": at.id}
 
 
 @pytest.mark.asyncio
@@ -152,6 +154,55 @@ async def test_draft_for_a_new_org_divides_by_its_history_months(session_factory
     seed = await _seed(session_factory, months_back=(1,))
     org_id = seed["org_id"]
     async with session_factory() as db:
+        await ensure_future_periods(db, org_id)
+    async with session_factory() as db:
+        out = await svc.suggest_next_period_budget(
+            db, org_id, period_start=NEXT_PERIOD_START
+        )
+    assert out.status == "ok"
+    by_cat = {s.category_id: s for s in out.suggestions}
+    g = by_cat[seed["cats"]["groceries"]]
+    assert g.suggested_amount == Decimal("300.00")
+
+
+@pytest.mark.asyncio
+async def test_draft_history_months_ignore_income_and_other_currencies(
+    session_factory,
+):
+    """The org-history divisor counts only the rows the sums aggregate —
+    scoped-currency expenses. A year of INCOME on the USD account and an
+    old EUR expense do not stretch it: USD spend that started last month
+    still divides by 1, so $300 suggests $300, not $300 / 3 = $100."""
+    seed = await _seed(session_factory, months_back=(1,))
+    org_id = seed["org_id"]
+    old = (CURRENT_MONTH_START - relativedelta(months=11)).replace(day=15)
+    async with session_factory() as db:
+        (await db.get(Organization, org_id)).primary_currency = "USD"
+        eur = Account(
+            org_id=org_id, account_type_id=seed["account_type_id"],
+            name="eur", balance=Decimal("0"), currency="EUR",
+        )
+        db.add(eur)
+        await db.flush()
+        salary = Category(
+            org_id=org_id, name="Salary", slug="salary",
+            type=CategoryType.INCOME,
+        )
+        db.add(salary)
+        await db.flush()
+        db.add(Transaction(
+            org_id=org_id, account_id=seed["account_id"],
+            category_id=salary.id, description="salary",
+            amount=Decimal("4000.00"), type=TransactionType.INCOME,
+            status=TransactionStatus.SETTLED, settled_date=old, date=old,
+        ))
+        db.add(Transaction(
+            org_id=org_id, account_id=eur.id,
+            category_id=seed["cats"]["groceries"], description="eur",
+            amount=Decimal("500.00"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED, settled_date=old, date=old,
+        ))
+        await db.commit()
         await ensure_future_periods(db, org_id)
     async with session_factory() as db:
         out = await svc.suggest_next_period_budget(

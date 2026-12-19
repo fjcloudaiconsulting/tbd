@@ -327,7 +327,8 @@ async def _gather_facts(
     # upper bound, then take a clean lookback-month window ending there.
     lookback_upper = min(current_month_start, period_start)
     lookback_months, avg_divisor = await spending_service.resolve_history_lookback(
-        db, org_id, window_end_exclusive=lookback_upper
+        db, org_id, window_end_exclusive=lookback_upper,
+        currency_scope=currency_scope,
     )
     lookback_lower = lookback_upper - relativedelta(months=lookback_months)
 

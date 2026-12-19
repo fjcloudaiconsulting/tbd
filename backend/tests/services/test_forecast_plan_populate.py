@@ -953,11 +953,12 @@ def _settled(seed, category_id: int, amount, date, **kw) -> Transaction:
                 status=TransactionStatus.SETTLED, **kw)
 
 
-async def _populate(factory, seed, period_start=None):
+async def _populate(factory, seed, period_start=None, today=None):
     async with factory() as db:
         return await forecast_plan_service.populate_from_sources(
             db, org_id=seed["org_id"],
             period_start=period_start or seed["may_start"],
+            today=today,
         )
 
 
@@ -1505,3 +1506,58 @@ async def test_unknown_plan_slug_keeps_the_three_month_lookback(
     await _subscribe(session_factory, seed, "custom-tier")
 
     assert _expense_items(await _populate(session_factory, seed), gid) == []
+
+
+async def _seed_future_periods_and_monthly_bill(session_factory, seed: dict) -> int:
+    """June + July 2026 periods, and a $300 bill settled in each of
+    Feb–Apr (the three complete months before today's month, May)."""
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        db.add(BillingPeriod(
+            org_id=seed["org_id"], start_date=datetime.date(2026, 6, 1),
+            end_date=datetime.date(2026, 6, 30),
+        ))
+        db.add(BillingPeriod(
+            org_id=seed["org_id"], start_date=datetime.date(2026, 7, 1),
+            end_date=datetime.date(2026, 7, 31),
+        ))
+        for month in (2, 3, 4):
+            db.add(_settled(seed, gid, 300, datetime.date(2026, month, 10)))
+        await db.commit()
+    return gid
+
+
+@pytest.mark.asyncio
+async def test_next_period_anchors_history_at_todays_month(session_factory):
+    """Populating June on May 19: the history window still ends at May, so
+    the Feb–Apr bill averages 300. Anchored at June instead the window
+    would be Mar–May and the empty May would cut it to 200."""
+    seed = await _seed(session_factory)
+    gid = await _seed_future_periods_and_monthly_bill(session_factory, seed)
+
+    [item] = _expense_items(await _populate(
+        session_factory, seed,
+        period_start=datetime.date(2026, 6, 1),
+        today=datetime.date(2026, 5, 19),
+    ), gid)
+    assert item.planned_amount == Decimal("300.00")
+    assert item.source == "history"
+
+
+@pytest.mark.asyncio
+async def test_far_future_period_keeps_the_same_history_window(
+    session_factory,
+):
+    """July, populated on the same May 19: every empty month between today
+    and the period is outside the window, so the bill still averages 300 —
+    not 300 spanning Apr–Jun = 100."""
+    seed = await _seed(session_factory)
+    gid = await _seed_future_periods_and_monthly_bill(session_factory, seed)
+
+    [item] = _expense_items(await _populate(
+        session_factory, seed,
+        period_start=datetime.date(2026, 7, 1),
+        today=datetime.date(2026, 5, 19),
+    ), gid)
+    assert item.planned_amount == Decimal("300.00")
+    assert item.source == "history"

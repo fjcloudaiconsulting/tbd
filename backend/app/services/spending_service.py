@@ -118,7 +118,8 @@ async def resolve_spend_window(
 
 
 async def resolve_history_lookback(
-    db: AsyncSession, org_id: int, *, window_end_exclusive: datetime.date
+    db: AsyncSession, org_id: int, *,
+    window_end_exclusive: datetime.date, currency_scope: dict | None,
 ) -> tuple[int, int]:
     """``(lookback_months, average_divisor)`` for a trailing-history window.
 
@@ -128,12 +129,15 @@ async def resolve_history_lookback(
 
     ``average_divisor`` is ``min(lookback_months, org history months)``, org
     history months being the calendar-month count from the org's earliest
-    SETTLED reportable transaction's effective month through the window's
-    last month, inclusive, min 1 — a new org's one month of history divides
-    by 1, not by the full window. Deliberately NOT a per-category span of
-    months-with-rows (a one-off would average to a whole budget). No history
-    at all keeps the full window as divisor: an all-zero window averages to
-    zero either way.
+    SETTLED reportable EXPENSE transaction's effective month in
+    ``currency_scope`` through the window's last month, inclusive, min 1 —
+    a new org's one month of history divides by 1, not by the full window.
+    The MIN is scoped to the same rows the caller's sums aggregate (expense
+    only, scoped currency): unfiltered, a year of income or foreign-currency
+    rows would pretend the org has a year of spendable history. Deliberately
+    NOT a per-category span of months-with-rows (a one-off would average to
+    a whole budget). No history at all keeps the full window as divisor: an
+    all-zero window averages to zero either way.
     """
     lookback = (
         await feature_service.get_entitlements(db, org_id)
@@ -143,8 +147,10 @@ async def resolve_history_lookback(
         await db.execute(
             select(func.min(effective_period_date_expr())).where(
                 Transaction.org_id == org_id,
+                Transaction.type == TransactionType.EXPENSE,
                 Transaction.status == TransactionStatus.SETTLED,
                 reportable_transaction_filter(),
+                org_currency_filter(org_id, currency_scope),
             )
         )
     ).scalar()
