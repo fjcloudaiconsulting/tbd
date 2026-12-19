@@ -36,6 +36,7 @@ vi.mock("@/components/dashboard/OnTrackTile", () => ({
   default: () => <div data-testid="on-track" />,
 }));
 
+// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
 vi.mock("recharts", () => ({
   PieChart: ({ children }: { children: React.ReactNode }) => <div data-testid="pie">{children}</div>,
   Pie: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
