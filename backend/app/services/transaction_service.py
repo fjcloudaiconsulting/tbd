@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from app.models.account import Account
 from app.models.category import Category, CategoryType
-from app.models.recurring import RecurringTransaction
+from app.models.recurring import Frequency, RecurringTransaction
 from app.models.tag import Tag, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.tag import TagResponse
@@ -36,7 +36,7 @@ from app.schemas.transaction import (
     TransferCreate,
 )
 from app.services.category_rules_service import learn_from_choice
-from app.services.date_utils import advance_date
+from app.services.date_utils import advance_date, occurrences_in_window
 from app.services.currency_service import normalise_currency
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.list_query import resolve_order_by
@@ -816,6 +816,23 @@ async def _propagate_fields_to_series(
             )
 
 
+def _on_series_grid(
+    next_due: datetime.date, bound: datetime.date, freq: Frequency,
+    date: datetime.date,
+) -> bool:
+    """True when ``date`` sits at or after ``bound`` on the series' iterated
+    grid (generation's ``advance_date`` walk, which its probe matches by
+    ``date == due``).
+
+    The walk starts at ``next_due``, not ``bound``: a paused template's
+    ``bound`` is a cycle floor the resume re-anchor walks up to ON the
+    ``next_due`` grid, so walking from ``bound`` would project dates the
+    probe never visits. For an active template ``bound == next_due`` and the
+    two walks are one.
+    """
+    return date in occurrences_in_window(next_due, freq, bound, date)
+
+
 async def refuse_row_date_at_frontier(
     db: AsyncSession, org_id: int, recurring_id: int, new_date: datetime.date,
     current_date: datetime.date,
@@ -825,17 +842,22 @@ async def refuse_row_date_at_frontier(
     occurrence without writing one. Shared by ``update_transaction`` and the
     import inbox's edits (``reconciliation_service._apply_edits``).
 
-    Also refuse moving a row that already sits at or past the frontier
-    (TBD-806). A promoted source row whose ``next_due_date`` is on or before
-    its own date IS the frontier occurrence (``occurrences_elapsed=0``);
-    moving it to any other date leaves generation's ``exists`` probe empty at
-    ``next_due_date`` and generation writes a SECOND charge instead of
-    consuming this row. Such a row can only move after the series' next due
-    date changes. Rows strictly before the frontier move freely.
+    Also refuse moving a row that already sits ON the series grid at or past
+    the frontier (TBD-806). Generation's probe matches a row by date equality
+    as it walks ``advance_date`` from ``next_due_date``, so it consumes only
+    rows at the frontier or a later ON-grid date. A promoted source row whose
+    ``next_due_date`` is on or before its own date IS the frontier occurrence
+    (``occurrences_elapsed=0``); moving it to any other date leaves the probe
+    empty at ``next_due_date`` and generation writes a SECOND charge instead
+    of consuming this row. A row dated OFF-grid past the frontier is never
+    consumed, so it moves freely. Rows strictly before the frontier move
+    freely.
 
     A paused template resumes on a frontier re-anchored to at least ``p_start``,
-    so its bound is the later of the two. An exhausted plan generates nothing
-    more, so nothing is refused.
+    so its bound is the later of the two — and the re-anchor reaches it by
+    walking ``advance_date`` from the frozen ``next_due_date``, so the post-
+    resume frontier is on THAT grid, never on a grid anchored at ``bound``
+    itself. An exhausted plan generates nothing more, so nothing is refused.
     """
     # Local import: recurring_service imports this module at load.
     from app.services.recurring_service import frontier_lower_bound
@@ -854,12 +876,16 @@ async def refuse_row_date_at_frontier(
             f"transaction's date must be before it. Choose an earlier date, or "
             f"change the series' next due date first."
         )
-    if current_date >= bound and new_date != current_date:
-        # TBD-806: the row is (or is past) the frontier occurrence; any move
-        # desyncs generation's probe from the row. Reuses the TBD-755 PR1
-        # code so clients treat both surfaces the same way.
+    if new_date != current_date and _on_series_grid(
+        r.next_due_date, bound, r.frequency, current_date
+    ):
+        # TBD-806: refuse moving a row only when generation's probe can match
+        # it -- the frontier (``current_date == bound``) or a later ON-grid
+        # date. A row dated off-grid past the frontier is never consumed, so
+        # moving it earlier is harmless and must be allowed. Reuses the
+        # TBD-755 PR1 code so clients treat both surfaces the same way.
         raise ConflictError(
-            "This transaction is still the series' next occurrence, so it "
+            "This transaction is an occurrence on the series' schedule, so it "
             "cannot move to an earlier date. Change the series' next due "
             "date first.",
             code="occurrence_on_frontier",
