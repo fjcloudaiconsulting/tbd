@@ -77,6 +77,7 @@ const sections = [
   { id: "dashboard", label: "Dashboard" },
   { id: "transactions", label: "Transactions" },
   { id: "transfers", label: "Transfers and paying a credit card" },
+  { id: "credit-cards-forecast", label: "Credit cards in your forecast" },
   { id: "recurring", label: "Recurring transactions" },
   { id: "accounts", label: "Accounts" },
   { id: "categories", label: "Categories" },
@@ -603,6 +604,57 @@ export default async function DocsPage() {
           </section>
 
           <section>
+            <h2 id="credit-cards-forecast">Credit cards in your forecast</h2>
+            <p>
+              A credit card moves money on two dates: the day you buy
+              something and the day the statement gets paid. The forecast
+              keeps them separate so nothing counts twice. Take a card
+              whose statement closes on the 25th and is paid on the 1st.
+            </p>
+            <ul>
+              <li>
+                A purchase counts in the billing period it settles in
+                (usually the purchase date): one on Dec 26 lands in
+                December&#39;s budget and forecast, once. It does not
+                count again when the bill is paid.
+              </li>
+              <li>
+                Card payments are transfers between your accounts, so
+                they never count as spending.
+              </li>
+              <li>
+                Projected balances move on the day money actually moves.
+                The card balance drops on the purchase date; your bank
+                account drops on the payment date (Feb 1 for the Dec 26
+                purchase, because Dec 26 starts the statement that closes
+                Jan 25). The bank drop is booked only when the card has a
+                payment source account set in the same currency, and its
+                amount follows the card&#39;s payment strategy: the full
+                balance, or a fixed or per-cycle amount.
+              </li>
+            </ul>
+            <p>
+              Projections only include what is already booked:
+              transactions, pending charges, and recurring items.
+              Everyday spending that has not happened yet is not in a
+              future card payment. To plan for it, use Plans budgets: a
+              budget for a category you mostly pay by card leaves your
+              bank account on the card&#39;s payment date.
+            </p>
+            <p>
+              Pay your card with a transfer (or a recurring transfer),
+              not an expense. Booked as an expense, the spending counts
+              twice; the dashboard warns you when a payment is booked in
+              the Credit Card Payment or Transfer category, or as an
+              expense with a matching income on the card.
+            </p>
+            <p>
+              Averages of past spending use your recent months: 3
+              months by default; some plans look back further.
+            </p>
+          </section>
+
+          <section>
             <h2 id="recurring">Recurring transactions</h2>
             <p>
               The Recurring page lists every template you have set up,
@@ -636,8 +688,9 @@ export default async function DocsPage() {
               accounts, credit cards, cash, savings. Each account has a
               type, a currency, and a balance derived from its
               transactions plus pending items. Credit-card accounts also
-              carry a close day, which drives the billing period for
-              charges on that card. From here you can add new accounts,
+              carry a close day and a payment day, which set when each
+              statement closes and when it is paid, not the billing
+              period a charge counts in. From here you can add new accounts,
               set the default one (it shows first on the Dashboard
               strip), close an account, or post a manual balance
               adjustment when the in-app total drifts from the bank&#39;s.
