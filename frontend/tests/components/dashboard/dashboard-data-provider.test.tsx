@@ -604,7 +604,7 @@ describe("DashboardDataProvider — projection failure + retry", () => {
       if (url.startsWith("/api/v1/settings/billing-cycle")) return Promise.resolve({ billing_cycle_day: 1 });
       if (url.startsWith("/api/v1/forecast-plans/current")) return Promise.resolve(null);
       if (url.startsWith("/api/v1/forecast/account-balances")) return Promise.resolve(null);
-      if (url.startsWith("/api/v1/forecast")) {
+      if (url.startsWith("/api/v1/forecast?")) {
         projectionCalls += 1;
         if (projectionCalls === 1) return Promise.reject(new Error("first attempt fails"));
         return Promise.resolve(FORECAST_PROJECTION);

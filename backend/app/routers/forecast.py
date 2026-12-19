@@ -37,8 +37,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.deps import get_current_user
 from app.models.user import User
-from app.schemas.forecast import AccountBalanceForecastResponse, ForecastResponse
-from app.services import account_balance_forecast_service, forecast_service
+from app.schemas.forecast import (
+    AccountBalanceForecastResponse,
+    ForecastResponse,
+    PaymentWarningsResponse,
+)
+from app.services import (
+    account_balance_forecast_service,
+    forecast_service,
+    payment_warning_service,
+)
 from app.services.feature_gate import Feature
 from app.services.feature_gate import require_feature as require_product_area
 
@@ -59,6 +67,25 @@ async def get_forecast(
 ):
     return await forecast_service.compute_forecast(
         db, current_user.org_id, period_start=period_start
+    )
+
+
+@router.get(
+    "/payment-warnings",
+    response_model=PaymentWarningsResponse,
+    dependencies=[Depends(require_product_area(Feature.FORECAST))],
+)
+async def get_payment_warnings(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Places a card payment (or other transfer) is still counted as
+    income/expense, feeding the dashboard double-count banner. Gated like
+    ``get_forecast`` — per-handler, never on the router (see docstring)."""
+    return PaymentWarningsResponse(
+        warnings=await payment_warning_service.find_payment_warnings(
+            db, current_user.org_id, today=datetime.date.today()
+        )
     )
 
 

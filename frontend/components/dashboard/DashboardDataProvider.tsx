@@ -206,12 +206,38 @@ export interface ForecastChartRow {
 
 // ── Public interface ──────────────────────────────────────────────────────────
 
+// TBD-851: one row of GET /api/v1/forecast/payment-warnings — a place a
+// card payment (or other transfer) is still counted as income/expense,
+// double-counting card spend. Same Feature.FORECAST gate as /forecast.
+export interface PaymentWarning {
+  kind:
+    | "unpaired_card_payment"
+    | "transfer_category_counted"
+    | "recurring_not_transfer";
+  amount: string;
+  date: string | null;
+  description: string | null;
+  account_name: string | null;
+  expense_id: number | null;
+  income_id: number | null;
+  transaction_id: number | null;
+  recurring_id: number | null;
+}
+
+interface PaymentWarningsResponse {
+  warnings: PaymentWarning[];
+}
+
 export interface DashboardData {
   accounts: Account[];
   activeAccounts: Account[];
   pendingByAccount: Record<number, number>;
   forecast: ForecastPlanLike | null;
   forecastProjection: ForecastProjectionLike | null;
+  // TBD-851 — [] with Forecast gated off (the endpoint shares the gate and
+  // 404s) and on any fetch failure: the banner renders nothing, never an
+  // error state.
+  paymentWarnings: PaymentWarning[];
   // ⚠ The projection flags below belong to `GET /api/v1/forecast` and to
   // OnTrackTile ALONE. The Spending donut has its own trio (`rollupFailed` /
   // `rollupLoading` / `onRetryRollup`) against its own ungated endpoint.
@@ -449,6 +475,8 @@ export function DashboardDataProvider({
   const budgetsRequestId = useRef(0);
 
   // ── Forecast projection ─────────────────────────────────────────────────────
+  const [paymentWarnings, setPaymentWarnings] = useState<PaymentWarning[]>([]);
+  const paymentWarningsRequestId = useRef(0);
   const [forecastProjection, setForecastProjection] =
     useState<ForecastProjection | null>(null);
   const [projectionFailed, setProjectionFailed] = useState(false);
@@ -823,6 +851,31 @@ export function DashboardDataProvider({
     }
   }, [realPeriodStart, forecastDisabled]);
 
+  // ── loadPaymentWarnings (TBD-851) ───────────────────────────────────────────
+  const loadPaymentWarnings = useCallback(async () => {
+    // Shares loadForecastProjection's gate, not its failure plumbing:
+    // /api/v1/forecast/payment-warnings carries the same handler-level
+    // Feature.FORECAST dependency, so with Forecast off it 404s — and a
+    // deliberate org setting means "no banner", never an error state. A
+    // failed fetch quietly keeps the empty list for the same reason.
+    if (forecastDisabled) {
+      paymentWarningsRequestId.current += 1;
+      setPaymentWarnings([]);
+      return;
+    }
+    const myId = ++paymentWarningsRequestId.current;
+    try {
+      const data = await apiFetch<PaymentWarningsResponse>(
+        "/api/v1/forecast/payment-warnings",
+      );
+      if (paymentWarningsRequestId.current !== myId) return;
+      setPaymentWarnings(data?.warnings ?? []);
+    } catch {
+      if (paymentWarningsRequestId.current !== myId) return;
+      setPaymentWarnings([]);
+    }
+  }, [forecastDisabled]);
+
   // ── loadSpendingRollup (the donut's data path, TBD-221) ─────────────────────
   const loadSpendingRollup = useCallback(async () => {
     // ⚠⚠ NO `forecastDisabled` GUARD HERE, AND THAT IS THE POINT OF THE TICKET.
@@ -992,6 +1045,15 @@ export function DashboardDataProvider({
     }
   }, [realPeriodStart, loadForecastPlan]);
 
+  // Period-keyed like the projection it feeds: the window is [today - 92d,
+  // today], but a period switch is a fine time to re-check the books.
+  useEffect(() => {
+    if (realPeriodStart) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- triggers the payment-warnings fetch that loads its result into state
+      void loadPaymentWarnings();
+    }
+  }, [realPeriodStart, loadPaymentWarnings]);
+
   // Budgets fire once the periods request has SETTLED (or the stall fallback
   // elapsed) rather than on a bare mount fetch + a period-scoped refetch: the
   // pre-SWR shape issued the request twice on every cold mount (once without
@@ -1032,6 +1094,7 @@ export function DashboardDataProvider({
       mutateBillingPeriods(),
       loadAux(),
       loadForecastProjection(),
+      loadPaymentWarnings(),
       loadSpendingRollup(),
       loadPendingTransactions(),
       loadAccountMonthEndForecast(),
@@ -1044,6 +1107,7 @@ export function DashboardDataProvider({
     mutateBillingPeriods,
     loadAux,
     loadForecastProjection,
+    loadPaymentWarnings,
     loadSpendingRollup,
     loadPendingTransactions,
     loadAccountMonthEndForecast,
@@ -1359,6 +1423,7 @@ export function DashboardDataProvider({
     pendingByAccount,
     forecast,
     forecastProjection,
+    paymentWarnings,
     projectionFailed,
     projectionLoading,
     onRetryProjection: loadForecastProjection,

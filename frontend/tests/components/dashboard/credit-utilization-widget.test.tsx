@@ -66,6 +66,7 @@ const MOCK_DASHBOARD_DATA: DashboardData = {
   pendingByAccount: {},
   forecast: null,
   forecastProjection: null,
+  paymentWarnings: [],
   projectionFailed: false,
   projectionLoading: false,
   onRetryProjection: vi.fn(),

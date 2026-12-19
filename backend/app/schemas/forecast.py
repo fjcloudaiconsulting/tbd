@@ -9,7 +9,7 @@ its Decimals; the models mirror that wire contract exactly.
 
 import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -169,3 +169,40 @@ class ForecastResponse(BaseModel):
     forecast_net: str
     currency_scope: CurrencyScope
     categories: list[ForecastCategoryRow]
+
+
+class PaymentWarning(BaseModel):
+    """One place a card payment (or other transfer) is counted as
+    income/expense and so double-counts card spend (TBD-851). Read-only
+    detection: nothing is linked or converted automatically.
+
+    ``kind`` is one of:
+
+    * ``unpaired_card_payment`` — an expense on a non-card account and an
+      income on a credit-card account with the same amount, currency, and
+      nearby dates. Carries ``expense_id`` + ``income_id``.
+    * ``transfer_category_counted`` — a transaction categorized
+      "Credit Card Payment" or "Transfer" that still counts in totals.
+      Carries ``transaction_id``.
+    * ``recurring_not_transfer`` — an active template typed income/expense
+      whose category is one of the payment categories. Carries
+      ``recurring_id``.
+    """
+
+    kind: Literal[
+        "unpaired_card_payment",
+        "transfer_category_counted",
+        "recurring_not_transfer",
+    ]
+    amount: Decimal
+    date: Optional[datetime.date] = None
+    description: Optional[str] = None
+    account_name: Optional[str] = None
+    expense_id: Optional[int] = None
+    income_id: Optional[int] = None
+    transaction_id: Optional[int] = None
+    recurring_id: Optional[int] = None
+
+
+class PaymentWarningsResponse(BaseModel):
+    warnings: list[PaymentWarning]

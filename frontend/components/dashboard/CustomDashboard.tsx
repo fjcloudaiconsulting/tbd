@@ -36,6 +36,7 @@ import WidgetShell from "@/components/reports/WidgetShell";
 import AddWidgetMenu from "@/components/dashboard/AddWidgetMenu";
 import { DashboardDataProvider } from "@/components/dashboard/DashboardDataProvider";
 import DashboardPeriodNav from "@/components/dashboard/DashboardPeriodNav";
+import PaymentWarningsBanner from "@/components/dashboard/PaymentWarningsBanner";
 import { renderDashboardWidget } from "@/components/dashboard/renderDashboardWidget";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import TourAnchor from "@/components/tour/TourAnchor";
@@ -388,6 +389,10 @@ export default function CustomDashboard() {
 
           {/* Period navigation chrome */}
           <DashboardPeriodNav />
+
+          {/* TBD-851 — card payments still counted as spend, above the
+              forecast tiles. Empty (and gated-off) means no render. */}
+          <PaymentWarningsBanner />
 
           {/* Canvas-wide status filter — Customize mode only. Date lives
               in DashboardPeriodNav, so ``hideDate`` renders status alone.
