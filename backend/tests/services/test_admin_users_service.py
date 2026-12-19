@@ -13,6 +13,7 @@ Pinned behaviors:
 """
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -110,7 +111,7 @@ async def _seed(factory) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_delete_user_happy_path(session_factory):
+async def test_delete_user_happy_path(session_factory, log_lines):
     seed = await _seed(session_factory)
 
     # Plant FK references that should be cleaned up vs left alone.
@@ -160,9 +161,18 @@ async def test_delete_user_happy_path(session_factory):
         await db.commit()
 
     assert result["snapshot"]["id"] == seed["inactive_id"]
+    assert result["snapshot"]["email"] == "ghost@acme.io"
     assert result["fk_cleanup_counts"]["invitations"] == 1
     # No ImportBatch planted in this case; count must be zero.
     assert result["fk_cleanup_counts"]["import_batches"] == 0
+
+    lines = log_lines()
+    deleted, = (line for line in lines if line["msg"] == "admin.user.delete")
+    assert deleted["target_user_id"] == seed["inactive_id"]
+    assert deleted["target_org_id"] == seed["org_id"]
+    assert deleted["actor_user_id"] == seed["actor_id"]
+    assert deleted["fk_cleanup_counts"] == result["fk_cleanup_counts"]
+    assert "ghost@acme.io" not in json.dumps(lines)
 
     async with session_factory() as db:
         gone = await db.get(User, seed["inactive_id"])
@@ -174,6 +184,7 @@ async def test_delete_user_happy_path(session_factory):
         ev_after = await db.get(AuditEvent, ev_id)
         assert ev_after is not None
         assert ev_after.actor_user_id is None
+        assert ev_after.actor_email == "ghost@acme.io"
         # tags.created_by_user_id nulls out.
         tag_after = await db.get(Tag, tag_id)
         assert tag_after is not None

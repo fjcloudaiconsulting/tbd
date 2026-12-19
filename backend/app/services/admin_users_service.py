@@ -273,7 +273,6 @@ async def delete_user(
         "admin.user.delete",
         extra={
             "target_user_id": target_user_id,
-            "target_email": snapshot["email"],
             "target_org_id": snapshot["org_id"],
             "actor_user_id": actor_user_id,
             "fk_cleanup_counts": fk_cleanup_counts,

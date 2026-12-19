@@ -33,6 +33,8 @@ without it an implementation that simply always failed would pass.
 from __future__ import annotations
 
 import asyncio
+import json
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -162,7 +164,7 @@ async def test_send_email_returns_false_when_the_send_outlasts_the_budget(
 
 @pytest.mark.asyncio
 async def test_send_email_control_returns_true_inside_the_budget(
-    monkeypatch,
+    monkeypatch, log_lines,
 ) -> None:
     """Control for the fence above: same path, same bound, fast server."""
     _prod_mailgun(monkeypatch)
@@ -177,6 +179,12 @@ async def test_send_email_control_returns_true_inside_the_budget(
 
     assert result is True
     assert len(seen) == 1
+    assert parse_qs(seen[0].content.decode())["to"] == ["alice@acme.io"]
+    lines = log_lines()
+    sent, = (line for line in lines if line["msg"] == "email_sent")
+    assert sent["subject"] == "Reset your password"
+    assert sent["status"] == 200
+    assert "alice@acme.io" not in json.dumps(lines)
 
 
 # ─── send_batch ───
@@ -285,9 +293,7 @@ async def test_send_email_timeout_names_the_event_and_reports_the_budget(
     # Read off the module attribute, not a literal: a hardcoded 20.0 in the
     # handler would drift from the constant and redden here.
     assert kw["timeout_s"] == email_service.MAILGUN_SEND_TOTAL_TIMEOUT_S
-    # Same PII discipline as ``email_send_failed``: to + subject, never the
-    # body, which carries the raw reset token.
-    assert set(kw) == {"to", "subject", "error", "timeout_s"}
+    assert set(kw) == {"subject", "error", "timeout_s"}
     assert "SECRET_RESET" not in repr(kw)
 
 
