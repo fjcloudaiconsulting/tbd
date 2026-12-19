@@ -25,7 +25,9 @@ reported in ``over_funded`` and never becomes income:
 * a retirement goal: none here (the lifetime tier, TBD-563).
 
 A monthly overlay lands on the 1st of its month (month 0: the walk's first
-day), the conservative side of a month's cash flow.
+day), the conservative side of a month's cash flow — except a plan's
+category budget mostly charged to a credit card the free pool pays, which
+leaves the pool on that card's payment date.
 
 Reconciliation per currency, per calendar month of the walk:
 ``surplus_ex_plans = free-pool net + the claimed series' flows on free-pool
@@ -44,13 +46,15 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.category import Category
 from app.models.recurring import RecurringTransaction
 from app.models.scenario import PlanGoal, PlanGoalKind, Scenario
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import projection_kernel
+from app.services.cc_cycle_service import resolve_cycle_for_account
 from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.currency_service import normalise_currency
 from app.services.date_utils import occurrences_in_window
@@ -60,6 +64,7 @@ from app.services.transaction_filters import (
     balance_contribution_filter,
     effective_period_date_expr,
     non_reverted_transaction_filter,
+    reportable_transaction_filter,
     signed_amount_expr,
 )
 
@@ -321,25 +326,77 @@ async def project(
     def f(series_ids, month):
         return sum((funded.get((rid, month), _ZERO) for rid in series_ids), _ZERO)
 
+    # The funding card of a plan's category budget (TBD-852): the pool-paid
+    # card that carried more than half of the category's settled, reportable
+    # expense in the 92 days before the walk, against the category's total on
+    # every in-currency account (direct subcategories included). No card past
+    # half — including a 50/50 split — and the budget keeps the 1st.
+    funding_card: dict[int, projection_kernel.AccountBaseline] = {}
+    plan_cat_ids = {p.category_id for p in plans
+                    if p.monthly_budget is not None and p.category_id is not None}
+    if pool_paid_cards and plan_cat_ids:
+        cats_of: dict[int, set[int]] = {c: {c} for c in plan_cat_ids}
+        for sub_id, parent_id in (await db.execute(select(
+            Category.id, Category.parent_id,
+        ).where(Category.org_id == org_id, Category.parent_id.in_(plan_cat_ids)))).all():
+            cats_of[parent_id].add(sub_id)
+        eff = effective_period_date_expr()
+        rows = await db.execute(select(
+            Transaction.category_id, Transaction.account_id,
+            func.sum(Transaction.amount),
+        ).where(
+            Transaction.org_id == org_id,
+            Transaction.category_id.in_(set().union(*cats_of.values())),
+            Transaction.account_id.in_(in_currency),
+            Transaction.type == TransactionType.EXPENSE,
+            Transaction.status == TransactionStatus.SETTLED,
+            reportable_transaction_filter(),
+            eff >= base.walk_start - datetime.timedelta(days=92),
+            eff < base.walk_start,
+        ).group_by(Transaction.category_id, Transaction.account_id))
+        spent = {(c, a): Decimal(str(total or 0)) for c, a, total in rows.all()}
+        for p in plans:
+            if p.category_id not in cats_of:
+                continue
+            cats = cats_of[p.category_id]
+            for card_id, card in pool_paid_cards.items():
+                on_card = sum((spent.get((c, card_id), _ZERO) for c in cats), _ZERO)
+                if on_card * 2 > sum(
+                    (spent.get((c, a), _ZERO) for c in cats for a in in_currency), _ZERO
+                ):
+                    funding_card[p.id] = card
+                    break
+
     overlays: list[Overlay] = []
     over_funded: list[OverFunding] = []
     allocated = dict.fromkeys(months, _ZERO)
 
-    def top_up(plan_id, goal_id, target, series_ids, until, goal_account_id=None):
+    def top_up(plan_id, goal_id, target, series_ids, until, goal_account_id=None,
+               pay_card=None):
         for month in months:
             if until is not None and month > until:
                 break
             allocated[month] += target
             gap = target - f(series_ids, month)
             if gap > 0:
-                overlays.append(Overlay(plan_id, goal_id, month, max(month, base.walk_start),
+                on = max(month, base.walk_start)
+                if pay_card is not None:
+                    # shortcut: the whole month's budget is paid with the cycle holding mid-month; a month split across two cycles pays partly in each. Upgrade to a per-day split if a card's close day makes this visibly wrong.
+                    on = max(
+                        resolve_cycle_for_account(
+                            pay_card.account, month.replace(day=15)
+                        ).payment_date,
+                        base.walk_start,
+                    )
+                overlays.append(Overlay(plan_id, goal_id, month, on,
                                         gap, goal_account_id))
             elif gap < 0:
                 over_funded.append(OverFunding(plan_id, goal_id, month, -gap))
 
     for p in plans:
         if p.monthly_budget is not None:
-            top_up(p.id, None, p.monthly_budget, plan_series[p.id], None)
+            top_up(p.id, None, p.monthly_budget, plan_series[p.id], None,
+                   pay_card=funding_card.get(p.id))
     for g in enabled:
         if g.id in goal_series:
             into = g.account_id if g.kind == PlanGoalKind.SAVINGS_TARGET.value else None
@@ -353,6 +410,8 @@ async def project(
     def pool_points(kb):
         return _sum_points((a.points for a in kb.accounts if a.account.id in pool), dates)
 
+    # ``compose`` drops a delta dated past the last point, so a card-funded
+    # overlay paid after the horizon simply never lands.
     with_plans = compose(pool_points(base), [(o.on, -o.amount) for o in overlays if o.from_pool])
     goal_accounts = {
         a.account.id: compose(a.points, [(o.on, o.amount if o.from_pool else -o.amount)
