@@ -55,7 +55,12 @@ async def session_factory():
         await engine.dispose()
 
 
-async def _seed(factory, *, months_back: tuple[int, ...] = (1, 2, 3)) -> dict:
+async def _seed(
+    factory,
+    *,
+    months_back: tuple[int, ...] = (1, 2, 3),
+    amount: Decimal = Decimal("300.00"),
+) -> dict:
     org_id = 1
     async with factory() as db:
         db.add(Organization(id=org_id, name="org", billing_cycle_day=1))
@@ -83,7 +88,7 @@ async def _seed(factory, *, months_back: tuple[int, ...] = (1, 2, 3)) -> dict:
             settled = d.replace(day=15)
             db.add(Transaction(
                 org_id=org_id, account_id=acct.id, category_id=groceries.id,
-                description="x", amount=Decimal("300.00"),
+                description="x", amount=amount,
                 type=TransactionType.EXPENSE, status=TransactionStatus.SETTLED,
                 settled_date=settled, date=settled,
             ))
@@ -111,6 +116,8 @@ async def test_draft_projects_next_period_from_trailing_average(session_factory)
     assert g.suggested_amount == Decimal("300.00")
     assert g.current_amount == Decimal("0.00")
     assert g.delta_amount == Decimal("300.00")
+    assert "over the last 3 months" in g.reasoning
+    assert "up to your last 3 months" in out.summary
 
 
 @pytest.mark.asyncio
@@ -163,6 +170,83 @@ async def test_draft_for_a_new_org_divides_by_its_history_months(session_factory
     by_cat = {s.category_id: s for s in out.suggestions}
     g = by_cat[seed["cats"]["groceries"]]
     assert g.suggested_amount == Decimal("300.00")
+    assert "over the last 1 month." in g.reasoning
+
+
+@pytest.mark.asyncio
+async def test_draft_with_no_expense_categories_returns_empty(session_factory):
+    """A1: an org with no top-level expense categories must return
+    ``empty_no_history`` — the early exit used to return a bare list and
+    the caller's tuple unpack blew up into a 500."""
+    org_id = 1
+    async with session_factory() as db:
+        db.add(Organization(id=org_id, name="org", billing_cycle_day=1))
+        await db.commit()
+        db.add(BillingPeriod(
+            org_id=org_id, start_date=CURRENT_MONTH_START, end_date=None
+        ))
+        await db.commit()
+        await ensure_future_periods(db, org_id)
+    async with session_factory() as db:
+        out = await svc.suggest_next_period_budget(
+            db, org_id, period_start=NEXT_PERIOD_START
+        )
+    assert out.status == "empty_no_history"
+    assert out.suggestions == []
+
+
+@pytest.mark.asyncio
+async def test_draft_averages_the_active_run_not_the_window(session_factory):
+    """Daycare that started two months ago at $1000/month: the active run
+    is those two months, so the draft is $1000 — not $2000 spread over
+    the org's history divisor."""
+    seed = await _seed(
+        session_factory, months_back=(1, 2), amount=Decimal("1000.00")
+    )
+    org_id = seed["org_id"]
+    async with session_factory() as db:
+        await ensure_future_periods(db, org_id)
+    async with session_factory() as db:
+        out = await svc.suggest_next_period_budget(
+            db, org_id, period_start=NEXT_PERIOD_START
+        )
+    assert out.status == "ok"
+    by_cat = {s.category_id: s for s in out.suggestions}
+    g = by_cat[seed["cats"]["groceries"]]
+    assert g.suggested_amount == Decimal("1000.00")
+    assert "over the last 2 months" in g.reasoning
+
+
+@pytest.mark.asyncio
+async def test_draft_dilutes_a_one_off_over_org_history(session_factory):
+    """A lone $1200 last month is a one-off, not a monthly run-rate: the
+    draft divides it by ``min(lookback, org history months)`` — here 3 —
+    suggesting $400 rather than drafting the whole $1200."""
+    seed = await _seed(
+        session_factory, months_back=(1,), amount=Decimal("1200.00")
+    )
+    org_id = seed["org_id"]
+    # A settled expense 5 months back (outside the lookback window but
+    # inside org history) so the org's history is wider than one month.
+    old = (CURRENT_MONTH_START - relativedelta(months=5)).replace(day=15)
+    async with session_factory() as db:
+        db.add(Transaction(
+            org_id=org_id, account_id=seed["account_id"],
+            category_id=seed["cats"]["groceries"], description="old",
+            amount=Decimal("40.00"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED, settled_date=old, date=old,
+        ))
+        await db.commit()
+        await ensure_future_periods(db, org_id)
+    async with session_factory() as db:
+        out = await svc.suggest_next_period_budget(
+            db, org_id, period_start=NEXT_PERIOD_START
+        )
+    assert out.status == "ok"
+    by_cat = {s.category_id: s for s in out.suggestions}
+    g = by_cat[seed["cats"]["groceries"]]
+    assert g.suggested_amount == Decimal("400.00")
+    assert "over the last 3 months" in g.reasoning
 
 
 @pytest.mark.asyncio

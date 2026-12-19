@@ -1458,15 +1458,21 @@ async def _subscribe(factory, seed: dict, slug: str) -> None:
 
 
 async def _seed_old_and_recent_history(session_factory, seed: dict) -> int:
-    """Groceries: 500 settled Jul 2025 (10 months before May 2026) + 400
-    settled Apr 2026. Under the 3-month lookback only April is inside the
-    window — one month, below the 2-month gate, so no item. Under pro's
-    12-month lookback both rows are inside: 900 over the Jul–Apr span of
-    10 -> 90."""
+    """Groceries: a $400 bill every quarter — Jul 2025, Oct 2025, Jan 2026,
+    Apr 2026. Every gap is exactly 3 months, so all four rows form one
+    active run. Under the 3-month lookback only April is inside the
+    window — one data month, below the 2-run-month gate, so no item.
+    Under pro's 12-month lookback the whole run is inside: 1600 over the
+    Jul–Apr span of 10 -> 160."""
     gid = seed["groceries_id"]
     async with session_factory() as db:
-        db.add(_settled(seed, gid, 500, datetime.date(2025, 7, 10)))
-        db.add(_settled(seed, gid, 400, datetime.date(2026, 4, 10)))
+        for d in (
+            datetime.date(2025, 7, 10),
+            datetime.date(2025, 10, 10),
+            datetime.date(2026, 1, 10),
+            datetime.date(2026, 4, 10),
+        ):
+            db.add(_settled(seed, gid, 400, d))
         await db.commit()
     return gid
 
@@ -1480,15 +1486,15 @@ async def test_pro_subscription_extends_history_lookback_to_twelve(
     await _subscribe(session_factory, seed, "pro")
 
     [item] = _expense_items(await _populate(session_factory, seed), gid)
-    assert item.planned_amount == Decimal("90.00")
+    assert item.planned_amount == Decimal("160.00")
     assert item.source == "history"
 
 
 @pytest.mark.asyncio
 async def test_no_subscription_keeps_the_three_month_lookback(session_factory):
-    """Same seed: with no subscription the Jul 2025 row falls outside the
-    window, one history month is below the 2-month gate, and nothing is
-    suggested."""
+    """Same seed: with no subscription the rows before Feb 2026 fall outside
+    the window, one data month is below the 2-run-month gate, and nothing
+    is suggested."""
     seed = await _seed(session_factory)
     gid = await _seed_old_and_recent_history(session_factory, seed)
 
@@ -1506,6 +1512,44 @@ async def test_unknown_plan_slug_keeps_the_three_month_lookback(
     await _subscribe(session_factory, seed, "custom-tier")
 
     assert _expense_items(await _populate(session_factory, seed), gid) == []
+
+
+@pytest.mark.asyncio
+async def test_sparse_row_before_the_run_does_not_stretch_the_average(
+    session_factory,
+):
+    """Review case: a lone $50 row 9 months before the active run no longer
+    stretches the divisor — 50 Jun 2025 + 1000 Mar + 1000 Apr under pro's
+    12-month window -> 2000/2 = 1000, not 2050/11 = 186.36."""
+    seed = await _seed(session_factory)
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        db.add(_settled(seed, gid, 50, datetime.date(2025, 6, 10)))
+        db.add(_settled(seed, gid, 1000, datetime.date(2026, 3, 10)))
+        db.add(_settled(seed, gid, 1000, datetime.date(2026, 4, 10)))
+        await db.commit()
+    await _subscribe(session_factory, seed, "pro")
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("1000.00")
+    assert item.source == "history"
+
+
+@pytest.mark.asyncio
+async def test_dormant_category_averages_down_not_away(session_factory):
+    """1000 in each of Jan–Mar, nothing in April: the run is Jan–Mar but
+    trailing empty April still counts in the span — 3000/4 = 750."""
+    seed = await _seed(session_factory)
+    gid = seed["groceries_id"]
+    async with session_factory() as db:
+        for month in (1, 2, 3):
+            db.add(_settled(seed, gid, 1000, datetime.date(2026, month, 10)))
+        await db.commit()
+    await _subscribe(session_factory, seed, "pro")
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("750.00")
+    assert item.source == "history"
 
 
 async def _seed_future_periods_and_monthly_bill(session_factory, seed: dict) -> int:

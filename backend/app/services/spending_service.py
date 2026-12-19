@@ -167,6 +167,81 @@ async def resolve_history_lookback(
     return lookback, min(lookback, max(1, org_months))
 
 
+def _months_inclusive(first: tuple[int, int], last: tuple[int, int]) -> int:
+    """Calendar-month count from ``first`` to ``last`` ``(year, month)``,
+    both ends included."""
+    return (last[0] - first[0]) * 12 + (last[1] - first[1]) + 1
+
+
+def trend_average(
+    monthly: dict[tuple[int, int], Decimal],
+    window_last: tuple[int, int],
+    lookback: int,
+) -> tuple[Decimal, int] | None:
+    """``(average, run_months)`` for one series' ``(year, month)`` buckets.
+
+    ``None`` when ``monthly`` is empty — every trend surface (forecast-plan
+    H', budget draft, budget rebalance) shares this rule, so they agree on
+    one definition of "trailing average".
+
+    The series' ACTIVE RUN is its latest data month plus every earlier data
+    month no more than 3 months before the next (a quarterly bill's 3-month
+    gap stays inside one run). Months before the run's first bigger gap are
+    dropped from BOTH the sum and the span, so a sparse old row cannot
+    stretch the average over months with no signal.
+
+    ``average`` is the run's total divided by the calendar-month span from
+    the run's first month to ``window_last`` inclusive, capped at
+    ``lookback`` — trailing empty months after the run still count, so a
+    category that went dormant averages down instead of being dropped.
+
+    ``run_months`` counts the data months in the run. A run of exactly one
+    is a one-off signal: callers dilute it over the org's history
+    (:func:`budget_average`) or gate it out (forecast-plan's 2-month noise
+    floor) rather than planning it whole.
+    """
+    if not monthly:
+        return None
+    keys = sorted(monthly)
+    # run[0] is the latest data month; appended entries go backwards until
+    # the first gap wider than 3 months.
+    run = [keys[-1]]
+    for prev in reversed(keys[:-1]):
+        if _months_inclusive(prev, run[-1]) <= 4:
+            run.append(prev)
+        else:
+            break
+    span = _months_inclusive(run[-1], window_last)
+    total = sum((monthly[k] for k in run), Decimal("0"))
+    return total / Decimal(min(max(span, 1), lookback)), len(run)
+
+
+def budget_average(
+    monthly: dict[tuple[int, int], Decimal],
+    window_last: tuple[int, int],
+    lookback: int,
+    lone_month_divisor: int,
+) -> tuple[Decimal, int] | None:
+    """``(average, months_averaged)`` for the budget surfaces, or ``None``.
+
+    :func:`trend_average` plus the budget-side rule a forecast plan does
+    not share: a run of exactly one data month divides by
+    ``lone_month_divisor`` — the caller's ``min(lookback, org history
+    months)`` — so a one-off is diluted instead of drafted as a whole
+    budget. ``months_averaged`` is the divisor the total was spread over,
+    i.e. the number a "about X per month over the last N months" line must
+    name.
+    """
+    res = trend_average(monthly, window_last, lookback)
+    if res is None:
+        return None
+    avg, run_months = res
+    if run_months == 1:
+        return monthly[max(monthly)] / Decimal(lone_month_divisor), lone_month_divisor
+    run_first = sorted(monthly)[-run_months]
+    return avg, min(_months_inclusive(run_first, window_last), lookback)
+
+
 async def executed_expense_by_category(
     db: AsyncSession,
     org_id: int,

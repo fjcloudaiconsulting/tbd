@@ -224,7 +224,7 @@ async def _draft_preview(ctx: ToolContext, args) -> Preview:
     lookback = (await feature_service.get_entitlements(ctx.db, ctx.org_id)).history_lookback_months
     return Preview(
         summary=(
-            f"Draft budgets for the period starting {start.isoformat()} from the last {lookback} months "
+            f"Draft budgets for the period starting {start.isoformat()} from up to the last {lookback} months "
             "of spending. The draft creates no budget."
         ),
         changes=_stub_changes(stubs), warnings=[STUBS] if stubs else [],

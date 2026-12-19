@@ -119,6 +119,9 @@ class _CategoryFact:
     last_3mo_total: Decimal
     last_3mo_avg: Decimal
     current_mo_actual: Decimal
+    # Months the trailing average was spread over — the honest N for a
+    # "per month over the last N months" line (0 when there is no history).
+    months_averaged: int = 0
 
 
 # Money quantum for every rebalance computation.
@@ -331,6 +334,10 @@ async def _gather_facts(
         currency_scope=currency_scope,
     )
     lookback_lower = lookback_upper - relativedelta(months=lookback_months)
+    window_last_ym = (
+        lookback_upper - relativedelta(months=1)
+    )  # last calendar month the window covers
+    window_last_ym = (window_last_ym.year, window_last_ym.month)
 
     # Collect every category_id we need to sum over (budgets + their
     # rolled-up children) so we can do TWO grouped queries instead of
@@ -357,21 +364,33 @@ async def _gather_facts(
         org_currency_filter(org_id, currency_scope),
     ]
 
-    # One query for the lookback rollup, GROUP BY category_id.
+    # One query for the lookback rollup — per-row (not GROUPed) so the
+    # (year, month) buckets feed spending_service.budget_average's active-run
+    # rule, shared with the draft and the forecast plan. Python bucketing
+    # keeps the query portable between MySQL and SQLite.
     lookback_rows = (
         await db.execute(
-            select(Transaction.category_id, func.sum(Transaction.amount))
+            select(
+                Transaction.category_id,
+                effective_period_date_expr(),
+                Transaction.amount,
+            )
             .where(
                 *base_filter,
                 effective_period_date_expr() >= lookback_lower,
                 effective_period_date_expr() < lookback_upper,
             )
-            .group_by(Transaction.category_id)
         )
     ).all()
-    lookback_by_cat: dict[int, Decimal] = {
-        cid: Decimal(str(total or 0)) for cid, total in lookback_rows
-    }
+    monthly_by_cat: dict[int, dict[tuple[int, int], Decimal]] = {}
+    for cid, eff_dt, amount in lookback_rows:
+        # A COALESCE can come back as a string on some drivers
+        # (projection_kernel._as_date).
+        if isinstance(eff_dt, str):
+            eff_dt = datetime.date.fromisoformat(eff_dt[:10])
+        bucket = monthly_by_cat.setdefault(cid, {})
+        ym = (eff_dt.year, eff_dt.month)
+        bucket[ym] = bucket.get(ym, Decimal("0")) + Decimal(str(amount or 0))
 
     # One query for the current-period rollup, GROUP BY category_id.
     current_q = (
@@ -390,11 +409,18 @@ async def _gather_facts(
     facts: list[_CategoryFact] = []
     for b in budget_rows:
         all_cat_ids = [b.category_id] + parent_to_subs.get(b.category_id, [])
-        lookback_total = sum(
-            (lookback_by_cat.get(c, Decimal(0)) for c in all_cat_ids),
-            Decimal(0),
+        merged: dict[tuple[int, int], Decimal] = {}
+        for c in all_cat_ids:
+            for ym, v in monthly_by_cat.get(c, {}).items():
+                merged[ym] = merged.get(ym, Decimal("0")) + v
+        lookback_total = sum(merged.values(), Decimal("0"))
+        res = spending_service.budget_average(
+            merged, window_last_ym, lookback_months, avg_divisor
         )
-        lookback_avg = (lookback_total / Decimal(avg_divisor)).quantize(Decimal("0.01"))
+        lookback_avg, months_averaged = (
+            res if res is not None else (Decimal("0"), 0)
+        )
+        lookback_avg = lookback_avg.quantize(Decimal("0.01"))
         current_actual = sum(
             (current_by_cat.get(c, Decimal(0)) for c in all_cat_ids),
             Decimal(0),
@@ -408,6 +434,7 @@ async def _gather_facts(
                 last_3mo_total=lookback_total,
                 last_3mo_avg=lookback_avg,
                 current_mo_actual=current_actual,
+                months_averaged=months_averaged,
             )
         )
 

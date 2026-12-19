@@ -31,7 +31,7 @@ from app.schemas.forecast_plan import (
     ForecastPlanItemUpdate,
     ForecastPlanResponse,
 )
-from app.services import currency_service, feature_service
+from app.services import currency_service, feature_service, spending_service
 from app.services.billing_service import period_spend_window_end, resolve_period
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import NotFoundError, ValidationError
@@ -1027,19 +1027,15 @@ async def plan_populate(
         if would_conflict(grp_id, tx_type):
             continue
         r_total = r_totals.get(key, Decimal("0"))
-        # Pure-history signals need 2+ months to avoid one-off noise; the
-        # current period's own rows (B') need no such gate.
+        # Pure-history signals need 2+ data months in the active run to
+        # avoid one-off noise; the current period's own rows (B') need no
+        # such gate. The run/span rules live in spending_service.trend_average
+        # so every trailing-average surface agrees on them.
         months = hist_monthly.get(key, {})
-        h_avg = Decimal("0")
-        if len(months) >= 2:
-            span = (
-                (window_last.year - min(months)[0]) * 12
-                + window_last.month - min(months)[1]
-                + 1
-            )
-            h_avg = Decimal(str(round(float(
-                sum(months.values()) / min(span, lookback_months)
-            ), 2)))
+        res = spending_service.trend_average(
+            months, (window_last.year, window_last.month), lookback_months
+        )
+        h_avg = res[0].quantize(Decimal("0.01")) if res is not None and res[1] >= 2 else Decimal("0")
         planned = r_total + max(h_avg, b_totals.get(key, Decimal("0")))
         if planned <= 0:
             continue
