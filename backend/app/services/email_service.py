@@ -17,10 +17,9 @@ Security stance (audited L5.6):
 * URL params carrying tokens go through :func:`urllib.parse.quote_plus`
   so an attacker-controlled token shape cannot break out of the query
   string.
-* Dev-mode logging redacts the rendered body and the bare token. We log
-  ``to`` and ``subject`` only; the rendered HTML and plain-text bodies
-  are NOT logged because they carry the reset/verify link with the raw
-  token in plain view.
+* In development, single-email sends log only the subject. The rendered
+  HTML and plain-text bodies contain raw reset or verification tokens and
+  stay out of the logs.
 * The Mailgun sender identity / DKIM is unchanged.
 """
 
@@ -316,14 +315,14 @@ async def send_email(
 ) -> bool:
     """Send an email. Returns True if sent/logged successfully.
 
-    Dev mode (no ``mailgun_api_key``): we log ``to`` and ``subject`` only.
+    Dev mode (no ``mailgun_api_key``): log only the subject.
     Rendered HTML and plain-text bodies are NOT logged because verification
     and reset emails carry the raw token in the link. To inspect rendered
     HTML during local work, call the send helpers from a Python REPL
     inside the backend container.
     """
     if not settings.mailgun_api_key:
-        logger.info("email_sent_dev", extra={"to": to, "subject": subject})
+        logger.info("email_sent_dev", extra={"subject": subject})
         return True
 
     # Production: send via Mailgun HTTP API.
@@ -355,7 +354,6 @@ async def send_email(
             logger.info(
                 "email_sent",
                 extra={
-                    "to": to,
                     "subject": subject,
                     "status": response.status_code,
                 },
@@ -383,13 +381,9 @@ async def send_email(
         # different operator remediations, so they get different events.
         # Snake_case, matching this module's other four events rather than
         # auth's dotted names.
-        #
-        # PII bound is the same as the handler below: ``to`` and
-        # ``subject`` only, never the body (it carries the raw token).
         logger.error(
             "email_send_timeout",
             extra={
-                "to": to,
                 "subject": subject,
                 "error": "timeout",
                 "timeout_s": MAILGUN_SEND_TOTAL_TIMEOUT_S,
@@ -397,14 +391,10 @@ async def send_email(
         )
         return False
     except Exception as exc:
-        # Never log the body, it carries the token. ``str(exc)`` from httpx
-        # surfaces the response status / reason but not our payload.
-        # ``error_type`` rides along because ``str(exc)`` is empty for any
-        # zero-message exception; the class name is always there.
+        # Exception messages can carry recipient or request data.
         logger.error(
             "email_send_failed",
             extra={
-                "to": to,
                 "subject": subject,
                 "error": tracing.error_summary(exc),
                 "error_type": type(exc).__name__,

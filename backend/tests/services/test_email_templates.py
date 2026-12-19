@@ -388,7 +388,7 @@ async def test_token_is_url_encoded_in_query_string(
 async def test_send_email_dev_mode_does_not_log_body_or_token(
     monkeypatch: pytest.MonkeyPatch, log_lines,
 ):
-    """Dev mode logs ``to`` / ``subject`` only. Body + token must not appear."""
+    """Dev mode logs the subject without the recipient, body or token."""
     # Force dev mode.
     monkeypatch.setattr(email_service.settings, "mailgun_api_key", "")
 
@@ -404,9 +404,9 @@ async def test_send_email_dev_mode_does_not_log_body_or_token(
     lines = log_lines()
     dev_events = [line for line in lines if line["msg"] == "email_sent_dev"]
     assert len(dev_events) == 1
+    assert "user@example.com" not in json.dumps(lines)
     fields = {k: v for k, v in dev_events[0].items() if k not in ("ts", "level", "logger", "msg")}
     assert fields == {
-        "to": "user@example.com",
         "subject": "Confirm your email for The Better Decision",
     }
     # Tokens must never appear anywhere in what was printed.
@@ -417,7 +417,7 @@ async def test_send_email_dev_mode_does_not_log_body_or_token(
 async def test_send_email_failure_does_not_log_body(
     monkeypatch: pytest.MonkeyPatch, log_lines,
 ):
-    """A Mailgun transport failure must not log the rendered body."""
+    """A Mailgun transport failure must not log the recipient or rendered body."""
     monkeypatch.setattr(email_service.settings, "mailgun_api_key", "real-key")
     monkeypatch.setattr(email_service.settings, "mailgun_domain", "mg.example.com")
     monkeypatch.setattr(email_service.settings, "mailgun_region", "")
@@ -433,7 +433,7 @@ async def test_send_email_failure_does_not_log_body(
             return None
 
         async def post(self, *args: Any, **kwargs: Any) -> Any:
-            raise RuntimeError("network down")
+            raise RuntimeError("delivery failed for user@example.com")
 
     monkeypatch.setattr(email_service.httpx, "AsyncClient", _BoomClient)
 
@@ -448,8 +448,9 @@ async def test_send_email_failure_does_not_log_body(
     fail_events = [line for line in lines if line["msg"] == "email_send_failed"]
     assert len(fail_events) == 1
     kw = fail_events[0]
-    assert kw["to"] == "user@example.com"  # the positive control: the event carries its fields
-    # Allowed keys only: to, subject, error, error_type. Body fields absent.
+    assert kw["subject"] == "Reset your The Better Decision password"
+    assert kw["error_type"] == "RuntimeError"
+    assert "user@example.com" not in json.dumps(lines)
     assert "body_html" not in kw and "body_text" not in kw
     assert "SECRET_RESET" not in json.dumps(lines)
 
@@ -464,8 +465,8 @@ async def test_send_timeout_does_not_log_body(
     own ``email_send_timeout`` event, because ``str(TimeoutError())`` is
     ``""`` and the shared handler would log a blank reason. That rename
     would otherwise walk the timeout path straight out of the sweep above,
-    so the same discipline is pinned here: to + subject, never the body,
-    which carries the raw reset token.
+    so this test checks the subject is logged without the recipient or the
+    body, which carries the raw reset token.
     """
     monkeypatch.setattr(email_service.settings, "mailgun_api_key", "real-key")
     monkeypatch.setattr(email_service.settings, "mailgun_domain", "mg.example.com")
@@ -498,7 +499,8 @@ async def test_send_timeout_does_not_log_body(
     timeout_events = [line for line in lines if line["msg"] == "email_send_timeout"]
     assert len(timeout_events) == 1
     kw = timeout_events[0]
-    assert kw["to"] == "user@example.com"  # the positive control: the event carries its fields
+    assert kw["subject"] == "Reset your The Better Decision password"
+    assert "user@example.com" not in json.dumps(lines)
     assert "body_html" not in kw and "body_text" not in kw
     assert "SECRET_RESET" not in json.dumps(lines)
 

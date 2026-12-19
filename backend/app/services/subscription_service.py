@@ -97,10 +97,7 @@ async def _send_trial_email_safe(email: str, days_left: int, org_name: str) -> N
     except Exception:
         logger.warning(
             "trial_reminder_email_failed",
-            extra={
-                "email": email,
-                "days_left": days_left,
-            },
+            extra={"days_left": days_left},
         )
 
 
