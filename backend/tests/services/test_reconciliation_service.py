@@ -1277,6 +1277,178 @@ async def test_concurrent_skip_serializes_via_row_lock(db_session):
     assert after_second == pre_import_balance
 
 
+# ── TBD-408: self-transitions that carry a payload are refused ──────────────
+
+
+async def _reconcile_one_row(db, seed, **transition):
+    return await reconciliation_service.reconcile_request(
+        db,
+        org_id=seed["org_id"],
+        batch_id=seed["batch_id"],
+        request=ReconcileBatchRequest(
+            transitions=[
+                ReconciliationTransition(
+                    transaction_id=seed["tx_ids"][0], **transition
+                )
+            ]
+        ),
+    )
+
+
+async def _canonical_row(db, seed, description):
+    canonical = Transaction(
+        org_id=seed["org_id"],
+        account_id=seed["account_id"],
+        category_id=seed["category_id"],
+        description=description,
+        amount=Decimal("12.50"),
+        type=TransactionType.EXPENSE,
+        status=TransactionStatus.SETTLED,
+        date=date(2026, 5, 9),
+        settled_date=date(2026, 5, 9),
+        is_imported=False,
+        reconciliation_state="accepted",
+    )
+    db.add(canonical)
+    await db.commit()
+    return canonical
+
+
+@pytest.mark.asyncio
+async def test_edited_to_edited_is_refused_and_keeps_first_edit(db_session):
+    """EDITED -> EDITED is not in ``ALLOWED_TRANSITIONS``. It used to answer
+    success while discarding the second payload; it must 409 and leave the
+    first edit in place."""
+    seed = await _seed(db_session)
+    await _reconcile_one_row(
+        db_session,
+        seed,
+        to_state=ReconciliationState.EDITED,
+        edits=ReconciliationEdits(
+            description="First edit", amount=Decimal("20.00")
+        ),
+    )
+
+    with pytest.raises(
+        ConflictError,
+        match="reconciliation transition not allowed: edited -> edited",
+    ):
+        await _reconcile_one_row(
+            db_session,
+            seed,
+            to_state=ReconciliationState.EDITED,
+            edits=ReconciliationEdits(
+                description="Second edit", amount=Decimal("99.00")
+            ),
+        )
+
+    db_session.expire_all()
+    row = await db_session.get(Transaction, seed["tx_ids"][0])
+    assert row.reconciliation_state == "edited"
+    assert row.description == "First edit"
+    assert row.amount == Decimal("20.00")
+
+
+@pytest.mark.asyncio
+async def test_matched_to_matched_is_refused_and_keeps_first_partner(
+    db_session,
+):
+    """MATCHED -> MATCHED re-pointing at another transaction used to answer
+    success while the row stayed linked to the old partner; it must 409."""
+    seed = await _seed(db_session)
+    first = await _canonical_row(db_session, seed, "First partner")
+    second = await _canonical_row(db_session, seed, "Second partner")
+    first_id, second_id = first.id, second.id
+    await _reconcile_one_row(
+        db_session,
+        seed,
+        to_state=ReconciliationState.MATCHED,
+        match_with_transaction_id=first_id,
+    )
+
+    with pytest.raises(
+        ConflictError,
+        match="reconciliation transition not allowed: matched -> matched",
+    ):
+        await _reconcile_one_row(
+            db_session,
+            seed,
+            to_state=ReconciliationState.MATCHED,
+            match_with_transaction_id=second_id,
+        )
+
+    db_session.expire_all()
+    row = await db_session.get(Transaction, seed["tx_ids"][0])
+    assert row.reconciliation_state == "matched"
+    assert row.linked_transaction_id == first_id
+
+
+@pytest.mark.asyncio
+async def test_bare_self_transition_stays_idempotent_and_leaves_counters(
+    db_session,
+):
+    """SKIPPED -> SKIPPED carries no payload: still a success, and neither
+    the batch counters nor the account balance move on the repeat. (The
+    balance half is also pinned by
+    ``test_concurrent_skip_serializes_via_row_lock``.)"""
+    seed = await _seed(db_session)
+    await _reconcile_one_row(
+        db_session, seed, to_state=ReconciliationState.SKIPPED
+    )
+
+    async def snapshot():
+        db_session.expire_all()
+        batch = await db_session.get(ImportBatch, seed["batch_id"])
+        acct = await db_session.get(Account, seed["account_id"])
+        return batch.pending_count, batch.accepted_count, acct.balance
+
+    before = await snapshot()
+    response = await _reconcile_one_row(
+        db_session, seed, to_state=ReconciliationState.SKIPPED
+    )
+    assert response.transitioned == [seed["tx_ids"][0]]
+    assert await snapshot() == before
+
+
+@pytest.mark.asyncio
+async def test_request_with_self_transition_rolls_back_whole_batch(db_session):
+    """``reconcile_request`` is all-or-nothing: a legal transition earlier in
+    the same request is undone when a later EDITED -> EDITED is refused."""
+    seed = await _seed(db_session)
+    await _reconcile_one_row(
+        db_session,
+        seed,
+        to_state=ReconciliationState.EDITED,
+        edits=ReconciliationEdits(description="First edit"),
+    )
+
+    with pytest.raises(ConflictError):
+        await reconciliation_service.reconcile_request(
+            db_session,
+            org_id=seed["org_id"],
+            batch_id=seed["batch_id"],
+            request=ReconcileBatchRequest(
+                transitions=[
+                    ReconciliationTransition(
+                        transaction_id=seed["tx_ids"][1],
+                        to_state=ReconciliationState.ACCEPTED,
+                    ),
+                    ReconciliationTransition(
+                        transaction_id=seed["tx_ids"][0],
+                        to_state=ReconciliationState.EDITED,
+                        edits=ReconciliationEdits(description="Second edit"),
+                    ),
+                ]
+            ),
+        )
+
+    db_session.expire_all()
+    legal = await db_session.get(Transaction, seed["tx_ids"][1])
+    edited = await db_session.get(Transaction, seed["tx_ids"][0])
+    assert legal.reconciliation_state == "pending_review"
+    assert edited.description == "First edit"
+
+
 # ── PR #247 round 4 P1: MATCHED -> ACCEPTED preserves the revert ────────────
 
 
