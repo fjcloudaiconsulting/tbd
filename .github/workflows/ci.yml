@@ -135,7 +135,8 @@ jobs:
   # queueing when multiple full runs share runners.
   backend-shard:
     name: Backend Tests (${{ matrix.group }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
+    # Homelab runners (6 VMs, one job each). A fork's pull request stays on GitHub's: its code must not run in the lab.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted", "homelab"]') }}
     needs: changes
     # TBD-404: skipped entirely when no backend-relevant file changed. The
     # `Backend Checks` aggregate accepts that skip ONLY because
