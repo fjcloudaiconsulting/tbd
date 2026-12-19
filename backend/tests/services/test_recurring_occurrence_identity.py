@@ -1166,3 +1166,76 @@ async def test_x15_an_on_grid_row_past_the_frontier_is_still_refused(db_session)
         )
     await db_session.rollback()
     assert await _row_keys(db_session, seed["org_id"]) == {(tid, nxt)}
+
+
+async def _paused_template_on_a_frozen_grid(
+    db_session, seed, p_start: datetime.date,
+) -> tuple[int, datetime.date]:
+    """A monthly template paused with its frontier two cycles back, frozen
+    on a day-of-month that is NOT the cycle's -- the TBD-806 shape: pause
+    leaves ``next_due`` behind, and resume will walk ``advance_date`` from
+    THAT date onto the first grid date at or after ``p_start``, which lands
+    strictly inside a cycle (next_due Jan 1 with p_start Mar 15 resumes
+    onto Apr 1). Returns (template_id, that landing date)."""
+    frozen_day = p_start.day - 1 if p_start.day > 1 else 5
+    frozen = (p_start - relativedelta(months=2)).replace(day=frozen_day)
+    resumed = occurrences_in_window(
+        frozen, Frequency.MONTHLY, p_start, p_start + relativedelta(months=6),
+    )[0]
+
+    tid = (await _add(db_session, _template(
+        seed, frequency="monthly", next_due_date=frozen, is_active=True,
+        occurrences_elapsed=1, last_spent_date=frozen - relativedelta(months=1),
+    ))).id
+    # The production reach: PUT /recurring/{id} {"is_active": false} freezes
+    # the frontier in place and keeps the rows' recurring_id (``stop`` would
+    # NULL it). No re-anchor fires on a True->False transition.
+    await recurring_service.update_recurring(
+        db_session, seed["org_id"], tid, RecurringUpdate(is_active=False),
+    )
+    return tid, resumed
+
+
+async def test_x16_a_paused_templates_resume_grid_bounds_the_move(db_session):
+    """GUARD. TBD-806 review fix. On-grid is the FROZEN frontier's grid, not
+    one anchored at the paused bound: the row the post-resume probe will
+    match -- the first frozen-grid date at or after ``p_start`` -- cannot
+    move earlier, or resume writes a second charge beside it. The old code
+    walked the grid FROM ``bound`` (``p_start``), found the landing date
+    off-grid, and let the move through."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+    tid, resumed = await _paused_template_on_a_frozen_grid(
+        db_session, seed, p_start,
+    )
+
+    row_id = await _row_of(db_session, seed, tid, resumed)
+    with pytest.raises(ConflictError) as exc:
+        await transaction_service.update_transaction(
+            db_session, seed["org_id"], row_id,
+            TransactionUpdate(date=p_start - DAY),
+        )
+    assert exc.value.code == "occurrence_on_frontier"
+    await db_session.rollback()
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, resumed)}
+
+
+async def test_x17_an_off_grid_row_past_a_paused_bound_moves_earlier(db_session):
+    """GUARD. TBD-806 review fix, the allowed side. A row dated off the
+    frozen grid but past ``p_start`` is one the post-resume probe can never
+    match, so moving it earlier stays legal."""
+    today = datetime.date.today()
+    seed = await _seed_on_grid(db_session, today)
+    p_start, _ = seed["p1"]
+    tid, resumed = await _paused_template_on_a_frozen_grid(
+        db_session, seed, p_start,
+    )
+
+    off_grid = resumed + 3 * DAY  # between grid dates, past p_start
+    row_id = await _row_of(db_session, seed, tid, off_grid)
+    await transaction_service.update_transaction(
+        db_session, seed["org_id"], row_id,
+        TransactionUpdate(date=p_start - DAY),
+    )
+    assert await _row_keys(db_session, seed["org_id"]) == {(tid, p_start - DAY)}

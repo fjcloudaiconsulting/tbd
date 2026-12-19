@@ -816,11 +816,21 @@ async def _propagate_fields_to_series(
             )
 
 
-def _on_series_grid(bound: datetime.date, freq: Frequency, date: datetime.date) -> bool:
-    """True when ``date`` is ``bound`` or a later date on the series' iterated
+def _on_series_grid(
+    next_due: datetime.date, bound: datetime.date, freq: Frequency,
+    date: datetime.date,
+) -> bool:
+    """True when ``date`` sits at or after ``bound`` on the series' iterated
     grid (generation's ``advance_date`` walk, which its probe matches by
-    ``date == due``)."""
-    return date in occurrences_in_window(bound, freq, bound, date)
+    ``date == due``).
+
+    The walk starts at ``next_due``, not ``bound``: a paused template's
+    ``bound`` is a cycle floor the resume re-anchor walks up to ON the
+    ``next_due`` grid, so walking from ``bound`` would project dates the
+    probe never visits. For an active template ``bound == next_due`` and the
+    two walks are one.
+    """
+    return date in occurrences_in_window(next_due, freq, bound, date)
 
 
 async def refuse_row_date_at_frontier(
@@ -844,8 +854,10 @@ async def refuse_row_date_at_frontier(
     freely.
 
     A paused template resumes on a frontier re-anchored to at least ``p_start``,
-    so its bound is the later of the two. An exhausted plan generates nothing
-    more, so nothing is refused.
+    so its bound is the later of the two — and the re-anchor reaches it by
+    walking ``advance_date`` from the frozen ``next_due_date``, so the post-
+    resume frontier is on THAT grid, never on a grid anchored at ``bound``
+    itself. An exhausted plan generates nothing more, so nothing is refused.
     """
     # Local import: recurring_service imports this module at load.
     from app.services.recurring_service import frontier_lower_bound
@@ -864,7 +876,9 @@ async def refuse_row_date_at_frontier(
             f"transaction's date must be before it. Choose an earlier date, or "
             f"change the series' next due date first."
         )
-    if new_date != current_date and _on_series_grid(bound, r.frequency, current_date):
+    if new_date != current_date and _on_series_grid(
+        r.next_due_date, bound, r.frequency, current_date
+    ):
         # TBD-806: refuse moving a row only when generation's probe can match
         # it -- the frontier (``current_date == bound``) or a later ON-grid
         # date. A row dated off-grid past the frontier is never consumed, so
