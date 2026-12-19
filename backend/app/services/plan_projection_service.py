@@ -351,6 +351,13 @@ async def project(
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.SETTLED,
             reportable_transaction_filter(),
+            # A claimed series' settled rows are already in F — the overlay
+            # tops up the residual, so they are not evidence of where the
+            # gap is paid from.
+            *( [or_(
+                Transaction.recurring_id.is_(None),
+                Transaction.recurring_id.not_in(claimed),
+            )] if claimed else [] ),
             eff >= base.walk_start - datetime.timedelta(days=92),
             eff < base.walk_start,
         ).group_by(Transaction.category_id, Transaction.account_id))

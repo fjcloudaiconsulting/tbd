@@ -592,14 +592,16 @@ async def test_a_plan_charge_from_the_previous_statement_is_not_read(db_session)
 # ── Card-funded plan budgets (TBD-852) ──────────────────────────────────────
 
 
-def _hist(books, account_id, cat, amount, day):
+def _hist(books, account_id, cat, amount, day, *, rid=None):
     """A settled, reportable expense before the walk: the funding-card
-    evidence the budget reads."""
+    evidence the budget reads. ``rid`` marks it a claimed series' settled
+    occurrence — already in F, not evidence."""
     return Transaction(
         org_id=books["org_id"], account_id=account_id, category_id=cat,
         amount=D(amount), type=TransactionType.EXPENSE,
         status=TransactionStatus.SETTLED, date=day, settled_date=day,
-        description="x", is_imported=False, is_manual_adjustment=False)
+        description="x", is_imported=False, is_manual_adjustment=False,
+        recurring_id=rid)
 
 
 def _spent_by_day(result):
@@ -722,3 +724,69 @@ async def test_the_last_months_card_overlay_is_paid_past_the_horizon(db_session)
     # May–Nov's budgets landed (Jun 1 … Dec 1); December's never does.
     assert spent[HORIZON] == D("700.00")
     assert [m.allocated for m in result.months] == [D("100.00")] * len(result.months)
+
+
+# ── Claimed series are not funding-card evidence (TBD-852 review) ────────────
+
+
+async def test_a_claimed_series_on_the_card_is_not_evidence(db_session):
+    """A $1000/month insurance series the plan already claims lives on the
+    card; only ~$200/month of Trip's discretionary spend is on Main,
+    budget $1200. The claimed rows are already in F, so they cannot be
+    evidence of where the residual is paid: counted, the card would win
+    the funding card and the overlay would move to the payment date;
+    excluded, no card qualifies and every overlay keeps the 1st."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    insurance = _series(books["org_id"], books["card"], books["trip"], "1000.00",
+                        datetime.date(2026, 5, 15))
+    db_session.add(insurance)
+    await db_session.flush()
+    db_session.add_all([
+        *[_hist(books, books["card"], books["trip"], "1000.00",
+                datetime.date(2026, m, 15), rid=insurance.id)
+          for m in (2, 3, 4)],
+        *[_hist(books, books["main"], books["trip"], "200.00",
+                datetime.date(2026, m, 20))
+          for m in (2, 3, 4)],
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("1200.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == TODAY
+    assert overlays[JUNE].on == JUNE
+    assert [m.allocated for m in result.months] == [D("1200.00")] * len(result.months)
+
+
+async def test_a_claimed_series_on_a_pool_account_is_not_evidence(db_session):
+    """The mirror: a $1000/month rent series the plan claims is on Main,
+    while Trip's discretionary spend is mostly on the card. Counting the
+    claimed rows would hide the card as the funding account; excluded,
+    the card carries most of what is left and the overlay leaves on the
+    card's payment date."""
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25, pay=1, relative=1)
+    rent = _series(books["org_id"], books["main"], books["trip"], "1000.00",
+                   datetime.date(2026, 5, 15))
+    db_session.add(rent)
+    await db_session.flush()
+    db_session.add_all([
+        *[_hist(books, books["main"], books["trip"], "1000.00",
+                datetime.date(2026, m, 15), rid=rent.id)
+          for m in (2, 3, 4)],
+        *[_hist(books, books["card"], books["trip"], "300.00",
+                datetime.date(2026, m, 20))
+          for m in (2, 3, 4)],
+    ])
+    await db_session.commit()
+
+    plan = [_plan(books["org_id"], budget=D("1200.00"), category_id=books["trip"])]
+    result = await _project(db_session, books, plan, [])
+
+    overlays = {o.month: o for o in result.overlays}
+    assert overlays[MAY].on == datetime.date(2026, 6, 1)
+    assert overlays[JUNE].on == datetime.date(2026, 7, 1)
+    assert [m.allocated for m in result.months] == [D("1200.00")] * len(result.months)
