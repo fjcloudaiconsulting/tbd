@@ -667,9 +667,20 @@ async def _skip_preview(ctx: ToolContext, args) -> Preview:
         raise ConflictError(
             f"Transaction {referrer} is linked to this one; unlink it before skipping."
         )
+    # The skip is terminal, so the confirm screen must name WHICH occurrence:
+    # the date, the amount in the row's account currency, and the template id
+    # (matches the sibling recurring_skip_next preview, ``_next_preview``).
+    cur = await _currencies(ctx, {tx.account_id})
     return Preview(
-        f"Skip recurring occurrence {tx.id}",
-        [Change("transactions", tx.id, "reconciliation_state", "accepted", "skipped")],
+        summary=(
+            f"Skip the {tx.date.isoformat()} occurrence of recurring "
+            f"transaction {tx.recurring_id}: {tx.amount:.2f} "
+            f"{normalise_currency(cur.get(tx.account_id) or '')}"
+        ),
+        changes=[
+            Change("transactions", tx.id, "reconciliation_state", "accepted", "skipped")
+        ],
+        context={"description": tx.description},
     )
 
 

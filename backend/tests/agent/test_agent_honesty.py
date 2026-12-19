@@ -1714,6 +1714,28 @@ async def test_transaction_skip_refusal_writes_nothing(factory, w, case, code): 
         assert await _snap(await db.connection()) == before
 
 
+async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noqa: F811
+    """The skip is terminal, so the confirm screen must say WHICH occurrence:
+    the date, the amount with the row's account currency and the template id.
+    The bank-written description reaches the model only as untrusted context,
+    and the single Change stays the accepted -> skipped flip."""
+    a = w["A"]
+    await _series(factory, a)
+    out = await _invoke(
+        factory, a["member"], "transactions_skip", {"transaction_id": a["rec_next"]}
+    )
+    due = (TODAY + 10 * DAY).isoformat()
+    assert out["summary"] == (
+        f"Skip the {due} occurrence of recurring transaction {a['rec']}: 9.99 EUR"
+    )
+    assert out["context"]["description"] == {"untrusted": "SPOTIFY PREMIUM"}
+    assert out["changes"] == [{
+        "entity": "transactions", "id": a["rec_next"],
+        "field": "reconciliation_state", "before": "accepted", "after": "skipped",
+        "currency": None,
+    }]
+
+
 async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
     a = w["A"]
     await _linked_transactions(factory, a)
