@@ -195,9 +195,16 @@ class PaymentWarning(BaseModel):
         "recurring_not_transfer",
     ]
     amount: Decimal
+    # The row's (or template's) account currency, normalised — the banner
+    # formats each amount in its own currency.
+    currency: str
     date: Optional[datetime.date] = None
     description: Optional[str] = None
     account_name: Optional[str] = None
+    # The two sides of an unpaired pair, so the confirm dialog can name
+    # both rows. ``account_name`` stays the card account.
+    expense_account_name: Optional[str] = None
+    income_account_name: Optional[str] = None
     expense_id: Optional[int] = None
     income_id: Optional[int] = None
     transaction_id: Optional[int] = None

@@ -215,9 +215,13 @@ export interface PaymentWarning {
     | "transfer_category_counted"
     | "recurring_not_transfer";
   amount: string;
+  // The row's own account currency — the banner formats in it.
+  currency: string;
   date: string | null;
   description: string | null;
   account_name: string | null;
+  expense_account_name: string | null;
+  income_account_name: string | null;
   expense_id: number | null;
   income_id: number | null;
   transaction_id: number | null;

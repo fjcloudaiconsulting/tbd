@@ -118,7 +118,10 @@ async def test_an_unlinked_card_payment_pair_is_flagged(session_factory):
     w = warnings[0]
     assert w.kind == "unpaired_card_payment"
     assert w.amount == D("250.00")
+    assert w.currency == "EUR"
     assert w.account_name == "Visa"
+    assert w.expense_account_name == "Main"
+    assert w.income_account_name == "Visa"
     assert (w.expense_id, w.income_id) == ids
 
 
@@ -197,6 +200,7 @@ async def test_a_transaction_on_a_payment_category_is_flagged(session_factory):
     assert {w.transaction_id for w in warnings} == {
         t.id for t in await _all_tx(session_factory, books)}
     assert {w.amount for w in warnings} == {D("80.00"), D("40.00")}
+    assert {w.currency for w in warnings} == {"EUR"}
 
 
 async def _all_tx(factory, books):
@@ -323,6 +327,153 @@ async def test_an_inactive_template_on_a_payment_category_is_not_flagged(
             amount=D("300.00"), type="expense", frequency=Frequency.MONTHLY,
             next_due_date=datetime.date(2026, 6, 1), auto_settle=False,
             is_active=False))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+# ── Matcher scoping (review B2) ──────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_expense_on_another_card_is_not_paired(session_factory):
+    """An expense on one card matching income on another is a card-to-card
+    move, not the paid-from-the-bank shape — the expense side only takes
+    non-liability accounts."""
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        card_t = (
+            await db.execute(
+                select(AccountType).where(
+                    AccountType.org_id == books["org_id"],
+                    AccountType.slug == "credit_card",
+                )
+            )
+        ).scalar_one()
+        amex = Account(org_id=books["org_id"], name="Amex",
+                       account_type_id=card_t.id, balance=D("0.00"),
+                       currency="EUR")
+        db.add(amex)
+        await db.flush()
+        db.add(_tx(books, amex.id, TransactionType.EXPENSE, "250.00",
+                   datetime.date(2026, 5, 10)))
+        db.add(_tx(books, books["card"], TransactionType.INCOME, "250.00",
+                   datetime.date(2026, 5, 10)))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_bank_bound_expense_is_not_paired(session_factory):
+    """``_link_pair`` raises ``transaction_bound`` for a bound row, so it
+    never reaches the matcher."""
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        # bound_bank_tx_id is a self-FK — it must point at a real row.
+        bank_row = _tx(books, books["main"], TransactionType.EXPENSE, "1.00",
+                       datetime.date(2026, 5, 9))
+        db.add(bank_row)
+        await db.flush()
+        out = _tx(books, books["main"], TransactionType.EXPENSE, "250.00",
+                  datetime.date(2026, 5, 10))
+        out.bound_bank_tx_id = bank_row.id
+        db.add(out)
+        db.add(_tx(books, books["card"], TransactionType.INCOME, "250.00",
+                   datetime.date(2026, 5, 10)))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_bank_bound_income_is_not_paired(session_factory):
+    """The same exclusion on the income side: the expense is left
+    unmatched and unwarned."""
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        into = _tx(books, books["card"], TransactionType.INCOME, "250.00",
+                   datetime.date(2026, 5, 10))
+        into.bind_prev_status = TransactionStatus.SETTLED
+        db.add(into)
+        db.add(_tx(books, books["main"], TransactionType.EXPENSE, "250.00",
+                   datetime.date(2026, 5, 10)))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+# ── False positives (review B4) ─────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_payment_category_needs_an_active_card_in_currency(
+    session_factory,
+):
+    """A credit_card_payment row in a currency with no active card is just
+    a category name, not a misbooked card payment."""
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        (await db.get(Account, books["card"])).is_active = False
+        db.add(_tx(books, books["main"], TransactionType.EXPENSE, "80.00",
+                   datetime.date(2026, 5, 10), cat=books["ccp"]))
+        db.add(_tx(books, books["usd"], TransactionType.EXPENSE, "30.00",
+                   datetime.date(2026, 5, 10), cat=books["ccp"]))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_transfer_category_needs_another_account_in_currency(
+    session_factory,
+):
+    """A transfer-category row in a currency the org holds on exactly one
+    active account has nowhere to transfer to — no warning."""
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        (await db.get(Account, books["card"])).is_active = False
+        db.add(_tx(books, books["main"], TransactionType.EXPENSE, "80.00",
+                   datetime.date(2026, 5, 10), cat=books["transfer"]))
+        # USD has exactly one account too — same rule applies.
+        db.add(_tx(books, books["usd"], TransactionType.EXPENSE, "30.00",
+                   datetime.date(2026, 5, 10), cat=books["transfer"]))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_recurring_payment_category_needs_an_active_card_in_currency(
+    session_factory,
+):
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        (await db.get(Account, books["card"])).is_active = False
+        db.add(RecurringTransaction(
+            org_id=books["org_id"], account_id=books["main"],
+            category_id=books["ccp"], description="Card payment",
+            amount=D("300.00"), type="expense", frequency=Frequency.MONTHLY,
+            next_due_date=datetime.date(2026, 6, 1), auto_settle=False,
+            is_active=True))
+        await db.commit()
+
+    assert await _warnings(session_factory, books["org_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_recurring_transfer_category_needs_another_account_in_currency(
+    session_factory,
+):
+    books = await _books(session_factory)
+    async with session_factory() as db:
+        (await db.get(Account, books["card"])).is_active = False
+        db.add(RecurringTransaction(
+            org_id=books["org_id"], account_id=books["main"],
+            category_id=books["transfer"], description="Monthly move",
+            amount=D("300.00"), type="expense", frequency=Frequency.MONTHLY,
+            next_due_date=datetime.date(2026, 6, 1), auto_settle=False,
+            is_active=True))
         await db.commit()
 
     assert await _warnings(session_factory, books["org_id"]) == []
