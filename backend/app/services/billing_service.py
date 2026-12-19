@@ -121,12 +121,13 @@ async def get_current_period(
     acts on, which is what makes it reachable rather than theoretical — but it
     is not "any midnight straddle".
 
-    Omitting it is legitimate when the caller genuinely has no clock — the
-    request handlers in ``routers/settings.py``, and :func:`ensure_future_periods`,
-    which anchors to the open row rather than to today. **The one omitter to
-    watch is** :func:`resolve_period`: it is an intermediary, so a caller that
-    has resolved a clock and calls it looks clock-safe while still reaching this
-    auto-create. It takes a ``today`` pass-through for that reason; thread it.
+    Settings' billing cycle update and current-period GET have no clock to
+    pass. :func:`ensure_future_periods` anchors its cycles to the open row.
+    TBD-845 tracks the settings close handler, which omits ``today`` but
+    needs to share the close operation's clock with bootstrap.
+
+    :func:`resolve_period` passes the caller's clock through on its fallback
+    to this function. An explicit period start only performs a lookup.
     """
     open_periods = await _open_periods(db, org_id)
 
@@ -195,6 +196,22 @@ async def resolve_period(
             raise ValidationError("Billing period not found")
         return period
     return await get_current_period(db, org_id, today=today)
+
+
+async def resolve_open_period(
+    db: AsyncSession, org_id: int, period_start: datetime.date | None,
+) -> BillingPeriod | None:
+    """Look up an explicit start or the open period without creating one.
+
+    Raises ValidationError for an explicit start with no matching period.
+    """
+    if period_start is None:
+        return await find_open_period(db, org_id)
+
+    period = await _find_period_by_start(db, org_id, period_start)
+    if period is None:
+        raise ValidationError("Billing period not found")
+    return period
 
 
 async def list_periods(db: AsyncSession, org_id: int) -> list[BillingPeriod]:

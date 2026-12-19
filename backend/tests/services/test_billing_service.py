@@ -1502,6 +1502,40 @@ async def _seed_org_without_any_period(
         await db.commit()
 
 
+async def test_resolve_open_period_does_not_create_a_period(session_factory):
+    await _seed_org_without_any_period(session_factory)
+
+    async with session_factory() as db:
+        period = await billing_service.resolve_open_period(db, 1, None)
+
+    assert await _periods(session_factory, 1) == []
+    assert period is None
+
+
+async def test_resolve_open_period_looks_up_open_and_explicit_periods(session_factory):
+    open_start = datetime.date(2026, 3, 1)
+    closed_start = datetime.date(2026, 2, 1)
+    await _seed_org_with_open_period(session_factory, start=open_start)
+    closed_id = await _add_period(
+        session_factory, 1, closed_start, datetime.date(2026, 2, 28)
+    )
+    other_org_start = datetime.date(2026, 1, 1)
+    await _seed_org_with_open_period(session_factory, org_id=2, start=other_org_start)
+
+    async with session_factory() as db:
+        current = await billing_service.resolve_open_period(db, 1, None)
+        assert current is not None
+        assert current.start_date == open_start
+
+        explicit = await billing_service.resolve_open_period(db, 1, closed_start)
+        assert explicit is not None
+        assert explicit is await billing_service.resolve_period(db, 1, closed_start)
+        assert explicit.id == closed_id
+
+        with pytest.raises(ValidationError, match="^Billing period not found$"):
+            await billing_service.resolve_open_period(db, 1, other_org_start)
+
+
 async def test_get_current_period_auto_creates_from_the_injected_clock(session_factory):
     """FENCE — TBD-297.
 
