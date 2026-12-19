@@ -31,7 +31,7 @@ from app.schemas.forecast_plan import (
     ForecastPlanItemUpdate,
     ForecastPlanResponse,
 )
-from app.services import currency_service
+from app.services import currency_service, feature_service, spending_service
 from app.services.billing_service import period_spend_window_end, resolve_period
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import NotFoundError, ValidationError
@@ -538,7 +538,7 @@ async def populate_from_sources(
     pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
 ) -> ForecastPlanResponse:
     """Auto-populate plan items from recurring obligations, the period's own
-    rows and 3-month history averages: per group, R + max(H', B') (TBD-764).
+    rows and history averages: per group, R + max(H', B') (TBD-764).
 
     Only adds items for categories not already in the plan.
 
@@ -547,13 +547,16 @@ async def populate_from_sources(
     before its own delete; by default it is read from the plan's current
     items. See the double-planning guard below.
     """
+    # One clock read for the period anchor AND the history window.
+    today = today or datetime.date.today()
     period = await resolve_period(db, org_id, period_start, today=today)
     plan = await _get_or_create_plan_row(db, org_id, period.id)
     _require_draft(plan)
     await db.refresh(plan, ["billing_period", "items"])
 
     rows, currency_scope = await plan_populate(
-        db, org_id, period, plan.items, pre_existing_sub_pairs=pre_existing_sub_pairs,
+        db, org_id, period, plan.items, today=today,
+        pre_existing_sub_pairs=pre_existing_sub_pairs,
     )
     for category_id, item_type, planned, source in rows:
         db.add(ForecastPlanItem(
@@ -570,7 +573,8 @@ async def populate_from_sources(
 
 async def plan_populate(
     db: AsyncSession, org_id: int, period: BillingPeriod, items: list[ForecastPlanItem],
-    *, pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
+    *, today: datetime.date | None = None,
+    pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
 ) -> tuple[list[tuple[int, ForecastItemType, Decimal, ItemSource]], dict]:
     """The read-only decision half of :func:`populate_from_sources` (TBD-668):
     the ``(category_id, type, planned_amount, source)`` rows populate would add
@@ -691,7 +695,7 @@ async def plan_populate(
     #        no row yet.
     #   B' = settled + pending rows WITHOUT ``recurring_id`` in the period.
     #   H' = monthly average of SETTLED history rows without ``recurring_id``
-    #        over the three months before the period.
+    #        over the lookback months before the period (plan tier).
     #
     # Every row is split on ``recurring_id``, so a template's money lives in R
     # and nowhere else, and a group holding rent AND variable spend plans both.
@@ -866,7 +870,7 @@ async def plan_populate(
         bucket = r_totals if is_generated else b_totals
         bucket[key] = bucket.get(key, Decimal("0")) + amt
 
-    # ── H': 3-month history average ──
+    # ── H': history average over the plan tier's lookback ──
     # SETTLED only. Pending transactions from months ago shouldn't drive
     # averages — if they never settled, treating them as real history would
     # inflate the suggestion. Generated rows belong to R, never to H': a
@@ -875,7 +879,20 @@ async def plan_populate(
     # Month bucketing happens in Python (not SQL date_format) so the
     # query stays portable between MySQL and SQLite (test fixtures run
     # in-memory SQLite).
-    three_months_ago = p_start - relativedelta(months=3)
+    lookback_months = (
+        await feature_service.get_entitlements(db, org_id)
+    ).history_lookback_months
+    # History must be real, not merely possible: for a FUTURE period the
+    # window ends at today's month, not the period's — the empty months
+    # between now and p_start are neither queried nor counted in the span
+    # divisor below, or auto-populate would under-plan next/future periods
+    # (TBD-849 review; same anchor as budget_draft's lookback_upper). For a
+    # current or past period history_end == p_start, unchanged.
+    today = today or datetime.date.today()
+    history_end = min(p_start, today.replace(day=1))
+    history_floor = history_end - relativedelta(months=lookback_months)
+    # The last calendar month of the history window — the divisor's end.
+    window_last = history_end - datetime.timedelta(days=1)
     hist_q = (
         select(
             Transaction.category_id,
@@ -889,8 +906,8 @@ async def plan_populate(
             Transaction.org_id == org_id,
             Transaction.status == TransactionStatus.SETTLED,
             Transaction.recurring_id.is_(None),
-            eff_date >= three_months_ago,
-            eff_date < p_start,
+            eff_date >= history_floor,
+            eff_date < history_end,
             Transaction.type.in_(["income", "expense"]),
             reportable_transaction_filter(),
             # TBD-325 PR 2. Currency is on ``accounts.currency`` only, so an
@@ -967,10 +984,15 @@ async def plan_populate(
                 k = (rid, (d.year, d.month))
                 generated_counts[k] = generated_counts.get(k, 0) + 1
 
-    # Structure: {(group_id, type): {eff_month: total}}. EVERY month that had
-    # a history row counts in the divisor and the 2-month gate, even when the
-    # match took all of it (it holds 0): electricity 80 with 80+200, 80,
-    # 80+100 averages 300 over 3 months, not 2.
+    # Structure: {(group_id, type): {eff_month: total}}. The divisor below is
+    # the calendar-month SPAN from the key's earliest history month through
+    # the history window's last month, capped at the lookback — NOT the count of
+    # months still holding a residue: a month the match emptied (it holds 0)
+    # counts, and so does a gap month with no row at all, so a quarterly bill
+    # divides by the months it spans rather than the months it fired. The
+    # 2-month gate still counts only months that had a history row (matched
+    # or not): electricity 80 with 80+200, 80, 80+100 over Feb–Apr averages
+    # 300 over 3 months → 80 + 100 = 180.
     hist_monthly: dict[tuple[int, str], dict[tuple[int, int], Decimal]] = {}
     for key, rows in hist_rows.items():
         months = hist_monthly.setdefault(key, {})
@@ -1005,12 +1027,15 @@ async def plan_populate(
         if would_conflict(grp_id, tx_type):
             continue
         r_total = r_totals.get(key, Decimal("0"))
-        # Pure-history signals need 2+ months to avoid one-off noise; the
-        # current period's own rows (B') need no such gate.
+        # Pure-history signals need 2+ data months in the active run to
+        # avoid one-off noise; the current period's own rows (B') need no
+        # such gate. The run/span rules live in spending_service.trend_average
+        # so every trailing-average surface agrees on them.
         months = hist_monthly.get(key, {})
-        h_avg = Decimal("0")
-        if len(months) >= 2:
-            h_avg = Decimal(str(round(float(sum(months.values()) / len(months)), 2)))
+        res = spending_service.trend_average(
+            months, (window_last.year, window_last.month), lookback_months
+        )
+        h_avg = res[0].quantize(Decimal("0.01")) if res is not None and res[1] >= 2 else Decimal("0")
         planned = r_total + max(h_avg, b_totals.get(key, Decimal("0")))
         if planned <= 0:
             continue

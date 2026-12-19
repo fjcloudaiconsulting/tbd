@@ -319,3 +319,20 @@ async def test_frontier_models_follow_the_plan_slug_only(session_factory):
         assert (await get_entitlements(db, pro.id)).frontier_models is True
         assert (await get_entitlements(db, other.id)).frontier_models is False
         assert (await get_entitlements(db, bare.id)).frontier_models is False
+
+
+@pytest.mark.asyncio
+async def test_history_lookback_months_follow_the_plan_slug(session_factory):
+    """The history lookback is a plan-slug constant: pro 12, anything else 3."""
+    from app.services.feature_service import get_entitlements
+
+    async with session_factory() as db:
+        pro, other, bare = [await _make_org(db, name=n) for n in ("Pro", "Other", "Bare")]
+        for org, slug in ((pro, "pro"), (other, "custom")):
+            plan = await _make_plan(db, slug=slug, name=slug, features={})
+            await _make_subscription(db, org_id=org.id, plan_id=plan.id)
+        await db.commit()
+
+        assert (await get_entitlements(db, pro.id)).history_lookback_months == 12
+        assert (await get_entitlements(db, other.id)).history_lookback_months == 3
+        assert (await get_entitlements(db, bare.id)).history_lookback_months == 3

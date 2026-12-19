@@ -342,14 +342,14 @@ export default async function DocsPage() {
                 up.
               </li>
               <li>
-                <strong>Your last 3 months of activity</strong>, averaged.
+                <strong>Your recent months of activity</strong>, averaged.
                 Used for categories that don&#39;t have a recurring bill.
               </li>
               <li>
                 <strong>Whatever you&#39;ve already booked in this period</strong>,
-                blended in with the past 3 months so the suggestion reflects
+                blended in with the recent months so the suggestion reflects
                 your most recent reality. A category can be seeded from
-                current-period activity alone, even if it has no 3-month
+                current-period activity alone, even if it has no prior
                 history.
               </li>
             </ol>
@@ -682,7 +682,7 @@ export default async function DocsPage() {
               Forecast Plans is where you build and adjust the wish list
               of what you expect to spend and earn per category for a
               billing period. Auto-populate fills the plan from
-              recurring bills, your last 3 months of activity, and
+              recurring bills, your recent months of activity, and
               anything already booked in the period. The Show details
               toggle reveals variance, source attribution, the planned
               vs actual chart, and Refresh from sources, which re-runs

@@ -166,7 +166,7 @@ export default function BudgetDraftModal({
               Draft next period from trends
             </h2>
             <p className="mt-1 text-xs text-text-muted">
-              Projected from your last 3 months of spending. Nothing is saved
+              Projected from your recent months of spending. Nothing is saved
               until you click Apply.
             </p>
           </div>

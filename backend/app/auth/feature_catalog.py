@@ -23,6 +23,9 @@ no subscription or an unknown/custom slug gets ``DEFAULT_TURN_INPUT_TOKENS``.
 A new plan slug that needs a different budget is one entry in
 ``TURN_INPUT_TOKENS_BY_PLAN_SLUG``. ``FRONTIER_PLAN_SLUGS`` (TBD-608) follows the
 same pattern: a plan-slug constant, resolved by ``get_entitlements``, not a feature.
+``HISTORY_LOOKBACK_MONTHS_BY_PLAN_SLUG`` does the same for the settled-history
+window behind trend averages: no subscription or an unknown slug gets
+``DEFAULT_HISTORY_LOOKBACK_MONTHS``.
 """
 from __future__ import annotations
 
@@ -65,6 +68,12 @@ ALL_METER_KEYS: frozenset[str] = frozenset(get_args(MeterKey))
 # rounds (history is re-billed every round). Re-priced per plan slug, not stored.
 DEFAULT_TURN_INPUT_TOKENS = 40_000
 TURN_INPUT_TOKENS_BY_PLAN_SLUG: dict[str, int] = {"pro": 60_000}
+
+# Complete months of settled history a trend average looks back over. Same
+# plan-slug-constant pattern as the turn budget: resolved by get_entitlements,
+# not a feature and not a meter.
+DEFAULT_HISTORY_LOOKBACK_MONTHS = 3
+HISTORY_LOOKBACK_MONTHS_BY_PLAN_SLUG: dict[str, int] = {"pro": 12}
 
 # Plans whose orgs may use Frontier-tier platform models (operator 2026-10-15). Plan slug
 # only: an override cannot grant it. Own-key (BYOK) models are never tier-gated.

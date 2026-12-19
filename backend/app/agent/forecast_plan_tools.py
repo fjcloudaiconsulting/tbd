@@ -195,7 +195,7 @@ async def _copy_preview(ctx: ToolContext, args) -> Preview:
     return await _filled(ctx, "Copy into", target_period, target, [], rows)
 
 
-_SOURCES = "recurring items and the last 3 months of history"
+_SOURCES = "recurring items and recent history"
 register(route_tool(
     name="forecast_plan_populate", risk="sensitive",
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/populate",

@@ -1152,10 +1152,11 @@ async def with_history(db) -> dict:
     both land in the same rendered band. Every number here is picked so the two
     answers land on opposite sides of something the user can see:
 
-      ``rent``   400 over 3 months  ->  draft suggests    133.33  vs  4800.00
+      ``rent``   400 over the org's 2 history months -> draft suggests
+                 200.00 vs 7200.00
       ``food``   240 trailing, 100 in-period, 500 budgeted:
-                 scoped  proj 100 -> HEADROOM 400 -> a rebalance is OFFERED
-                 naive   proj 5100 -> headroom 0  -> ``empty_no_surplus``
+                 scoped  proj 120 -> HEADROOM 380 -> a rebalance is OFFERED
+                 naive   proj 6120 -> headroom 0  -> ``empty_no_surplus``
       plan item  actual 100 vs 5100 against a 500 plan: variance -400 vs +4600,
                  i.e. UNDER plan vs OVER plan, a sign flip on the rendered bar.
 
@@ -1451,9 +1452,11 @@ async def test_f12_the_budget_draft_averages_one_currency(db, with_history):
 
     ``rent`` is the probe because ``food`` already HAS a budget in the target
     period and the draft skips budgeted categories by design. Its suggestion is
-    ``400 / 3 = 133.33``; unscoped it is ``14400 / 3 = 4800.00``, a budget
-    thirty-six times the size of the one the user should be offered, written
-    into a form they are invited to accept with one click.
+    ``400 / 2 = 200.00`` (the org's history spans the two seeded months, so the
+    divisor is 2, not the window's 3); unscoped it is
+    ``14400 / 2 = 7200.00``, a budget thirty-six times the size of the one the
+    user should be offered, written into a form they are invited to accept
+    with one click.
 
     ⚠ ``_gather_draft_facts`` reads ``datetime.date.today()`` directly — it is
     the one site in this block with no injectable clock. It is not a wall-clock
@@ -1473,11 +1476,11 @@ async def test_f12_the_budget_draft_averages_one_currency(db, with_history):
         "food already has a budget in the target period and must not be drafted"
     )
     rent = by_cat[with_history["rent"].id]
-    scoped = (EUR_RENT_HIST * len(HIST_MONTHS) / Decimal(3)).quantize(
+    scoped = (EUR_RENT_HIST * len(HIST_MONTHS) / Decimal(2)).quantize(
         Decimal("0.01")
     )
     naive = (
-        (EUR_RENT_HIST + USD_RENT_HIST) * len(HIST_MONTHS) / Decimal(3)
+        (EUR_RENT_HIST + USD_RENT_HIST) * len(HIST_MONTHS) / Decimal(2)
     ).quantize(Decimal("0.01"))
     assert rent.suggested_amount == scoped, (
         f"the draft suggests {rent.suggested_amount}; the naive "
@@ -1501,8 +1504,8 @@ async def test_f13_the_rebalance_scopes_both_of_its_sums(
 
     ⚠ THE STATUS ASSERTION IS THE VERDICT-BOUNDARY ONE, and it comes first
     because it is also what makes the rest reachable. Scoped, ``food`` projects
-    at 100 against a 500 budget: headroom 400, the rebalance is offered.
-    Unscoped it projects at 5100, ``total_headroom`` hits 0 and the service
+    at 120 against a 500 budget: headroom 380, the rebalance is offered.
+    Unscoped it projects at 6120, ``total_headroom`` hits 0 and the service
     RETURNS EARLY with ``empty_no_surplus`` — a user-visible refusal
     ("everything is over budget") manufactured entirely out of another
     currency's money, and before ``_build_messages`` is ever called.

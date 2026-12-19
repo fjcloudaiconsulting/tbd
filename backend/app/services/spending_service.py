@@ -49,9 +49,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.billing import BillingPeriod
 from app.models.category import Category
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
-from app.services import currency_service
+from app.services import currency_service, feature_service
 from app.services.billing_service import get_current_period, period_spend_window_end
 from app.services.transaction_filters import (
+    effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
 )
@@ -114,6 +115,131 @@ async def resolve_spend_window(
             p_start + relativedelta(months=1) - datetime.timedelta(days=1)
         )
     return p_start, window_end
+
+
+async def resolve_history_lookback(
+    db: AsyncSession, org_id: int, *,
+    window_end_exclusive: datetime.date, currency_scope: dict | None,
+) -> tuple[int, int]:
+    """``(lookback_months, average_divisor)`` for a trailing-history window.
+
+    The window is the ``lookback_months`` complete calendar months before
+    ``window_end_exclusive`` — the org's plan-tier value from
+    ``feature_service.get_entitlements`` (3 by default).
+
+    ``average_divisor`` is ``min(lookback_months, org history months)``, org
+    history months being the calendar-month count from the org's earliest
+    SETTLED reportable EXPENSE transaction's effective month in
+    ``currency_scope`` through the window's last month, inclusive, min 1 —
+    a new org's one month of history divides by 1, not by the full window.
+    The MIN is scoped to the same rows the caller's sums aggregate (expense
+    only, scoped currency): unfiltered, a year of income or foreign-currency
+    rows would pretend the org has a year of spendable history. Deliberately
+    NOT a per-category span of months-with-rows (a one-off would average to
+    a whole budget). No history at all keeps the full window as divisor: an
+    all-zero window averages to zero either way.
+    """
+    lookback = (
+        await feature_service.get_entitlements(db, org_id)
+    ).history_lookback_months
+    last_month = window_end_exclusive - datetime.timedelta(days=1)
+    first_eff = (
+        await db.execute(
+            select(func.min(effective_period_date_expr())).where(
+                Transaction.org_id == org_id,
+                Transaction.type == TransactionType.EXPENSE,
+                Transaction.status == TransactionStatus.SETTLED,
+                reportable_transaction_filter(),
+                org_currency_filter(org_id, currency_scope),
+            )
+        )
+    ).scalar()
+    if first_eff is None:
+        return lookback, lookback
+    # A COALESCE can come back as a string on some drivers (projection_kernel._as_date).
+    if isinstance(first_eff, str):
+        first_eff = datetime.date.fromisoformat(first_eff[:10])
+    org_months = (
+        (last_month.year - first_eff.year) * 12
+        + last_month.month - first_eff.month
+        + 1
+    )
+    return lookback, min(lookback, max(1, org_months))
+
+
+def _months_inclusive(first: tuple[int, int], last: tuple[int, int]) -> int:
+    """Calendar-month count from ``first`` to ``last`` ``(year, month)``,
+    both ends included."""
+    return (last[0] - first[0]) * 12 + (last[1] - first[1]) + 1
+
+
+def trend_average(
+    monthly: dict[tuple[int, int], Decimal],
+    window_last: tuple[int, int],
+    lookback: int,
+) -> tuple[Decimal, int] | None:
+    """``(average, run_months)`` for one series' ``(year, month)`` buckets.
+
+    ``None`` when ``monthly`` is empty — every trend surface (forecast-plan
+    H', budget draft, budget rebalance) shares this rule, so they agree on
+    one definition of "trailing average".
+
+    The series' ACTIVE RUN is its latest data month plus every earlier data
+    month no more than 3 months before the next (a quarterly bill's 3-month
+    gap stays inside one run). Months before the run's first bigger gap are
+    dropped from BOTH the sum and the span, so a sparse old row cannot
+    stretch the average over months with no signal.
+
+    ``average`` is the run's total divided by the calendar-month span from
+    the run's first month to ``window_last`` inclusive, capped at
+    ``lookback`` — trailing empty months after the run still count, so a
+    category that went dormant averages down instead of being dropped.
+
+    ``run_months`` counts the data months in the run. A run of exactly one
+    is a one-off signal: callers dilute it over the org's history
+    (:func:`budget_average`) or gate it out (forecast-plan's 2-month noise
+    floor) rather than planning it whole.
+    """
+    if not monthly:
+        return None
+    keys = sorted(monthly)
+    # run[0] is the latest data month; appended entries go backwards until
+    # the first gap wider than 3 months.
+    run = [keys[-1]]
+    for prev in reversed(keys[:-1]):
+        if _months_inclusive(prev, run[-1]) <= 4:
+            run.append(prev)
+        else:
+            break
+    span = _months_inclusive(run[-1], window_last)
+    total = sum((monthly[k] for k in run), Decimal("0"))
+    return total / Decimal(min(max(span, 1), lookback)), len(run)
+
+
+def budget_average(
+    monthly: dict[tuple[int, int], Decimal],
+    window_last: tuple[int, int],
+    lookback: int,
+    lone_month_divisor: int,
+) -> tuple[Decimal, int] | None:
+    """``(average, months_averaged)`` for the budget surfaces, or ``None``.
+
+    :func:`trend_average` plus the budget-side rule a forecast plan does
+    not share: a run of exactly one data month divides by
+    ``lone_month_divisor`` — the caller's ``min(lookback, org history
+    months)`` — so a one-off is diluted instead of drafted as a whole
+    budget. ``months_averaged`` is the divisor the total was spread over,
+    i.e. the number a "about X per month over the last N months" line must
+    name.
+    """
+    res = trend_average(monthly, window_last, lookback)
+    if res is None:
+        return None
+    avg, run_months = res
+    if run_months == 1:
+        return monthly[max(monthly)] / Decimal(lone_month_divisor), lone_month_divisor
+    run_first = sorted(monthly)[-run_months]
+    return avg, min(_months_inclusive(run_first, window_last), lookback)
 
 
 async def executed_expense_by_category(

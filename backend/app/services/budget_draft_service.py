@@ -1,11 +1,12 @@
 """Deterministic next-period budget draft.
 
-Proposes a budget for each expense category from its trailing 3-complete-
-month spend average. The next period has no actuals, so the projection is
-simply the average (via the shared ``_project_period_spend`` helper). No
-LLM dispatch and no ``ai.budget`` entitlement gate — this is pure
-arithmetic over aggregates. Applying a draft CREATES budget rows (every
-suggestion has ``current_amount == 0``).
+Proposes a budget for each expense category from its trailing spend
+average over the plan tier's lookback window (complete months). The next
+period has no actuals, so the projection is simply the average (via the
+shared ``_project_period_spend`` helper). No LLM dispatch and no
+``ai.budget`` entitlement gate — this is pure arithmetic over aggregates.
+Applying a draft CREATES budget rows (every suggestion has
+``current_amount == 0``).
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from decimal import Decimal
 
 import logging
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.budget import Budget
@@ -22,7 +23,7 @@ from app.models.category import Category, CategoryType
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.budget_draft import BudgetDraftResponse
 from app.schemas.budget_rebalance import BudgetDeltaSuggestion
-from app.services import currency_service
+from app.services import currency_service, spending_service
 from app.services.billing_service import ensure_future_periods, resolve_period
 from app.services.budget_rebalance_service import (
     CENT,
@@ -41,21 +42,33 @@ logger = logging.getLogger(__name__)
 async def _gather_draft_facts(
     db: AsyncSession, org_id: int, period_start: datetime.date,
     currency_scope: dict | None = None,
-) -> list[_CategoryFact]:
-    """Per-master-expense-category trailing 3-month spend facts.
+) -> tuple[list[_CategoryFact], int]:
+    """Per-master-expense-category trailing spend facts + the lookback used.
 
     Rolls each master category's own settled expense together with its
     subcategories' (a fresh draft has no per-child budgets, so a simple
-    master+subs rollup can't double-count). The window is the 3 complete
-    calendar months before the current month (mirrors the rebalance
-    ``_gather_facts`` window), and ``current_mo_actual`` is 0 because the
-    drafted period has not started. Aggregates only — no transaction-level
-    data leaves this function.
+    master+subs rollup can't double-count). The window is the org's
+    lookback of complete calendar months before the current month (mirrors
+    the rebalance ``_gather_facts`` window), and ``current_mo_actual`` is 0
+    because the drafted period has not started. Aggregates only — no
+    transaction-level data leaves this function.
 
     ``currency_scope`` (TBD-325 PR 2) arrives from the entry point rather than
     being resolved here, so the draft costs one scope query per request and not
     one per aggregate. ``None`` means unscoped.
     """
+    today = datetime.date.today()
+    current_month_start = today.replace(day=1)
+    lookback_upper = min(current_month_start, period_start)
+    lookback_months, avg_divisor = await spending_service.resolve_history_lookback(
+        db, org_id, window_end_exclusive=lookback_upper,
+        currency_scope=currency_scope,
+    )
+    lookback_lower = lookback_upper - relativedelta(months=lookback_months)
+    # Last calendar month the window covers — the run/span rule's end.
+    last_month = lookback_upper - relativedelta(months=1)
+    window_last_ym = (last_month.year, last_month.month)
+
     masters = (
         await db.execute(
             select(Category.id, Category.name)
@@ -68,7 +81,7 @@ async def _gather_draft_facts(
         )
     ).all()
     if not masters:
-        return []
+        return [], lookback_months
     master_ids = [m[0] for m in masters]
     names = {m[0]: m[1] for m in masters}
 
@@ -86,14 +99,13 @@ async def _gather_draft_facts(
         parent_to_subs.setdefault(parent_id, []).append(sub_id)
         all_ids.add(sub_id)
 
-    today = datetime.date.today()
-    current_month_start = today.replace(day=1)
-    three_mo_upper = min(current_month_start, period_start)
-    three_mo_lower = three_mo_upper - relativedelta(months=3)
-
     rows = (
         await db.execute(
-            select(Transaction.category_id, func.sum(Transaction.amount))
+            select(
+                Transaction.category_id,
+                effective_period_date_expr(),
+                Transaction.amount,
+            )
             .where(
                 Transaction.org_id == org_id,
                 Transaction.category_id.in_(all_ids),
@@ -104,33 +116,49 @@ async def _gather_draft_facts(
                 # so an unscoped average is EUR and USD added together. No FX
                 # in the system, so scope rather than convert.
                 org_currency_filter(org_id, currency_scope),
-                effective_period_date_expr() >= three_mo_lower,
-                effective_period_date_expr() < three_mo_upper,
+                effective_period_date_expr() >= lookback_lower,
+                effective_period_date_expr() < lookback_upper,
             )
-            .group_by(Transaction.category_id)
         )
     ).all()
-    spend_by_cat: dict[int, Decimal] = {
-        cid: Decimal(str(total or 0)) for cid, total in rows
-    }
+    # Per-row (not GROUPed) so the (year, month) buckets feed
+    # spending_service.budget_average's active-run rule — the same trailing
+    # average the rebalance and the forecast plan use. Python bucketing
+    # keeps the query portable between MySQL and SQLite.
+    monthly_by_cat: dict[int, dict[tuple[int, int], Decimal]] = {}
+    for cid, eff_dt, amount in rows:
+        # A COALESCE can come back as a string on some drivers
+        # (projection_kernel._as_date).
+        if isinstance(eff_dt, str):
+            eff_dt = datetime.date.fromisoformat(eff_dt[:10])
+        bucket = monthly_by_cat.setdefault(cid, {})
+        ym = (eff_dt.year, eff_dt.month)
+        bucket[ym] = bucket.get(ym, Decimal("0")) + Decimal(str(amount or 0))
 
     facts: list[_CategoryFact] = []
     for mid in master_ids:
-        total = spend_by_cat.get(mid, Decimal(0))
-        for sub in parent_to_subs.get(mid, []):
-            total += spend_by_cat.get(sub, Decimal(0))
-        avg = (total / Decimal(3)).quantize(CENT)
+        merged: dict[tuple[int, int], Decimal] = {}
+        for cid in (mid, *parent_to_subs.get(mid, [])):
+            for ym, v in monthly_by_cat.get(cid, {}).items():
+                merged[ym] = merged.get(ym, Decimal("0")) + v
+        res = spending_service.budget_average(
+            merged, window_last_ym, lookback_months, avg_divisor
+        )
+        avg, months_averaged = (
+            res if res is not None else (Decimal("0"), 0)
+        )
         facts.append(
             _CategoryFact(
                 category_id=mid,
                 category_name=names[mid],
                 budget_amount=Decimal("0"),
-                last_3mo_total=total,
-                last_3mo_avg=avg,
+                last_3mo_total=sum(merged.values(), Decimal("0")),
+                last_3mo_avg=avg.quantize(CENT),
                 current_mo_actual=Decimal("0"),
+                months_averaged=months_averaged,
             )
         )
-    return facts
+    return facts, lookback_months
 
 
 async def suggest_next_period_budget(
@@ -148,7 +176,7 @@ async def suggest_next_period_budget(
     # Resolved ONCE here, at the entry point, and threaded down (TBD-325 PR 2).
     currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
 
-    facts = await _gather_draft_facts(
+    facts, lookback_months = await _gather_draft_facts(
         db, org_id, period.start_date, currency_scope
     )
 
@@ -178,7 +206,9 @@ async def suggest_next_period_budget(
                 delta_amount=projected,
                 reasoning=(
                     f"Based on about {projected:.2f} per month over the "
-                    "last 3 months."
+                    f"last {f.months_averaged} month"
+                    + ("s" if f.months_averaged != 1 else "")
+                    + "."
                 ),
             )
         )
@@ -198,5 +228,8 @@ async def suggest_next_period_budget(
         status="ok",
         period_start=period.start_date,
         suggestions=suggestions,
-        summary="Draft budgets projected from your last 3 months of spending.",
+        summary=(
+            "Draft budgets projected from up to your last "
+            f"{lookback_months} months of spending."
+        ),
     )

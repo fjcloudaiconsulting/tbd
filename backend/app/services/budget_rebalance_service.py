@@ -1,7 +1,7 @@
 """LAI.3 — Smart Budget Rebalance service.
 
-The service inspects the org's CURRENT period budgets and the prior 3
-months of actual settled expenses per master category. It builds a
+The service inspects the org's CURRENT period budgets and the trailing
+lookback months of actual settled expenses per master category. It builds a
 **redacted, aggregated** prompt (per-category monthly totals — never raw
 transaction rows) and asks the LLM via
 ``ai_dispatch.call_llm_structured`` for a set of per-category budget
@@ -49,7 +49,7 @@ from app.schemas.budget_rebalance import (
     BudgetDeltaSuggestion,
     BudgetRebalanceResponse,
 )
-from app.services import ai_scrub, currency_service
+from app.services import ai_scrub, currency_service, spending_service
 from app.services.ai_dispatch import (
     AICapabilityNotSupported,
     AICapExceeded,
@@ -119,6 +119,9 @@ class _CategoryFact:
     last_3mo_total: Decimal
     last_3mo_avg: Decimal
     current_mo_actual: Decimal
+    # Months the trailing average was spread over — the honest N for a
+    # "per month over the last N months" line (0 when there is no history).
+    months_averaged: int = 0
 
 
 # Money quantum for every rebalance computation.
@@ -129,9 +132,9 @@ def _project_period_spend(fact: "_CategoryFact") -> Decimal:
     """Conservative projected full-period spend for one category.
 
     ``max(current_mo_actual, last_3mo_avg)``: a category already pacing
-    above its 3-month average is projected at the higher run-rate, so the
+    above its lookback average is projected at the higher run-rate, so the
     allocator never frees money a category is on track to need. Early in a
-    period, ``current_mo_actual`` is small and the 3-month average drives
+    period, ``current_mo_actual`` is small and the lookback average drives
     the projection.
     """
     return max(fact.current_mo_actual, fact.last_3mo_avg).quantize(CENT)
@@ -257,9 +260,9 @@ async def _gather_facts(
 ) -> list[_CategoryFact]:
     """Aggregate per-master-category facts for the prompt.
 
-    Returns one row per current-period budget. Includes the prior 3
-    months' total + average + this month's running actual. Aggregates
-    only — no transaction-level data leaves this function.
+    Returns one row per current-period budget. Includes the trailing
+    lookback months' total + average + this month's running actual.
+    Aggregates only — no transaction-level data leaves this function.
 
     ``period_end`` is the **spend window end** resolved by the caller
     (``billing_service.period_spend_window_end``), not the period row's stored
@@ -267,9 +270,9 @@ async def _gather_facts(
     otherwise unchanged (TBD-240 §4).
 
     ``today`` is threaded in rather than read here (D6) precisely because it
-    governs the 3-month split below. If only the window end were injected, an
+    governs the lookback split below. If only the window end were injected, an
     injected clock would drive the window while the real wall clock drove
-    ``three_mo_upper`` — two clocks in one computation, and a test that
+    ``lookback_upper`` — two clocks in one computation, and a test that
     straddles midnight becomes unstable. :func:`suggest_rebalance`, the only
     caller, resolves the clock once and always passes a concrete date; the
     ``None`` default below is a safety net for a future caller, not a second
@@ -319,14 +322,22 @@ async def _gather_facts(
     today = today if today is not None else datetime.date.today()
     current_month_start = today.replace(day=1)
 
-    # The 3-month window must be (a) exactly 3 calendar months wide so
-    # the divisor of 3 is honest, AND (b) strictly disjoint from the
-    # current-period filter below — otherwise transactions in the
+    # The lookback window must be (a) exactly ``lookback_months`` calendar
+    # months wide so the divisor is honest, AND (b) strictly disjoint from
+    # the current-period filter below — otherwise transactions in the
     # overlap are counted in both totals. Pick whichever cutoff comes
     # first (current calendar month vs. the period start) as the
-    # upper bound, then take a clean 3-month window ending there.
-    three_mo_upper = min(current_month_start, period_start)
-    three_mo_lower = three_mo_upper - relativedelta(months=3)
+    # upper bound, then take a clean lookback-month window ending there.
+    lookback_upper = min(current_month_start, period_start)
+    lookback_months, avg_divisor = await spending_service.resolve_history_lookback(
+        db, org_id, window_end_exclusive=lookback_upper,
+        currency_scope=currency_scope,
+    )
+    lookback_lower = lookback_upper - relativedelta(months=lookback_months)
+    window_last_ym = (
+        lookback_upper - relativedelta(months=1)
+    )  # last calendar month the window covers
+    window_last_ym = (window_last_ym.year, window_last_ym.month)
 
     # Collect every category_id we need to sum over (budgets + their
     # rolled-up children) so we can do TWO grouped queries instead of
@@ -344,7 +355,7 @@ async def _gather_facts(
         Transaction.status == TransactionStatus.SETTLED,
         reportable_transaction_filter(),
         # TBD-325 PR 2, added ONCE here rather than twice below: currency
-        # lives only on ``accounts.currency``, and the 3-month rollup and the
+        # lives only on ``accounts.currency``, and the lookback rollup and the
         # current-period rollup feed the SAME per-category fact. Scoping one
         # and not the other would make ``last_3mo_avg`` and
         # ``current_mo_actual`` answer in different money, which is worse than
@@ -353,21 +364,33 @@ async def _gather_facts(
         org_currency_filter(org_id, currency_scope),
     ]
 
-    # One query for the 3-month rollup, GROUP BY category_id.
-    three_mo_rows = (
+    # One query for the lookback rollup — per-row (not GROUPed) so the
+    # (year, month) buckets feed spending_service.budget_average's active-run
+    # rule, shared with the draft and the forecast plan. Python bucketing
+    # keeps the query portable between MySQL and SQLite.
+    lookback_rows = (
         await db.execute(
-            select(Transaction.category_id, func.sum(Transaction.amount))
+            select(
+                Transaction.category_id,
+                effective_period_date_expr(),
+                Transaction.amount,
+            )
             .where(
                 *base_filter,
-                effective_period_date_expr() >= three_mo_lower,
-                effective_period_date_expr() < three_mo_upper,
+                effective_period_date_expr() >= lookback_lower,
+                effective_period_date_expr() < lookback_upper,
             )
-            .group_by(Transaction.category_id)
         )
     ).all()
-    three_mo_by_cat: dict[int, Decimal] = {
-        cid: Decimal(str(total or 0)) for cid, total in three_mo_rows
-    }
+    monthly_by_cat: dict[int, dict[tuple[int, int], Decimal]] = {}
+    for cid, eff_dt, amount in lookback_rows:
+        # A COALESCE can come back as a string on some drivers
+        # (projection_kernel._as_date).
+        if isinstance(eff_dt, str):
+            eff_dt = datetime.date.fromisoformat(eff_dt[:10])
+        bucket = monthly_by_cat.setdefault(cid, {})
+        ym = (eff_dt.year, eff_dt.month)
+        bucket[ym] = bucket.get(ym, Decimal("0")) + Decimal(str(amount or 0))
 
     # One query for the current-period rollup, GROUP BY category_id.
     current_q = (
@@ -386,11 +409,18 @@ async def _gather_facts(
     facts: list[_CategoryFact] = []
     for b in budget_rows:
         all_cat_ids = [b.category_id] + parent_to_subs.get(b.category_id, [])
-        three_mo_total = sum(
-            (three_mo_by_cat.get(c, Decimal(0)) for c in all_cat_ids),
-            Decimal(0),
+        merged: dict[tuple[int, int], Decimal] = {}
+        for c in all_cat_ids:
+            for ym, v in monthly_by_cat.get(c, {}).items():
+                merged[ym] = merged.get(ym, Decimal("0")) + v
+        lookback_total = sum(merged.values(), Decimal("0"))
+        res = spending_service.budget_average(
+            merged, window_last_ym, lookback_months, avg_divisor
         )
-        three_mo_avg = (three_mo_total / Decimal(3)).quantize(Decimal("0.01"))
+        lookback_avg, months_averaged = (
+            res if res is not None else (Decimal("0"), 0)
+        )
+        lookback_avg = lookback_avg.quantize(Decimal("0.01"))
         current_actual = sum(
             (current_by_cat.get(c, Decimal(0)) for c in all_cat_ids),
             Decimal(0),
@@ -401,9 +431,10 @@ async def _gather_facts(
                 category_id=b.category_id,
                 category_name=b.category.name if b.category else "",
                 budget_amount=b.amount,
-                last_3mo_total=three_mo_total,
-                last_3mo_avg=three_mo_avg,
+                last_3mo_total=lookback_total,
+                last_3mo_avg=lookback_avg,
                 current_mo_actual=current_actual,
+                months_averaged=months_averaged,
             )
         )
 
@@ -524,7 +555,7 @@ async def suggest_rebalance(
     ledger commit can't bleed into the request transaction.
 
     ``today`` is injectable (TBD-240 D6) and governs BOTH the spend window
-    below and :func:`_gather_facts`' 3-month split. No production caller
+    below and :func:`_gather_facts`' lookback split. No production caller
     threads it; the router is request-scoped.
     """
     # RESOLVE THE CLOCK ONCE, HERE, before either consumer reads it. Leaving
@@ -533,7 +564,7 @@ async def suggest_rebalance(
     # hazard D6 exists to prevent: in production nothing threads `today`, the
     # two defaults are separated by a `SELECT MIN(start_date)` round-trip, and
     # a request that straddles midnight would take its window from one date
-    # and its 3-month trailing split from the next — moving every
+    # and its lookback trailing split from the next — moving every
     # `suggested_amount`. One read, one value, ALL THREE callees (TBD-297 added
     # the third: `get_current_period`, below).
     today = today if today is not None else datetime.date.today()

@@ -291,6 +291,14 @@ async def _seed_reallocation_scenario(db, org, user, categories):
     """
     today = datetime.date.today()
     last_month = today.replace(day=1) - datetime.timedelta(days=1)
+    # One row before the window so the org's history spans the full
+    # lookback and the divisor stays at its width (3) — without it the
+    # org has one month of history and the average divides by 1.
+    await _seed_history(
+        db, org=org, user=user, category=categories["groceries"],
+        amount=Decimal("10.00"),
+        settled=today.replace(day=1) - relativedelta(months=4),
+    )
     await _seed_history(
         db, org=org, user=user, category=categories["groceries"],
         amount=Decimal("1350.00"), settled=last_month,
@@ -591,6 +599,17 @@ async def test_history_is_bucketed_by_settled_date_not_purchase_date(
     purchase_before = three_mo_lower - relativedelta(months=1)
     assert purchase_before < three_mo_lower <= settled_inside < three_mo_upper
 
+    # One row before the window so the org's history spans the full
+    # lookback and the divisor stays at its width (3).
+    await _seed_history(
+        db,
+        org=org,
+        user=user,
+        category=categories["groceries"],
+        amount=Decimal("10.00"),
+        settled=purchase_before,
+    )
+
     await _seed_history(
         db,
         org=org,
@@ -796,3 +815,62 @@ async def test_unbudgeted_child_still_rolls_up_into_parent(
     assert rent.id not in by_id
     # Housing's facts row picks up Rent's $900 last month.
     assert by_id[housing.id]["last_3mo_avg_actual"] > 0
+
+
+# ---------- active-run trailing average -------------------------------
+
+
+@pytest.mark.asyncio
+async def test_active_run_average_for_a_recently_started_category(
+    db: AsyncSession,
+    org: Organization,
+    user: User,
+    period: BillingPeriod,
+    categories,
+    budgets,
+):
+    """Daycare that started two months ago at $1000/month: the active run
+    is those two months, so the trailing average is $1000 — not $2000
+    spread over the org's history divisor ($666.67)."""
+    today = datetime.date.today()
+    last_month = today.replace(day=1) - datetime.timedelta(days=1)
+    month_before = last_month.replace(day=1) - datetime.timedelta(days=1)
+    for d in (month_before, last_month):
+        await _seed_history(
+            db, org=org, user=user, category=categories["groceries"],
+            amount=Decimal("1000.00"), settled=d,
+        )
+    # Older than the lookback window but inside org history, so the
+    # divisor is 3 and the old rule would have produced 2000/3.
+    await _seed_history(
+        db, org=org, user=user, category=categories["groceries"],
+        amount=Decimal("10.00"),
+        settled=today.replace(day=1) - relativedelta(months=4),
+    )
+
+    captured_payloads: list[dict] = []
+
+    async def fake_call(*args, messages, **kw):
+        for m in messages:
+            content = m.get("content", "")
+            marker = "AGGREGATES:\n"
+            if marker in content:
+                import json as _json
+
+                json_blob = content.split(marker, 1)[1].strip()
+                captured_payloads.append(_json.loads(json_blob))
+        return _make_structured_result({"summary": "ok", "suggestions": []})
+
+    with patch(
+        "app.services.budget_rebalance_service.call_llm_structured",
+        side_effect=fake_call,
+    ):
+        await budget_rebalance_service.suggest_rebalance(db, org_id=org.id)
+
+    assert captured_payloads, "expected the prompt to carry an aggregates payload"
+    by_id = {c["category_id"]: c for c in captured_payloads[0]["categories"]}
+    g_id = categories["groceries"].id
+    assert by_id[g_id]["last_3mo_avg_actual"] == pytest.approx(1000.0), (
+        "a 2-month active run divides by its span (2), not the org's "
+        f"history divisor; got {by_id[g_id]['last_3mo_avg_actual']}"
+    )
