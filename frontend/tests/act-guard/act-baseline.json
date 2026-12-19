@@ -27,7 +27,7 @@
       "TagFilter": 1
     },
     "tests/components/dashboard/dashboard-data-provider.test.tsx": {
-      "DashboardDataProvider": 76
+      "DashboardDataProvider": 4
     },
     "tests/components/login-page-returnto.test.tsx": {
       "LoginPageBody": 3
