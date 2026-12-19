@@ -188,7 +188,6 @@ async def rename_org_endpoint(
         "org.rename",
         extra={
             "actor_user_id": actor_user_id,
-            "actor_email": actor_email,
             "target_org_id": target_org_id,
             "old_name": old_name,
             "new_name": new_name,

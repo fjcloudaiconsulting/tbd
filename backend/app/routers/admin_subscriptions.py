@@ -117,7 +117,6 @@ async def _emit_view_audit(
         event_type,
         extra={
             "actor_user_id": actor.id,
-            "actor_email": actor.email,
             "target_org_id": target_org_id,
             "target_org_name": target_org_name,
         },

@@ -10,6 +10,7 @@ Pins:
 """
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -28,6 +29,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models import Base
+from app.models.audit_event import AuditEvent
 from app.models.role import PlatformRole, RolePermission
 from app.models.user import Organization, Role, User
 from app.routers.admin_roles import router as admin_roles_router
@@ -320,8 +322,8 @@ async def test_list_roles_sort_dir_without_sort_by_returns_400(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_create_role_persists(session_factory):
-    await _seed_users(session_factory)
+async def test_create_role_persists(session_factory, log_lines):
+    seed = await _seed_users(session_factory)
     app = make_app(session_factory, _superadmin_resolver())
     with TestClient(app) as client:
         res = client.post(
@@ -338,6 +340,17 @@ async def test_create_role_persists(session_factory):
     assert body["slug"] == "support"
     assert body["is_system_frozen"] is False
     assert sorted(body["permissions"]) == ["admin.view", "orgs.view"]
+
+    lines = log_lines()
+    (created,) = (line for line in lines if line["msg"] == "admin.role.created")
+    assert created["actor_user_id"] == seed["sa_id"]
+    assert "root@platform.io" not in json.dumps(lines)
+
+    async with session_factory() as db:
+        result = await db.execute(
+            select(AuditEvent).where(AuditEvent.event_type == "admin.role.created")
+        )
+        assert result.scalar_one().actor_email == "root@platform.io"
 
 
 @pytest.mark.asyncio

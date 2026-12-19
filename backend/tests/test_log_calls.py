@@ -233,34 +233,57 @@ def test_f15_the_scanner_passes_the_right_shape():
     assert call_problems(source) == (1, [])
 
 
-# No client address in a log field (telemetry standard) ---------------------------------------
-ADDRESS_KEYS = {"ip", "ip_address", "client_ip", "remote_addr"}
+# No client IP or email address in a log field (telemetry standard) ---------------------------
+PERSONAL_DATA_KEYS = {
+    "ip", "ip_address", "client_ip", "remote_addr", "actor_email", "target_email", "email", "to",
+}
+# Remove each TBD-846 service exemption along with its log field.
+TBD_846_EMAIL_EXEMPTIONS = (
+    ("app/services/admin_users_service.py", "admin.user.delete", "target_email"),
+    ("app/services/email_service.py", "email_sent_dev", "to"),
+    ("app/services/email_service.py", "email_sent", "to"),
+    ("app/services/email_service.py", "email_send_timeout", "to"),
+    ("app/services/email_service.py", "email_send_failed", "to"),
+    ("app/services/subscription_service.py", "trial_reminder_email_failed", "email"),
+)
 
 
-def address_problems(source: str) -> list[str]:
-    tree = ast.parse(source)
-    problems: list[str] = []
-    for call in logger_calls(tree):
-        if (extra := _extra_dict(call)) is not None:
-            for key in extra.keys:
-                if isinstance(key, ast.Constant) and key.value in ADDRESS_KEYS:
-                    problems.append(f"line {call.lineno}: {key.value!r}")
-    return problems
+def personal_data_fields(source: str) -> list[tuple[int, str | None, str]]:
+    fields = []
+    for call in logger_calls(ast.parse(source)):
+        if (extra := _extra_dict(call)) is None:
+            continue
+        event = call.args[0] if call.args else None
+        event_name = (
+            event.value if isinstance(event, ast.Constant) and isinstance(event.value, str) else None
+        )
+        for key in extra.keys:
+            if isinstance(key, ast.Constant) and key.value in PERSONAL_DATA_KEYS:
+                fields.append((call.lineno, event_name, key.value))
+    return fields
 
 
-def test_no_log_field_carries_a_client_address():
-    problems = {}
+def test_no_log_field_carries_personal_data():
+    problems = []
+    remaining_exemptions = set(TBD_846_EMAIL_EXEMPTIONS)
     for path in RUNTIME:
-        if found := address_problems(path.read_text(encoding="utf-8")):
-            problems[path.relative_to(BACKEND).as_posix()] = found
-    assert not problems, problems
+        relative = path.relative_to(BACKEND).as_posix()
+        for line, event, key in personal_data_fields(path.read_text(encoding="utf-8")):
+            exemption = (relative, event, key)
+            if exemption in remaining_exemptions:
+                remaining_exemptions.remove(exemption)
+            else:
+                problems.append(f"{relative}:{line}: {key!r}")
+    assert not problems, "\n".join(problems)
+    assert not remaining_exemptions, f"Remove stale TBD-846 exemptions: {sorted(remaining_exemptions)}"
 
 
-@pytest.mark.parametrize("key", sorted(ADDRESS_KEYS))
-def test_the_address_scanner_catches_each_key(key):
+@pytest.mark.parametrize("key", sorted(PERSONAL_DATA_KEYS))
+def test_the_personal_data_scanner_catches_each_key(key):
     source = f"import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={{{key!r}: 1}})\n"
-    assert address_problems(source)
-    assert address_problems("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={'org_id': 1})\n") == []
+    assert personal_data_fields(source) == [(3, "m", key)]
+    safe = "import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={'org_id': 1})\n"
+    assert personal_data_fields(safe) == []
 
 
 # F16 ------------------------------------------------------------------------------------------

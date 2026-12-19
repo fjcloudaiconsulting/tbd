@@ -164,7 +164,6 @@ async def create_role(
         "admin.role.created",
         extra={
             "actor_user_id": current_user.id,
-            "actor_email": current_user.email,
             "role_id": item["id"],
             "role_slug": item["slug"],
             "permission_count": len(item["permissions"]),
@@ -270,7 +269,6 @@ async def update_role(
         "admin.role.updated",
         extra={
             "actor_user_id": current_user.id,
-            "actor_email": current_user.email,
             "role_id": item["id"],
             "role_slug": item["slug"],
             "changed_fields": changed_fields,
@@ -344,7 +342,6 @@ async def delete_role(
         "admin.role.deleted",
         extra={
             "actor_user_id": current_user.id,
-            "actor_email": current_user.email,
             "role_id": role_id,
             "role_slug": existing["slug"],
         },

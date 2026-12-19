@@ -459,7 +459,6 @@ async def set_planning_tool(
         "org.config.feature.set",
         extra={
             "actor_user_id": actor_user_id,
-            "actor_email": actor_email,
             "target_org_id": actor_org_id,
             "feature": feature,
             "old": old_value,
@@ -597,7 +596,6 @@ async def update_billing_cycle(
             "org.billing_cycle_day.updated",
             extra={
                 "actor_user_id": actor_user_id,
-                "actor_email": actor_email,
                 "target_org_id": actor_org_id,
                 "outcome": outcome,
                 **payload,
@@ -1166,7 +1164,6 @@ async def close_period(
             "org.billing_period.closed",
             extra={
                 "actor_user_id": actor_user_id,
-                "actor_email": actor_email,
                 "target_org_id": actor_org_id,
                 "outcome": outcome,
                 # `message` is reserved by LogRecord and belongs in the audit detail.
@@ -1305,7 +1302,6 @@ async def update_manual_balance_adjustment(
         "org.config.allow_manual_balance_adjustment.set",
         extra={
             "actor_user_id": actor_user_id,
-            "actor_email": actor_email,
             "target_org_id": actor_org_id,
             "old": old_value,
             "new": new_value,

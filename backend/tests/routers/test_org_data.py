@@ -278,7 +278,7 @@ async def test_reset_logs_audit_event(session_factory, capture_logger):
     assert len(success_events) == 1
     payload = success_events[0][1]
     assert payload["actor_user_id"] == seed["owner_id"]
-    assert payload["actor_email"] == "o@acme.io"
+    assert "o@acme.io" not in json.dumps(payload)
     assert payload["actor_role"] == "owner"
     assert payload["org_id"] == seed["org_id"]
     assert payload["org_name"] == ORG_NAME
@@ -307,6 +307,7 @@ async def test_reset_failure_logs_failed_event(monkeypatch, session_factory, cap
     assert len(failed) == 1
     payload = failed[0][1]
     assert payload["actor_user_id"] == seed["owner_id"]
+    assert "o@acme.io" not in json.dumps(payload)
     assert payload["org_id"] == seed["org_id"]
     assert payload["error_type"] == "RuntimeError"
     # The class, never the message (which could quote a row value).
@@ -317,6 +318,7 @@ async def test_reset_failure_logs_failed_event(monkeypatch, session_factory, cap
         row = (await db.scalars(select(AuditEvent).where(AuditEvent.event_type == "org.data.reset.failed"))).one()
     audit = {column.key: getattr(row, column.key) for column in AuditEvent.__table__.columns}
     assert "SECRET" not in json.dumps(audit, default=str)
+    assert row.actor_email == "o@acme.io"
     assert row.detail is not None
     assert row.detail["error"] == "RuntimeError"
 

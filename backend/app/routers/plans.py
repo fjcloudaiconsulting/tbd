@@ -39,7 +39,6 @@ async def _audit_plan(
         event_type,
         extra={
             "actor_user_id": actor_id,
-            "actor_email": actor_email,
             **detail,
         },
     )
