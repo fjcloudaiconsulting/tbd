@@ -44,6 +44,7 @@ vi.mock("@/lib/api", async () => {
 // Stub Recharts: the real chart renders into a JSDOM-incompatible SVG
 // pipeline. The structural stub keeps it out of the way while letting
 // us assert that the chart wrapper renders by data-testid.
+// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-responsive">{children}</div>

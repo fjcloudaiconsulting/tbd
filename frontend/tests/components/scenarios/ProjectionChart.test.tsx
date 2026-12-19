@@ -25,6 +25,7 @@ import { ProjectionChart } from "@/components/scenarios/ProjectionChart";
 // Stub Recharts the same way the page test does. The structural stub
 // keeps it out of the way of jsdom's SVG pipeline while still letting
 // us assert that the chart wrapper renders.
+// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-responsive">{children}</div>
