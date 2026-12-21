@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.315.3](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.2...v0.315.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **logs:** remove actor email addresses from router logs (TBD-847) ([#1219](https://github.com/fjcloudaiconsulting/tbd/issues/1219)) ([a9fbc13](https://github.com/fjcloudaiconsulting/tbd/commit/a9fbc13c925cf8217564853a19e6a1b7bdb21e89))
+* **logs:** remove recipient addresses from email service logs (TBD-846) ([#1218](https://github.com/fjcloudaiconsulting/tbd/issues/1218)) ([4fa3686](https://github.com/fjcloudaiconsulting/tbd/commit/4fa36867573cc02970bc03d7ad9af2c91d1f332e))
+
 ## [0.315.2](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.1...v0.315.2) (2026-12-19)
 
 
