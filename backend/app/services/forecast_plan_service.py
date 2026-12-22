@@ -32,7 +32,11 @@ from app.schemas.forecast_plan import (
     ForecastPlanResponse,
 )
 from app.services import currency_service, feature_service, spending_service
-from app.services.billing_service import period_spend_window_end, resolve_period
+from app.services.billing_service import (
+    period_spend_window_end,
+    resolve_period,
+    resolve_period_for_read,
+)
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import NotFoundError, ValidationError
 from app.services.recurring_filters import active_series_filter, remaining_occurrences
@@ -387,11 +391,12 @@ async def get_plan_for_period(
     doesn't pollute the database with empty drafts. The Forecasts page
     keeps using get_or_create_plan because users land there to set one up.
 
-    ⚠ "Side-effect-free" covers the *plan* row only. ``resolve_period``'s
-    fallback still auto-creates the *period*, which is exactly why ``today``
-    has to reach it (TBD-299).
+    Neither the plan nor the *period* is created: an unsaved stand-in period
+    has no ``id``, so it matches no plan.
     """
-    period = await resolve_period(db, org_id, period_start, today=today)
+    today = today or datetime.date.today()
+    # Read-only: GET /forecast-plans/current and the agent's read tool.
+    period = await resolve_period_for_read(db, org_id, period_start, today=today)
     result = await db.execute(
         select(ForecastPlan).where(
             ForecastPlan.org_id == org_id,

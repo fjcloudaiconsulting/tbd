@@ -67,11 +67,9 @@ Fences:
   outright, so none of them can see the route's auth dependency at all. F-H
   builds the app without the override: anonymous → 403, undecodable bearer →
   401. Mutant killed: the auth dependency deleted from the handler.
-* ``F-I`` — the **substituted period**, and the fact that this GET can COMMIT.
-  A ``period_start`` matching no row is silently replaced by the current
-  period, and ``get_current_period`` may AUTO-CREATE one (TBD-297). Fences
-  IDEMPOTENCE — two calls, one period row — and deliberately **not** the
-  write, which would bless write-on-GET as contract.
+* ``F-I`` — the **substituted period**. A ``period_start`` matching no row is
+  silently replaced by the current period, and an org with no period gets its
+  current cycle's window without a row being written.
 * ``F-J`` — the two endpoint paths F-A … F-I never take: an **OPEN** period
   (whose ``period_end`` is floored at today — every other fixture here is
   closed) and an **OMITTED** ``period_start`` (every other test sends one).
@@ -1044,22 +1042,7 @@ async def test_fh_undecodable_bearer_is_rejected(session_factory):
     assert res.json()["detail"] == "Invalid or expired token"
 
 
-# ── F-I — the substituted period, and the write this GET performs ──────────
-#
-# ⚠ **This GET can write, and can commit.** ``resolve_spend_window`` falls back
-# to ``get_current_period`` when ``period_start`` matches no ``BillingPeriod``
-# row, and ``get_current_period`` AUTO-CREATES and ``await db.commit()``s a
-# period row for an org that has no open one (``billing_service.py``, TBD-297).
-# Measured: an org goes 0 → 1 period rows from one GET. The behaviour is
-# pre-existing — it moved verbatim out of ``compute_forecast`` — but it is
-# newly reachable on an UNGATED route by an org that has Forecast switched
-# off, so it is recorded here rather than left to be rediscovered.
-#
-# ⚠ What is fenced below is IDEMPOTENCE, deliberately, and NOT the write
-# itself. A fence asserting "a GET creates a period row" would bless
-# write-on-GET as contract and make removing it look like a regression;
-# whether this GET should write at all is filed separately. The hazard that is
-# a defect either way is DUPLICATE period creation, and that is what these pin.
+# ── F-I — the substituted period, resolved without a write ─────────────────
 
 
 @pytest.mark.asyncio
@@ -1117,26 +1100,12 @@ async def test_fi_unknown_period_start_is_substituted_not_404(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_fi_two_gets_leave_exactly_one_period_row(session_factory):
-    """F-I. An org with **no** ``BillingPeriod`` rows at all, hit TWICE.
+async def test_fi_two_gets_agree_and_write_no_period_row(session_factory):
+    """F-I. An org with **no** ``BillingPeriod`` rows at all, hit TWICE: the two
+    responses are identical and no period row exists afterwards.
 
-    Exactly ONE period row exists afterwards and the two responses are
-    identical. This pins the real hazard — a GET that manufactures a fresh
-    period on every call — without asserting that the GET creates one, which
-    would bless write-on-GET as contract.
-
-    ⚠ **Said plainly rather than left implied: this is a REGRESSION fence, and
-    a single-line mutant of ``get_current_period`` does not redden it.** The
-    idempotence is guarded in depth — the open-row re-select, the
-    ``uq_billing_period_org_start`` unique constraint, and the
-    ``IntegrityError`` arm that recovers by re-reading — so removing any ONE of
-    the three leaves the count at 1. Three were measured surviving. What DOES
-    redden it is a ``resolve_spend_window`` whose fallback inlines the period
-    creation instead of delegating to ``get_current_period``: the second call
-    then hits the unique constraint with nothing to catch it. That is the shape
-    a future "why is there a fourth copy of this SELECT" edit produces, and it
-    is the named mutant this test exists for. Do not read the green as proof
-    that idempotence is pinned from every direction.
+    Mutant killed: a ``resolve_spend_window`` that falls back to
+    ``get_current_period``, which auto-creates and commits the row.
 
     ⚠ Clock: nothing here is asserted against a calendar literal. The only
     clock sensitivity is a billing-cycle rollover landing strictly between the
@@ -1161,7 +1130,7 @@ async def test_fi_two_gets_leave_exactly_one_period_row(session_factory):
             select(func.count()).select_from(BillingPeriod)
             .where(BillingPeriod.org_id == org_id)
         )
-    assert count == 1, f"two GETs left {count} period rows"
+    assert count == 0, f"two GETs left {count} period rows"
 
 
 # ── F-J — the OPEN-period arm, and an omitted period_start ─────────────────

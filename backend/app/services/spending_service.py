@@ -50,7 +50,7 @@ from app.models.billing import BillingPeriod
 from app.models.category import Category
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import currency_service, feature_service
-from app.services.billing_service import get_current_period, period_spend_window_end
+from app.services.billing_service import period_spend_window_end, resolve_period_for_read
 from app.services.transaction_filters import (
     effective_period_date_expr,
     org_currency_filter,
@@ -86,12 +86,15 @@ async def resolve_spend_window(
     it is what keeps ``period_end`` non-null in both response contracts (§4 F5).
 
     ``today`` is a REQUIRED keyword, not an injectable with a ``None`` default.
-    Every caller has already resolved its own clock, and ``get_current_period``
-    may AUTO-CREATE the period being computed over (TBD-297): a default here
-    would let that anchor come from a second, independently-read clock, which
-    is the straddle TBD-240 D6 exists to prevent. Both consumed sites are
-    below, and there are exactly two.
+    Every caller has already resolved its own clock, and with no open period
+    ``today`` picks the cycle being computed over: a default here would let
+    that anchor come from a second, independently-read clock, which is the
+    straddle TBD-240 D6 exists to prevent. Both consumed sites are below, and
+    there are exactly two.
+
+    An unknown ``period_start`` silently falls back to the current period.
     """
+    period = None
     if period_start:
         result = await db.execute(
             select(BillingPeriod).where(
@@ -100,10 +103,9 @@ async def resolve_spend_window(
             )
         )
         period = result.scalar_one_or_none()
-        if period is None:
-            period = await get_current_period(db, org_id, today=today)
-    else:
-        period = await get_current_period(db, org_id, today=today)
+    if period is None:
+        # Read-only: the callers only compute a rollup or forecast over the window.
+        period = await resolve_period_for_read(db, org_id, None, today=today)
 
     p_start = period.start_date
 
