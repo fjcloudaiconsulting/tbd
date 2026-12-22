@@ -603,7 +603,7 @@ async def test_card_subscription_is_paid_off_every_cycle(db_session):
 
 async def test_default_window_without_an_open_period_matches_the_dashboard(db_session):
     """No open period, ``billing_cycle_day=31``, today 2027-03-05: the kernel's
-    read-only default window is exactly the period the dashboard creates."""
+    default window is exactly the period the dashboard shows."""
     org = Organization(name="Late cycle", billing_cycle_day=31)
     db_session.add(org)
     await db_session.commit()

@@ -213,6 +213,29 @@ async def resolve_open_period(
     return await resolve_period(db, org_id, period_start)
 
 
+async def resolve_period_for_read(
+    db: AsyncSession, org_id: int, period_start: datetime.date | None,
+    *, today: datetime.date,
+) -> BillingPeriod:
+    """:func:`resolve_open_period` for a read that needs a window even when no
+    period is open. READ-ONLY.
+
+    With no open row it returns what :func:`get_current_period` would: the row
+    already at the current cycle's start, else that open period UNSAVED
+    (``id`` is ``None``). Never add the result to the session.
+    """
+    period = await resolve_open_period(db, org_id, period_start)
+    if period is None:
+        cycle_day = await db.scalar(
+            select(Organization.billing_cycle_day).where(Organization.id == org_id)
+        )
+        start, _ = current_cycle_window(cycle_day or 1, today)
+        period = await _find_period_by_start(db, org_id, start)
+        if period is None:
+            period = BillingPeriod(org_id=org_id, start_date=start)
+    return period
+
+
 async def list_periods(db: AsyncSession, org_id: int) -> list[BillingPeriod]:
     result = await db.execute(
         select(BillingPeriod)
