@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 
 import AdminAuditPage from "@/app/admin/audit/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -126,7 +127,7 @@ describe("AdminAuditPage", () => {
   it("renders audit events for a superadmin", async () => {
     serve([{ path: "/api/v1/admin/audit", body: EVENT_LIST }]);
 
-    render(<AdminAuditPage />);
+    renderWithSWR(<AdminAuditPage />);
 
     await screen.findByText("org.rename");
     expect(screen.getByText("root@platform.io")).toBeInTheDocument();
@@ -145,7 +146,7 @@ describe("AdminAuditPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminAuditPage />);
+    renderWithSWR(<AdminAuditPage />);
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
@@ -168,7 +169,7 @@ describe("AdminAuditPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminAuditPage />);
+    renderWithSWR(<AdminAuditPage />);
 
     await screen.findByText("org.rename");
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");

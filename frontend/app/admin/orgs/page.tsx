@@ -10,6 +10,7 @@ import SortableHeader from "@/components/ui/SortableHeader";
 import Spinner from "@/components/ui/Spinner";
 import { pageCount } from "@/lib/hooks/use-table-state";
 import type { SortDir } from "@/lib/hooks/use-table-state";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
 import { hasPlatformPermission } from "@/lib/auth";
@@ -123,9 +124,7 @@ function AdminOrgsPageContent() {
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
   const [pageSize, setPageSize] = useState(initialPageSize);
 
-  const [data, setData] = useState<OrgListResponse | null>(null);
-  const [error, setError] = useState("");
-  const [fetching, setFetching] = useState(true);
+  const [sweepError, setSweepError] = useState("");
   const [sweepConfirmOpen, setSweepConfirmOpen] = useState(false);
   const [sweepBusy, setSweepBusy] = useState(false);
   const [sweepNotice, setSweepNotice] = useState("");
@@ -134,7 +133,7 @@ function AdminOrgsPageContent() {
     setSweepConfirmOpen(false);
     setSweepBusy(true);
     setSweepNotice("");
-    setError("");
+    setSweepError("");
     try {
       const res = await apiFetch<{ deleted_count: number }>(
         "/api/v1/admin/orgs/feature-overrides/sweep-expired",
@@ -142,7 +141,7 @@ function AdminOrgsPageContent() {
       );
       setSweepNotice(`Removed ${res.deleted_count} expired overrides.`);
     } catch (err) {
-      setError(extractErrorMessage(err, "Sweep failed"));
+      setSweepError(extractErrorMessage(err, "Sweep failed"));
     } finally {
       setSweepBusy(false);
     }
@@ -174,23 +173,24 @@ function AdminOrgsPageContent() {
     return () => clearTimeout(handle);
   }, [qInput]);
 
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "orgs.view")) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    setError("");
-    const params = new URLSearchParams({
-      limit: String(pageSize),
-      offset: String(offset),
-      sort_by: sortBy,
-      sort_dir: sortDir,
-    });
-    if (q) params.set("q", q);
-    apiFetch<OrgListResponse>(`/api/v1/admin/orgs?${params.toString()}`)
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [loading, user, q, offset, sortBy, sortDir, pageSize]);
+  const listParams = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+    sort_by: sortBy,
+    sort_dir: sortDir,
+  });
+  if (q) listParams.set("q", q);
+  const canView = !loading && !!user && hasPlatformPermission(user, "orgs.view");
+  const listPath = canView ? `/api/v1/admin/orgs?${listParams.toString()}` : null;
+  const { data, fetching, error: listError } = useAdminQuery<OrgListResponse>(listPath);
+
+  // A failed sweep stays on screen until the list moves on.
+  const [sweepErrorPath, setSweepErrorPath] = useState(listPath);
+  if (sweepErrorPath !== listPath) {
+    setSweepErrorPath(listPath);
+    setSweepError("");
+  }
+  const error = sweepError || listError;
 
   // Clamp an over-offset URL back to the last valid page once data lands.
   useEffect(() => {

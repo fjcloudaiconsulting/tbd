@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import AdminUsersPage from "@/app/admin/users/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -120,7 +121,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     // Both display names should land in the rendered rows.
     await screen.findByText("Ada Lovelace");
@@ -145,7 +146,7 @@ describe("AdminUsersPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
@@ -173,7 +174,7 @@ describe("AdminUsersPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     await screen.findByText("Ada Lovelace");
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");
@@ -187,7 +188,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     await screen.findByText("Ada Lovelace");
 
@@ -214,7 +215,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     fireEvent.click(screen.getByRole("button", { name: "owner" }));
@@ -242,7 +243,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     // Search input reflects the seeded ``q``.
     const searchInput = (await screen.findByLabelText(
@@ -269,7 +270,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     fireEvent.click(screen.getByRole("button", { name: "admin" }));
@@ -306,7 +307,7 @@ describe("AdminUsersPage", () => {
         return Promise.resolve({ ...SAMPLE_USERS, total: 200, offset: 50 } as never);
       });
 
-      render(<AdminUsersPage />);
+      renderWithSWR(<AdminUsersPage />);
 
       // First fetch carries the seeded offset.
       await waitFor(() => {
@@ -364,7 +365,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     const userCalls = apiFetchMock.mock.calls
@@ -389,7 +390,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     // Click the Username header button -> sort_by=username&sort_dir=asc.
@@ -429,7 +430,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     fireEvent.click(screen.getByRole("button", { name: /^Name \/ email/ }));
@@ -452,7 +453,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     // The other column headers are buttons; Status must be a plain th.
@@ -472,7 +473,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 80, offset: 25 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     fireEvent.click(screen.getByRole("button", { name: /^Role/ }));
@@ -498,7 +499,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     const userCalls = apiFetchMock.mock.calls
@@ -518,7 +519,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     const userCalls = apiFetchMock.mock.calls
@@ -536,7 +537,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 200, offset: 25 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     const select = screen.getByLabelText(/per page/i) as HTMLSelectElement;
@@ -563,7 +564,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 80 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     fireEvent.click(screen.getByRole("button", { name: /next page/i }));
@@ -592,7 +593,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 80 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     await waitFor(() => {
       const userCalls = apiFetchMock.mock.calls
@@ -616,7 +617,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 200, offset: 50 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     await waitFor(() => {
       const userCalls = apiFetchMock.mock.calls
@@ -643,7 +644,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve(SAMPLE_USERS as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     const ALLOWED = ["email", "username", "org_name", "role", "created_at"];
@@ -683,7 +684,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 80, offset: 25 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     // Pagination must be rendered because total(80) > pageSize(25).
@@ -704,7 +705,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ ...SAMPLE_USERS, total: 2 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
     await screen.findByText("Ada Lovelace");
 
     // The clamp effect corrects offset to 0, triggering a re-fetch.
@@ -768,7 +769,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ items: [], total: 30, limit: 25, offset: 9975 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     // After the clamp fires, the last-page row should be visible.
     await screen.findByText("Zara Zeta", {}, { timeout: 3000 });
@@ -794,7 +795,7 @@ describe("AdminUsersPage", () => {
       return Promise.resolve({ items: [], total: 0, limit: 25, offset: 0 } as never);
     });
 
-    render(<AdminUsersPage />);
+    renderWithSWR(<AdminUsersPage />);
 
     // Wait for the page to settle; the "no users" message should appear.
     await screen.findByText(/no users match/i, {}, { timeout: 3000 });
