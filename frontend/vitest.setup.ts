@@ -50,11 +50,11 @@ beforeEach(() => {
 // the real module before their own ``vi.mock`` declaration.
 //
 // Architect-locked decision (PR #340 review, 2026-05-22): the global
-// stub is at the *component* layer rather than the route table layer
-// because there is no shared route-table helper today, and adding one
-// would touch every page test. A no-op stub keeps the AppShell test
-// surface honest without forcing each test to re-declare an
-// announcement fixture.
+// stub is at the *component* layer rather than the route table layer.
+// A shared route table now exists (tests/utils/serve-api.ts), so this
+// stays a deliberate choice: a no-op stub keeps the AppShell test
+// surface honest without forcing every page test to declare an
+// announcement fixture it never exercises.
 vi.mock("@/components/announcements/AnnouncementBar", () => ({
   __esModule: true,
   default: () => null,
