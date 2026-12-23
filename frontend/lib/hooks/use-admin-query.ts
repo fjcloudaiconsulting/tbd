@@ -10,21 +10,25 @@
  * offset against `data.total`, and SWR hands out a cached response before it
  * revalidates: a total from an earlier visit would send the user back from a
  * page that exists by now. SWR tells functions in a key apart by identity, so
- * the memoized loader is what makes the key new.
+ * the loader is what makes the key new. The key is state, not a memo: React may
+ * drop a memo, and that would refetch.
  *
  * `data` keeps the previous response while the next one loads. `fetching` is
  * true during every request, reloads included, and `error` is empty meanwhile.
  */
-import { useMemo } from "react";
+import { useState } from "react";
 import useSWR from "swr";
 
 import { apiFetch, extractErrorMessage } from "@/lib/api";
 
+function newKey<T>(path: string | null) {
+  return path === null ? null : ([path, () => apiFetch<T>(path)] as const);
+}
+
 export function useAdminQuery<T>(path: string | null) {
-  const key = useMemo(
-    () => (path === null ? null : ([path, () => apiFetch<T>(path)] as const)),
-    [path],
-  );
+  const [key, setKey] = useState(() => newKey<T>(path));
+  if ((key?.[0] ?? null) !== path) setKey(newKey<T>(path));
+
   const { data, error, isValidating, mutate } = useSWR(key, ([, load]) => load(), {
     keepPreviousData: true,
     revalidateOnFocus: false,
