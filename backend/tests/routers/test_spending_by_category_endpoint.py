@@ -1143,7 +1143,7 @@ async def test_fi_two_gets_agree_and_write_no_period_row(session_factory):
 # period, so the path the product actually uses was the untested one, and
 # ``SpendingByCategoryResponse``'s claim that ``period_end`` "for an open
 # period is floored at today" was unfenced on this route. Likewise every test
-# above sends ``?period_start=``, so the ``None`` → ``get_current_period``
+# above sends ``?period_start=``, so the ``None`` → ``resolve_period_for_read``
 # branch was never taken from the wire.
 #
 # ⚠ Dates below are anchored to ``date.today()``, never to calendar literals
@@ -1241,7 +1241,7 @@ async def test_fj_omitted_period_start_resolves_the_current_period(
     session_factory,
 ):
     """F-J, second half. ``GET`` with **no** ``period_start`` at all — the
-    ``None`` → ``get_current_period`` branch, which every test above skips
+    ``None`` → ``resolve_period_for_read`` branch, which every test above skips
     because every one of them sends ``?period_start=``.
 
     The org holds a CLOSED period 70..41 days ago carrying 555.00 and an OPEN
@@ -1249,7 +1249,7 @@ async def test_fj_omitted_period_start_resolves_the_current_period(
     must be the OPEN one: ``period_start`` 10 days ago, 42.00, and no trace of
     the 555.00 anywhere in the payload.
 
-    Mutant killed: ``get_current_period``'s open-row select flipped to
+    Mutant killed: ``billing_service._open_periods``'s select flipped to
     ``BillingPeriod.end_date.is_not(None)``. Under it the omitted argument
     resolves to the CLOSED period and the dashboard's default view reports
     two-month-old spend as "this period".
