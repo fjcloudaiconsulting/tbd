@@ -2,7 +2,8 @@
  * TBD-485. The `networth` source honours `sort`, and the widget factory seeds
  * one for spending charts. Switching a widget to Net worth keeps that seed and
  * lands on `month`, so sending it would redraw every such chart, saved ones
- * included: bars in value order, lines cut to their oldest periods.
+ * included: bars in value order, lines cut to their oldest periods, another
+ * currency in a sparkline's headline. With no dimension it could be a 422.
  */
 import { emptyWidget } from "@/components/reports/widgetKit";
 import { buildQueryAst, buildSeriesQueryAst } from "@/lib/reports/useReportQuery";
@@ -55,17 +56,14 @@ describe("the sort sent for net worth (TBD-485)", () => {
       [["day"]],
       [["month", "currency"]],
       [["currency", "month"]],
-    ])("omits the seeded sort over %j", (dimensions) => {
+      [["currency"]],
+      [[]],
+    ])("omits the seeded sort for dimensions %j", (dimensions) => {
       const { widget } = moved(type, "networth", dimensions);
       expect(sentSorts(widget)).toEqual([undefined, undefined]);
     });
 
-    it("keeps the seeded sort by currency, where there is no time axis", () => {
-      const { widget, sort } = moved(type, "networth", ["currency"]);
-      expect(sentSorts(widget)).toEqual([sort, sort]);
-    });
-
-    it("keeps the seeded sort over time on another source", () => {
+    it("keeps the seeded sort on another source", () => {
       const { widget, sort } = moved(type, "transactions", ["month"]);
       expect(sentSorts(widget)).toEqual([sort, sort]);
     });

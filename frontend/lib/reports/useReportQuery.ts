@@ -11,7 +11,7 @@ import useSWR from "swr";
 import { useMemo } from "react";
 
 import { runQuery } from "./api";
-import { astLimitForBarFamily, isTimeDimension } from "./breakdown";
+import { astLimitForBarFamily } from "./breakdown";
 import { localDay, todayIso } from "./date-presets";
 import {
   resolveFilters,
@@ -379,18 +379,18 @@ export function useComparisonQuery(
 /**
  * The sort a widget puts on the wire.
  *
- * Net worth over time goes out UNSORTED. The editor has no sort control, so
- * `config.sort` is only what the widget factory seeded for another source, and
- * the server honours it: value-desc would redraw a month axis in value order,
- * and dimension-asc would keep the oldest periods instead of the latest. With
- * no sort the series is chronological and the limit keeps the most recent end.
+ * Net worth always goes out UNSORTED, whatever its dimensions. The editor has
+ * no sort control, so `config.sort` is only what the widget factory seeded for
+ * another source, and the server honours it: value-desc would redraw a month
+ * axis in value order, dimension-asc would keep the oldest periods or change a
+ * by-currency sparkline's headline, and with no dimension it is a 422. Without
+ * a sort the server keeps a series chronological and its most recent end, and
+ * ranks currencies by value.
  */
 function wireSort(widget: Widget): SortSpec | undefined {
   if (!("sort" in widget.config)) return undefined;
-  const { dataset, dimensions, sort } = widget.config;
-  return dataset === "networth" && dimensions?.some(isTimeDimension)
-    ? undefined
-    : sort;
+  const { dataset, sort } = widget.config;
+  return dataset === "networth" ? undefined : sort;
 }
 
 /**
