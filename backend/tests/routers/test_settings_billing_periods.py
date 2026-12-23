@@ -217,8 +217,14 @@ async def _roster(factory, org_id) -> list[tuple]:
     return [(p.id, p.start_date, p.end_date) for p in await _periods(factory, org_id)]
 
 
-def _freeze_today(monkeypatch, frozen: datetime.date) -> None:
+def _freeze_today(
+    monkeypatch, frozen: datetime.date, *, later: datetime.date | None = None
+) -> None:
     """Pin ``datetime.date.today()`` for the router and the billing service.
+
+    With ``later``, the first read returns ``frozen`` and every read after it
+    returns ``later``: a request that straddles midnight. The two modules
+    share the one sequence.
 
     Load-bearing for the seed-shape case: the branch that used to orphan a
     day is ``today.day < 25``, and the real wall clock spends most of the
@@ -230,10 +236,13 @@ def _freeze_today(monkeypatch, frozen: datetime.date) -> None:
     is scoped to the two modules under test.
     """
 
+    reads = iter([frozen])
+    after_first = frozen if later is None else later
+
     class _Date(datetime.date):
         @classmethod
         def today(cls) -> datetime.date:
-            return frozen
+            return next(reads, after_first)
 
     shim = types.SimpleNamespace(
         date=_Date,
@@ -597,7 +606,7 @@ async def test_close_period_audits_non_validation_failures(session_factory, erro
     period_id = await _add_period(session_factory, ids["org"], start)
     client = TestClient(_make_app(session_factory, ids["owner"]))
 
-    async def _boom(db, org_id, close_date=None):
+    async def _boom(db, org_id, close_date=None, *, today=None):
         raise error
 
     with mock.patch.object(billing_service, "close_period", _boom):
@@ -675,9 +684,7 @@ async def test_close_period_rejects_non_admin(session_factory):
 # occupying `uq_budget_org_cat_period`.
 #
 # Test 17 is `test_close_period_audits_non_validation_failures` above: its
-# `_boom(db, org_id, close_date=None)` monkeypatch still matches because D2
-# made `today` KEYWORD-ONLY and the router call site deliberately does not pass
-# it.
+# `_boom` monkeypatch must accept the keyword-only `today` the router passes.
 
 
 async def _lapsed_roster(factory) -> dict:
@@ -827,6 +834,33 @@ async def test_unclamped_close_audits_a_null_requested_date(
     rows = await _audit_rows(session_factory, "org.billing_period.closed")
     assert rows[0].detail["requested_close_date"] is None
     assert rows[0].detail["close_date"] == "2026-07-27"
+
+
+@pytest.mark.asyncio
+async def test_close_with_no_open_period_uses_one_clock_read(
+    session_factory, monkeypatch
+):
+    """TBD-845: the auto-created anchor and the close share one date.
+
+    The org has no open period, so the handler creates one and then closes
+    it. Midnight passes after the first clock read, onto the cycle day (15).
+    From the first read alone, the anchor is 02-15 and the close is
+    "yesterday", 03-13. A second read would move the close to 03-14, or the
+    anchor to 03-15, which rejects the close with a 400.
+    """
+    _freeze_today(
+        monkeypatch, datetime.date(2026, 3, 14), later=datetime.date(2026, 3, 15)
+    )
+    ids = await _seed(session_factory, cycle_day=15)
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    resp = client.post("/api/v1/settings/billing-period/close")
+
+    assert resp.status_code == 200, resp.text
+    assert [(p.start_date, p.end_date) for p in await _periods(session_factory, ids["org"])] == [
+        (datetime.date(2026, 2, 15), datetime.date(2026, 3, 13)),
+        (datetime.date(2026, 3, 14), None),
+    ]
 
 
 # ── PUT /billing-cycle ────────────────────────────────────────────────────
