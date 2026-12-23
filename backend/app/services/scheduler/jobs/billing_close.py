@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.notification import NotificationCategory
 from app.models.user import Organization
 from app.services import billing_service
-from app.services.notification_service import dispatch_notification_to_org_members
+from app.services.notification_service import DeferredEmail, dispatch_notification_to_org_members
 from app.services.notification_templates import scheduler_billing_closed
 from app.services.scheduler import org_settings
 from app.services.scheduler.audit import record_run
@@ -166,10 +166,12 @@ class BillingCloseJob:
         }
         audit_id = await record_run(job_type=self.job_type, outcome="success", org=org, detail=counts)
         title, body, link = scheduler_billing_closed(new_period_start=new_period.start_date)
+        emails: list[DeferredEmail] = []
         await dispatch_notification_to_org_members(
             db, org_id=org.id, category=NotificationCategory.ORG_ACTIVITY,
             event_type=f"scheduler.{self.job_type}.success",
             title=title, body=body, link_url=link, audit_event_id=audit_id,
+            defer_email_to=emails,
         )
         await db.commit()
-        return JobResult.ok(counts)
+        return JobResult.ok(counts, emails=emails)
