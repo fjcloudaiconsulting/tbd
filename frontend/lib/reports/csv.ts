@@ -1,11 +1,12 @@
 /**
  * Client-side CSV export for Reports v2 widgets.
  *
- * Each widget already holds the exact rows it rendered (from
+ * Each widget already holds the rows it rendered (from
  * ``useReportQuery`` / ``useSeriesQueries`` merged client-side). Rather
  * than round-trip a new backend endpoint, a widget builds a small
  * ``{ headers, rows }`` export dataset from that in-memory data and
- * hands it to ``downloadCsv`` to trigger a browser download.
+ * hands it to ``downloadCsv`` to trigger a browser download. A capped
+ * break-down exports more than it draws: every primary that came back.
  */
 
 /** A field value in a CSV cell. ``null``/``undefined`` render empty. */
