@@ -22,6 +22,8 @@ Load-bearing choices:
   * The ``date`` filter is a display WINDOW, not a row filter: the upper bound
     is the reconstruction cutoff; the lower bound only slices output periods
     (the running total entering the first visible period carries full history).
+  * ``sort`` is honoured as on every other source. WITHOUT one, a time series
+    is chronological and the limit keeps its most recent rows.
 """
 from __future__ import annotations
 
@@ -48,6 +50,10 @@ from app.schemas.reports_query import (
     FilterField,
     FilterOp,
     ReportsQuery,
+    SortBy,
+    SortDir,
+    SortSpec,
+    resolve_truncated_end,
 )
 from app.services.reports_query_service import QUERY_TIMEOUT_MS
 from app.services.transaction_filters import (
@@ -146,6 +152,13 @@ class NetWorthSource:
 
     def validate(self, query: ReportsQuery) -> None:
         validate_against_catalog(self, query)
+        # Checked here, not in build_rows: only validate() maps to a 422.
+        if (
+            query.sort is not None
+            and query.sort.by is SortBy.DIMENSION
+            and not query.dimensions
+        ):
+            raise ValueError("sort.by='dimension' requires at least one dimension")
 
     async def build_rows(
         self, db: AsyncSession, org_id: int, query: ReportsQuery
@@ -259,7 +272,6 @@ class NetWorthSource:
                     if lo_key is not None and per < lo_key:
                         continue  # accumulate history, but slice it out of output
                     rows.append({key_name: per, "currency": cur, "value": float(running)})
-            rows.sort(key=lambda d: (d[key_name], d["currency"]))
         else:
             totals: dict[str, Decimal] = defaultdict(Decimal)
             for r in list(open_rows) + list(delta_rows):
@@ -270,7 +282,29 @@ class NetWorthSource:
                 {"currency": cur, "value": float(totals[cur])}
                 for cur in sorted(totals)
             ]
-            rows.sort(key=lambda d: (-d["value"], d["currency"]))
+
+        # Order, then truncate, and report the end from the ordering that ran.
+        # The rows arrive by currency and every sort below is stable, so ties
+        # stay in currency order whichever way the sort runs.
+        sort = query.sort
+        limit = min(query.limit, MAX_LIMIT)
+        truncated = len(rows) > limit
+        if sort is None and time_dim is not None:
+            # A series nobody asked to order reads chronologically and keeps
+            # its most recent TAIL: "today" is the end a net-worth chart needs.
+            rows.sort(key=lambda d: d[_TIME_KEY[time_dim]])
+            rows = rows[-limit:]
+            dropped_end = TruncatedEnd.OLDEST
+        else:
+            # Same contract as every other source: value-desc by default, a
+            # dimension sort uses the FIRST dimension, the limit keeps the head.
+            effective = sort or SortSpec()
+            sort_key = (
+                "value" if effective.by is SortBy.VALUE else query.dimensions[0].value
+            )
+            rows.sort(key=lambda d: d[sort_key], reverse=effective.dir is SortDir.DESC)
+            rows = rows[:limit]
+            dropped_end = resolve_truncated_end(effective, query.dimensions)
 
         multi_currency = len(currencies_seen) > 1
         # Drop the currency key when it wasn't requested AND the org is
@@ -280,35 +314,10 @@ class NetWorthSource:
             for r in rows:
                 r.pop("currency", None)
 
-        # Truncate to the limit. A time series is sorted period-ASCENDING, so
-        # keep the most-recent TAIL (the "today" end users want on a net-worth
-        # chart), not the oldest head. The no-dimension / by-currency path is
-        # value-desc, so its head is the right keep. truncated reflects whether
-        # anything was actually dropped (measured pre-slice).
-        limit = min(query.limit, MAX_LIMIT)
-        total = len(rows)
-        rows = rows[-limit:] if time_dim is not None else rows[:limit]
-
-        truncated = total > limit
         meta: dict = {
             "row_count": len(rows),
             "truncated": truncated,
-            # ⚠ Read off the BRANCH THIS CALL TOOK, not from a table and not
-            # from ``query.sort`` — this source ignores ``sort`` entirely and
-            # imposes its own ordering. A time series tail-keeps, so the
-            # OLDEST periods went; the by-currency branch is value-desc, so
-            # the lowest-ranked went. That per-branch split inside ONE dataset
-            # is what a client-side ``(dataset, dimensions)`` map could not
-            # represent (TBD-484).
-            "truncated_end": (
-                None
-                if not truncated
-                else (
-                    TruncatedEnd.OLDEST
-                    if time_dim is not None
-                    else TruncatedEnd.LOWEST_RANKED
-                )
-            ),
+            "truncated_end": dropped_end if truncated else None,
             "query_ms": int((time.perf_counter() - started) * 1000),
         }
         if not currency_requested and multi_currency:
