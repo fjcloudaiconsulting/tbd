@@ -1,10 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRouter } from "next/navigation";
 
 import AdminSubscriptionsPage from "@/app/admin/subscriptions/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("next/navigation", () => ({
   useRouter: vi.fn(),
@@ -146,7 +147,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
     expect(screen.queryByTestId("app-shell")).not.toBeInTheDocument();
@@ -160,7 +161,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
     expect(vi.mocked(apiFetch)).not.toHaveBeenCalled();
@@ -173,7 +174,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     expect(await screen.findByText("Subscriptions")).toBeInTheDocument();
     // KPI tiles render counts. Use findAllByText since the badge labels
@@ -199,7 +200,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     expect(await screen.findByText("Acme Corp")).toBeInTheDocument();
     expect(screen.getByText("Globex")).toBeInTheDocument();
@@ -215,7 +216,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     await screen.findByText("Acme Corp");
     vi.mocked(apiFetch).mockClear();
@@ -238,7 +239,7 @@ describe("/admin/subscriptions list page", () => {
       list: { items: [], total: 0, limit: 50, offset: 0 },
     });
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     expect(
       await screen.findByText(/No subscriptions match the current filters/i),
@@ -252,7 +253,7 @@ describe("/admin/subscriptions list page", () => {
     } as never);
     setupApiFetchStubs({});
 
-    render(<AdminSubscriptionsPage />);
+    renderWithSWR(<AdminSubscriptionsPage />);
 
     const search = await screen.findByRole("searchbox", {
       name: /search subscriptions/i,

@@ -9,6 +9,7 @@ import SortableHeader from "@/components/ui/SortableHeader";
 import Spinner from "@/components/ui/Spinner";
 import { pageCount } from "@/lib/hooks/use-table-state";
 import type { SortDir } from "@/lib/hooks/use-table-state";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
 import { hasPlatformPermission } from "@/lib/auth";
@@ -290,12 +291,9 @@ function AdminRolesPageContent() {
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
   const [pageSize, setPageSize] = useState(initialPageSize);
 
-  const [data, setData] = useState<RoleListResponse | null>(null);
   const [catalog, setCatalog] = useState<PermissionCatalogResponse | null>(null);
-  const [error, setError] = useState("");
-  const [fetching, setFetching] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-  const [reloadCounter, setReloadCounter] = useState(0);
 
   useEffect(() => {
     if (loading) return;
@@ -314,30 +312,29 @@ function AdminRolesPageContent() {
     if (loading || !user || !hasPlatformPermission(user, "roles.manage")) return;
     apiFetch<PermissionCatalogResponse>("/api/v1/admin/permissions")
       .then((perms) => setCatalog(perms))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")));
+      .catch((err) => setCatalogError(extractErrorMessage(err, "Failed to load")));
   }, [loading, user]);
 
-  // Fetch a page of roles whenever sort / offset / pageSize changes (or a
-  // create reloads the list). Only sends sort_by/sort_dir when a column is
-  // active, so the default order stays the backend's frozen-first ordering.
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "roles.manage")) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    setError("");
-    const params = new URLSearchParams({
-      limit: String(pageSize),
-      offset: String(offset),
-    });
-    if (sortBy) {
-      params.set("sort_by", sortBy);
-      params.set("sort_dir", sortDir);
-    }
-    apiFetch<RoleListResponse>(`/api/v1/admin/roles?${params.toString()}`)
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [loading, user, offset, sortBy, sortDir, pageSize, reloadCounter]);
+  // Only sends sort_by/sort_dir when a column is active, so the default order
+  // stays the backend's frozen-first ordering.
+  const listParams = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+  });
+  if (sortBy) {
+    listParams.set("sort_by", sortBy);
+    listParams.set("sort_dir", sortDir);
+  }
+  const canManage = !loading && !!user && hasPlatformPermission(user, "roles.manage");
+  const {
+    data,
+    fetching,
+    error: listError,
+    reload,
+  } = useAdminQuery<RoleListResponse>(
+    canManage ? `/api/v1/admin/roles?${listParams.toString()}` : null,
+  );
+  const error = listError || catalogError;
 
   // Clamp an over-offset URL back to the last valid page once data lands.
   useEffect(() => {
@@ -544,7 +541,7 @@ function AdminRolesPageContent() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            setReloadCounter((n) => n + 1);
+            void reload();
           }}
         />
       )}

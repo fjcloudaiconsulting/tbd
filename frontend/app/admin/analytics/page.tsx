@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
 import Spinner from "@/components/ui/Spinner";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { apiFetch, extractErrorMessage } from "@/lib/api";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { hasPlatformPermission } from "@/lib/auth";
 import type { AnalyticsResponse, DailyCount } from "@/lib/types";
 import {
@@ -112,9 +112,6 @@ function MetricRow({ label, total, avg, series }: MetricRowProps) {
 export default function AdminAnalyticsPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
-  const [data, setData] = useState<AnalyticsResponse | null>(null);
-  const [error, setError] = useState("");
-  const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
     if (loading) return;
@@ -127,17 +124,10 @@ export default function AdminAnalyticsPage() {
     }
   }, [loading, user, router]);
 
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "analytics.view")) {
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    apiFetch<AnalyticsResponse>("/api/v1/admin/analytics?days=30")
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [loading, user]);
+  const canView = !loading && !!user && hasPlatformPermission(user, "analytics.view");
+  const { data, fetching, error } = useAdminQuery<AnalyticsResponse>(
+    canView ? "/api/v1/admin/analytics?days=30" : null,
+  );
 
   if (loading || !user || !hasPlatformPermission(user, "analytics.view")) {
     return (

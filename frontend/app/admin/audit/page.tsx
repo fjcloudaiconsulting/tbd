@@ -8,8 +8,8 @@ import SortableHeader from "@/components/ui/SortableHeader";
 import Spinner from "@/components/ui/Spinner";
 import { pageCount } from "@/lib/hooks/use-table-state";
 import type { SortDir } from "@/lib/hooks/use-table-state";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { apiFetch, extractErrorMessage } from "@/lib/api";
 import { hasPlatformPermission } from "@/lib/auth";
 import type { AuditEvent, AuditEventListResponse } from "@/lib/types";
 import {
@@ -98,8 +98,6 @@ function AdminAuditPageContent() {
     return raw === "asc" || raw === "desc" ? raw : DEFAULT_SORT_DIR;
   })();
 
-  const [data, setData] = useState<AuditEventListResponse | null>(null);
-  const [error, setError] = useState("");
   const [eventTypeInput, setEventTypeInput] = useState("");
   const [outcomeInput, setOutcomeInput] = useState("");
   const [targetOrgInput, setTargetOrgInput] = useState("");
@@ -107,7 +105,6 @@ function AdminAuditPageContent() {
   const [sortBy, setSortBy] = useState<SortField>(initialSortBy);
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
   const [pageSize, setPageSize] = useState(initialPageSize);
-  const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
     if (loading) return;
@@ -120,39 +117,22 @@ function AdminAuditPageContent() {
     }
   }, [loading, user, router]);
 
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "audit.view")) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    const params = new URLSearchParams({
-      limit: String(pageSize),
-      offset: String(offset),
-      sort_by: sortBy,
-      sort_dir: sortDir,
-    });
-    if (eventTypeInput.trim()) params.set("event_type", eventTypeInput.trim());
-    if (outcomeInput) params.set("outcome", outcomeInput);
-    const targetOrg = targetOrgInput.trim();
-    if (targetOrg && /^[1-9][0-9]*$/.test(targetOrg)) {
-      params.set("target_org_id", targetOrg);
-    }
-    apiFetch<AuditEventListResponse>(
-      `/api/v1/admin/audit?${params.toString()}`,
-    )
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [
-    loading,
-    user,
-    eventTypeInput,
-    outcomeInput,
-    targetOrgInput,
-    offset,
-    sortBy,
-    sortDir,
-    pageSize,
-  ]);
+  const listParams = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+    sort_by: sortBy,
+    sort_dir: sortDir,
+  });
+  if (eventTypeInput.trim()) listParams.set("event_type", eventTypeInput.trim());
+  if (outcomeInput) listParams.set("outcome", outcomeInput);
+  const targetOrg = targetOrgInput.trim();
+  if (targetOrg && /^[1-9][0-9]*$/.test(targetOrg)) {
+    listParams.set("target_org_id", targetOrg);
+  }
+  const canView = !loading && !!user && hasPlatformPermission(user, "audit.view");
+  const { data, fetching, error } = useAdminQuery<AuditEventListResponse>(
+    canView ? `/api/v1/admin/audit?${listParams.toString()}` : null,
+  );
 
   // Clamp an over-offset URL back to the last valid page once data lands.
   useEffect(() => {

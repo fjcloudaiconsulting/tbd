@@ -12,8 +12,9 @@ import SortableHeader from "@/components/ui/SortableHeader";
 import Spinner from "@/components/ui/Spinner";
 import { pageCount } from "@/lib/hooks/use-table-state";
 import type { SortDir } from "@/lib/hooks/use-table-state";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { apiFetch, extractErrorMessage } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { hasPlatformPermission } from "@/lib/auth";
 import {
   badgeBase,
@@ -237,9 +238,7 @@ function AdminSubscriptionsPageContent() {
     return raw === "asc" || raw === "desc" ? raw : DEFAULT_SORT_DIR;
   })();
 
-  const [data, setData] = useState<AdminSubscriptionListResponse | null>(null);
   const [kpis, setKpis] = useState<AdminSubscriptionKPIs | null>(null);
-  const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] =
     useState<SubscriptionStatus | null>(null);
@@ -248,7 +247,6 @@ function AdminSubscriptionsPageContent() {
   const [sortBy, setSortBy] = useState<SortField>(initialSortBy);
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
   const [pageSize, setPageSize] = useState(initialPageSize);
-  const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
     if (loading) return;
@@ -276,28 +274,20 @@ function AdminSubscriptionsPageContent() {
       });
   }, [loading, user]);
 
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "subscriptions.view")) {
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    const params = new URLSearchParams({
-      limit: String(pageSize),
-      offset: String(offset),
-      sort_by: sortBy,
-      sort_dir: sortDir,
-    });
-    if (q.trim()) params.set("q", q.trim());
-    if (statusFilter) params.set("status", statusFilter);
-    if (planFilter) params.set("plan", planFilter);
-    apiFetch<AdminSubscriptionListResponse>(
-      `/api/v1/admin/subscriptions?${params.toString()}`,
-    )
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [loading, user, q, statusFilter, planFilter, offset, sortBy, sortDir, pageSize]);
+  const listParams = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+    sort_by: sortBy,
+    sort_dir: sortDir,
+  });
+  if (q.trim()) listParams.set("q", q.trim());
+  if (statusFilter) listParams.set("status", statusFilter);
+  if (planFilter) listParams.set("plan", planFilter);
+  const canView =
+    !loading && !!user && hasPlatformPermission(user, "subscriptions.view");
+  const { data, fetching, error } = useAdminQuery<AdminSubscriptionListResponse>(
+    canView ? `/api/v1/admin/subscriptions?${listParams.toString()}` : null,
+  );
 
   // Clamp an over-offset URL back to the last valid page once data lands.
   useEffect(() => {
