@@ -566,6 +566,11 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     expect(screen.queryByTestId("transactions-bulk-delete-result")).toBeNull();
   });
 
+  // TBD-541: legitimate headroom. The time is spread over real render and query
+  // work, not one slow wait. Under load (vitest pinned to one core shared with
+  // 3 busy loops) this test measured 2288-4951ms over 8 runs; with 5 busy
+  // loops 6060-8702ms over 8 runs. 20_000 matches
+  // transactions-server-pagination.test.tsx.
   it("both banners survive the page clamp when a bulk delete empties the last page", async () => {
     // 30 rows at 25 per page, user on page 2, deletes its 5 rows. The reload
     // shrinks total to 25, the clamp moves the page back to 1, and that page
@@ -615,11 +620,9 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     fireEvent.click(await screen.findByRole("button", { name: /^Delete selected$/ }));
     confirmBulkDelete(await screen.findByRole("dialog"));
 
-    // One predicate for the clamp's own reload of page 1 AND both banners.
-    // Three sequential waits here (call made, rows back, banner text) each
-    // restarted the findBy poll window, and the clamp's reload empties the
-    // table for a frame before page 1 returns. Row 1's checkbox (the clamped
-    // page) plus both sentences is the settle point of the sequence.
+    // Wait for the clamp's reload of page 1: the offset=0 list call after the
+    // bulk delete, page 1's row 1 checkbox back, and both banner sentences
+    // still on screen.
     const region = screen.getByTestId("transactions-live-region");
     await waitFor(() => {
       const calls = apiFetchMock.mock.calls.map(([u]) => u as string);
@@ -639,7 +642,7 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
       target: { value: "bakery" },
     });
     await waitFor(() => expect(region.textContent).toBe(""));
-  });
+  }, 20_000);
 
   it("a failed batch edit after a partial bulk delete does not leave the caution on screen", async () => {
     // Kills a write handler that clears `error` but not the delete banners:
