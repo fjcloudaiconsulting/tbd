@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from itertools import permutations
 
 import pytest
 import pytest_asyncio
@@ -650,7 +651,7 @@ async def test_credit_utilization_complete_result_has_no_truncated_end(db_sessio
     assert meta["truncated_end"] is None
 
 
-# ─── networth (ignores sort; reports from the branch it took) ───────
+# ─── networth (unsorted: its default depends on the branch) ─────────
 
 
 async def _seed_networth_currencies(db, n_currencies: int) -> int:
@@ -673,9 +674,9 @@ async def _seed_networth_currencies(db, n_currencies: int) -> int:
 @pytest.mark.asyncio
 async def test_networth_time_series_drops_the_oldest(db_session):
     """⚠ The branch a source-keyed client map got wrong first. With a time
-    dimension this source TAIL-keeps (``rows[-limit:]``) — it keeps the most
-    recent periods and drops the OLDEST, the opposite end from every ranking
-    source."""
+    dimension and no ``sort`` this source TAIL-keeps (``rows[-limit:]``) — it
+    keeps the most recent periods and drops the OLDEST, the opposite end from
+    every ranking source."""
     org_id = await _seed_networth_months(db_session, LIMIT + 1)
     src = registry.get_source("networth")
     rows, meta = await src.build_rows(db_session, org_id, _networth_ast())
@@ -709,6 +710,150 @@ async def test_networth_complete_result_has_no_truncated_end(db_session):
     _rows, meta = await src.build_rows(db_session, org_id, _networth_ast())
     assert meta["truncated"] is False
     assert meta["truncated_end"] is None
+
+
+# ─── networth: every published shape × every sort (TBD-485) ─────────
+#
+# The end is OBSERVED here, never looked up: the same query runs once whole
+# and once truncated, and the difference is what the limit really dropped.
+# Shapes come from the source's own catalog, so a dimension added there is
+# covered without editing this file.
+
+_NETWORTH_TIME_KEYS = {"month", "week", "day"}
+_NETWORTH_KEYS = [d.key for d in registry.get_source("networth").dimensions()]
+_NETWORTH_SHAPES = [
+    shape for size in (0, 1, 2) for shape in permutations(_NETWORTH_KEYS, size)
+]
+_ALL_SORTS = [None] + [_sorted(by, d) for by in SortBy for d in SortDir]
+_NETWORTH_CASES = [
+    pytest.param(
+        shape, sort,
+        id=f"{'+'.join(shape) or 'none'}-"
+        + (f"{sort.by.value}-{sort.dir.value}" if sort else "unsorted"),
+    )
+    for shape in _NETWORTH_SHAPES
+    for sort in _ALL_SORTS
+    # Refused by validate(), see test_networth_source.py.
+    if shape or sort is None or sort.by is SortBy.VALUE
+]
+
+
+async def _seed_networth_grid(db) -> int:
+    """Four currencies over four months, every value distinct.
+
+    The values rise and fall, so chronology, currency name and rank are three
+    different orderings and no truncation matches two ends at once.
+    """
+    org, at = await _org(db)
+    cat = Category(org_id=org.id, name="Misc", type=CategoryType.EXPENSE)
+    db.add(cat)
+    await db.flush()
+    for currency, opening in (("CHF", 400), ("EUR", 200), ("GBP", 300), ("USD", 100)):
+        acct = Account(
+            org_id=org.id, name=currency, account_type_id=at.id,
+            balance=Decimal(opening), currency=currency, is_active=True,
+            opening_balance=Decimal(opening), opening_balance_date=date(2026, 1, 5),
+        )
+        db.add(acct)
+        await db.flush()
+        for month, delta in ((2, 500), (3, -850), (4, 400)):
+            day = date(2026, month, 10)
+            db.add(
+                Transaction(
+                    org_id=org.id, account_id=acct.id, category_id=cat.id,
+                    description="row", amount=Decimal(abs(delta)),
+                    type=TransactionType.INCOME if delta > 0 else TransactionType.EXPENSE,
+                    status=TransactionStatus.SETTLED, date=day, settled_date=day,
+                )
+            )
+    await db.flush()
+    return org.id
+
+
+def _observed_ends(kept: list[dict], dropped: list[dict], period_key: str | None) -> set[str]:
+    """Every end the dropped rows really sit at, relative to the kept ones."""
+    ends = set()
+    for key, low, high in (
+        ("value", "lowest-ranked", "highest-ranked"),
+        (period_key, "oldest", "newest"),
+    ):
+        if key is None:
+            continue
+        gone, here = [r[key] for r in dropped], [r[key] for r in kept]
+        if max(gone) <= min(here):
+            ends.add(low)
+        if min(gone) >= max(here):
+            ends.add(high)
+    return ends
+
+
+async def _networth_whole_and_truncated(db, shape, sort):
+    org_id = await _seed_networth_grid(db)
+    src = registry.get_source("networth")
+
+    async def run(limit):
+        q = ReportsQuery(
+            dataset=Dataset.NETWORTH,
+            measure=Measure(agg=Aggregation.SUM, field=MeasureField.NET_WORTH),
+            dimensions=[Dimension(k) for k in shape],
+            sort=sort,
+            limit=limit,
+        )
+        src.validate(q)
+        return await src.build_rows(db, org_id, q)
+
+    return await run(100), await run(2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape,sort", _NETWORTH_CASES)
+async def test_networth_reported_end_is_the_end_it_dropped(db_session, shape, sort):
+    """Kills any branch that truncates one way and reports another, including
+    one added later. ``None`` must also be earned: it is only right when the
+    dropped rows sit at no reader-facing end."""
+    (whole, whole_meta), (kept, meta) = await _networth_whole_and_truncated(
+        db_session, shape, sort
+    )
+    assert whole_meta["truncated"] is False
+    assert whole_meta["truncated_end"] is None
+    assert meta["truncated"] is True
+    assert len(kept) == 2 < len(whole)
+
+    dropped = [r for r in whole if r not in kept]
+    assert len(dropped) == len(whole) - len(kept)
+    period_key = next((k for k in shape if k in _NETWORTH_TIME_KEYS), None)
+
+    end = meta["truncated_end"]
+    assert _observed_ends(kept, dropped, period_key) == ({end.value} if end else set())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape,sort", [c for c in _NETWORTH_CASES if c.values[1]])
+async def test_networth_returns_the_order_it_was_asked_for(db_session, shape, sort):
+    """``sort`` picks both the order and, through the limit, which rows
+    survive, as on every other source. Kills a source that ignores it."""
+    (whole, _), (kept, _) = await _networth_whole_and_truncated(db_session, shape, sort)
+    key = "value" if sort.by is SortBy.VALUE else shape[0]
+    asked = [r[key] for r in whole]
+    assert len(set(asked)) > 1
+    assert asked == sorted(asked, reverse=sort.dir is SortDir.DESC)
+    assert kept == whole[:2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _NETWORTH_SHAPES, ids=lambda s: "+".join(s) or "none")
+async def test_networth_unsorted_is_the_latest_periods_or_the_top_values(db_session, shape):
+    """What the app's charts rely on: they send no sort for net worth over
+    time. Kills falling back to the shared value-desc default there, and
+    ordering an unsorted currency-first shape by currency."""
+    (whole, _), (kept, _) = await _networth_whole_and_truncated(db_session, shape, None)
+    period_key = next((k for k in shape if k in _NETWORTH_TIME_KEYS), None)
+    if period_key:
+        assert whole == sorted(whole, key=lambda r: (r[period_key], r["currency"]))
+        assert kept == whole[-2:]
+    else:
+        assert whole == sorted(whole, key=lambda r: -r["value"])
+        assert kept == whole[:2]
 
 
 # ─── the wire ───────────────────────────────────────────────────────

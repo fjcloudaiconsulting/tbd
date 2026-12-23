@@ -149,7 +149,7 @@ export interface ReportsQuery {
  *
  * ⚠ Do NOT reconstruct this on the client from `(dataset, dimensions)`.
  * That inference was tried and was wrong twice: `networth` tail-keeps only
- * when a time dimension is present, and `sort.dir` inverts the answer for
+ * an unsorted time series, and `sort.dir` inverts the answer for
  * the ranking sources too — every seeded line/area/stacked_bar widget
  * sends `sort: {by: "dimension", dir: "asc"}` over `month`, so it keeps the
  * OLDEST rows and drops the NEWEST. Only the server knows.

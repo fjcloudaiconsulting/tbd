@@ -11,7 +11,7 @@ import useSWR from "swr";
 import { useMemo } from "react";
 
 import { runQuery } from "./api";
-import { astLimitForBarFamily } from "./breakdown";
+import { astLimitForBarFamily, isTimeDimension } from "./breakdown";
 import { localDay, todayIso } from "./date-presets";
 import {
   resolveFilters,
@@ -27,6 +27,7 @@ import type {
   QueryMeta,
   ReportsQuery,
   ReportsQueryResponse,
+  SortSpec,
   Widget,
   WidgetFilters,
 } from "./types";
@@ -376,6 +377,23 @@ export function useComparisonQuery(
 }
 
 /**
+ * The sort a widget puts on the wire.
+ *
+ * Net worth over time goes out UNSORTED. The editor has no sort control, so
+ * `config.sort` is only what the widget factory seeded for another source, and
+ * the server honours it: value-desc would redraw a month axis in value order,
+ * and dimension-asc would keep the oldest periods instead of the latest. With
+ * no sort the series is chronological and the limit keeps the most recent end.
+ */
+function wireSort(widget: Widget): SortSpec | undefined {
+  if (!("sort" in widget.config)) return undefined;
+  const { dataset, dimensions, sort } = widget.config;
+  return dataset === "networth" && dimensions?.some(isTimeDimension)
+    ? undefined
+    : sort;
+}
+
+/**
  * Pure builder so tests + the editor's save handler can construct the
  * exact AST a widget would query, without going through SWR.
  */
@@ -435,7 +453,7 @@ export function buildQueryAst(
       measure,
       dimensions: widget.config.dimensions,
       filters,
-      sort: widget.config.sort,
+      sort: wireSort(widget),
       limit: astLimitForBarFamily(
         widget.config.dimensions,
         widget.config.limit,
@@ -463,7 +481,7 @@ export function buildQueryAst(
       measure: firstMeasure,
       dimensions: widget.config.dimensions,
       filters,
-      sort: widget.config.sort,
+      sort: wireSort(widget),
       limit: widget.config.limit ?? 100,
       include_non_reportable,
     };
@@ -475,7 +493,7 @@ export function buildQueryAst(
       measure: widget.config.measure,
       dimensions: widget.config.dimensions,
       filters,
-      sort: widget.config.sort,
+      sort: wireSort(widget),
       limit: widget.config.limit ?? 50,
       include_non_reportable,
     };
@@ -497,7 +515,7 @@ export function buildQueryAst(
     measure: widget.config.measure,
     dimensions: widget.config.dimensions,
     filters,
-    sort: widget.config.sort,
+    sort: wireSort(widget),
     limit: widget.config.limit ?? 50,
     include_non_reportable,
   };
@@ -529,7 +547,6 @@ export function buildSeriesQueryAst(
   );
   const dimensions =
     "dimensions" in widget.config ? widget.config.dimensions : [];
-  const sort = "sort" in widget.config ? widget.config.sort : undefined;
   const limit = "limit" in widget.config ? widget.config.limit : undefined;
   const include_non_reportable =
     widget.config.dataset === "transactions" &&
@@ -539,7 +556,7 @@ export function buildSeriesQueryAst(
     measure,
     dimensions,
     filters,
-    sort,
+    sort: wireSort(widget),
     limit: limit ?? 100,
     include_non_reportable,
   };

@@ -29,6 +29,9 @@ from app.schemas.reports_query import (
     Measure,
     MeasureField,
     ReportsQuery,
+    SortBy,
+    SortDir,
+    SortSpec,
 )
 
 SRC = registry.get_source("networth")
@@ -324,6 +327,17 @@ def test_validate_accepts_published_shape():
         Filter(field=FilterField.DATE, op=FilterOp.GTE, value="2026-01-01"),
         Filter(field=FilterField.CURRENCY, op=FilterOp.IN, value=["EUR"]),
     ]))
+
+
+def test_validate_rejects_a_dimension_sort_without_a_dimension():
+    """There is nothing to order by. Refused in validate() so the router
+    answers 422; raising in build_rows would be a 500."""
+    q = _q([])
+    q.sort = SortSpec(by=SortBy.DIMENSION, dir=SortDir.ASC)
+    with pytest.raises(ValueError, match="requires at least one dimension"):
+        SRC.validate(q)
+    q.dimensions = [Dimension.CURRENCY]
+    SRC.validate(q)
 
 
 def test_registered_with_catalog():

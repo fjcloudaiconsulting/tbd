@@ -30,8 +30,8 @@
  *
  * Which end the limit dropped is REPORTED, on `meta.truncated_end`
  * (TBD-484). It is not inferred here, and must not be: the client tried
- * and was wrong twice. `networth` tail-keeps only on its time-series
- * branch, so a `(dataset, dimensions)` map got a networth KPI and a
+ * and was wrong twice. `networth` tail-keeps only on an unsorted time
+ * series, so a `(dataset, dimensions)` map got a networth KPI and a
  * networth pie-by-currency backwards; and `sort.dir` inverts the answer
  * for the ranking sources too, so every seeded line / area / stacked-bar
  * widget — `sort: {by: "dimension", dir: "asc"}` over `month` — keeps the

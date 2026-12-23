@@ -320,9 +320,8 @@ class ReportsQuery(BaseModel):
 # see. Two independent defects in two days proved the inference
 # insufficient:
 #
-#   1. ``networth`` tail-keeps ONLY when a time dimension is present
-#      (``rows[-limit:] if time_dim is not None else rows[:limit]``), so a
-#      source-keyed map was already wrong; a compound
+#   1. ``networth`` tail-keeps ONLY for a time series sent without a
+#      ``sort``, so a source-keyed map was already wrong; a compound
 #      ``(dataset, dimensions)`` key papered over it.
 #   2. ``sort.dir`` inverts the answer for the ranking sources too.
 #      ``emptyMultiSeries`` seeds line/area/stacked_bar with
@@ -371,14 +370,12 @@ def resolve_truncated_end(
 ) -> Optional[TruncatedEnd]:
     """Map the EFFECTIVE ordering of a query onto the end its limit dropped.
 
-    Shared by every source whose ordering is driven by ``query.sort``
-    (transactions, accounts, recurring, credit_utilization) so the four
-    cannot drift on the semantics. ``networth`` does NOT use it: that
-    source ignores ``sort`` entirely and orders from its own branch, so it
-    reports from the branch it took.
+    Shared by every source, so they cannot drift on the semantics.
 
     ``sort=None`` is the compilers' shared default of ``value DESC`` — the
-    top-N reading — so the dropped rows are the lowest-ranked.
+    top-N reading — so the dropped rows are the lowest-ranked. The one
+    exception is an unsorted ``networth`` time series: it keeps its most
+    recent rows, and that source reports ``OLDEST`` itself.
 
     Returns ``None`` when the ordering has no honest reader-facing end.
     """
