@@ -36,8 +36,13 @@ const required = () =>
 const incorrect = () =>
   new ApiResponseError(400, "Enter your password to confirm this email address.", "password_incorrect");
 
+// Request bodies of the calls that carry one: an unrelated fetch without an
+// init in the page must not break these assertions.
 const bodies = () =>
-  apiFetchMock.mock.calls.map((c) => JSON.parse((c[1] as { body: string }).body));
+  apiFetchMock.mock.calls
+    .map((c: unknown[]) => (c[1] as { body?: string } | undefined)?.body)
+    .filter((b: string | undefined): b is string => typeof b === "string")
+    .map((b: string) => JSON.parse(b));
 
 beforeEach(() => {
   apiFetchMock.mockReset();
@@ -63,10 +68,16 @@ async function reachForm(next?: unknown) {
 describe("verify-email page, token in the URL (FE-03)", () => {
   it("drops the token from the address bar before the auto-POST", async () => {
     let urlAtPost = "";
-    apiFetchMock.mockImplementationOnce(async () => {
-      urlAtPost = window.location.href;
-      return { detail: "Email verified" };
-    });
+    serve([
+      {
+        path: VERIFY,
+        method: "POST",
+        get body() {
+          urlAtPost = window.location.href;
+          return { detail: "Email verified" };
+        },
+      },
+    ]);
     renderPage();
     await screen.findByText("Email verified!");
     expect(bodies()).toEqual([{ token: tokenParam }]);

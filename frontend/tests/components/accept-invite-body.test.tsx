@@ -98,15 +98,21 @@ describe("AcceptInviteBody", () => {
 
   it("drops the invite token from the address bar before the preview request (FE-03)", async () => {
     let urlAtPreview = "";
-    apiFetchMock.mockImplementationOnce(async () => {
-      urlAtPreview = window.location.href;
-      return {
-        org_name: "Acme",
-        email: "newbie@acme.io",
-        role: "member",
-        is_reactivation: false,
-      } as never;
-    });
+    serve([
+      {
+        path: PREVIEW,
+        method: "POST",
+        get body() {
+          urlAtPreview = window.location.href;
+          return {
+            org_name: "Acme",
+            email: "newbie@acme.io",
+            role: "member",
+            is_reactivation: false,
+          };
+        },
+      },
+    ]);
 
     render(<AcceptInviteBody />);
 

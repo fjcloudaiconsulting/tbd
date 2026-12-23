@@ -295,8 +295,8 @@ describe("AIForecastRefineToggle - Hide balances (TBD-527)", () => {
     const SUMMARY = "Groceries rose to about 7373.37 this month.";
     serveForecast(
       estimateFixture(),
-        refinedFixture({ provenance: { ...refinedFixture().provenance, summary: SUMMARY } }),
-      );
+      refinedFixture({ provenance: { ...refinedFixture().provenance, summary: SUMMARY } }),
+    );
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -332,28 +332,28 @@ describe("AIForecastRefineToggle - fallback handling", () => {
   it("shows fallback badge + reason when backend returns ai_applied=false", async () => {
     serveForecast(
       estimateFixture(),
-        refinedFixture({
-          refined_forecast_expense: "100.00",
-          provenance: {
-            ai_applied: false,
-            fallback_reason: "ai_routing_not_configured",
-            model: null,
-            confidence: null,
-            summary: null,
-            notes: [],
+      refinedFixture({
+        refined_forecast_expense: "100.00",
+        provenance: {
+          ai_applied: false,
+          fallback_reason: "ai_routing_not_configured",
+          model: null,
+          confidence: null,
+          summary: null,
+          notes: [],
+        },
+        categories: [
+          {
+            category_id: 1,
+            category_name: "Groceries",
+            baseline_forecast: "100.00",
+            multiplier: 1.0,
+            refined_forecast: "100.00",
           },
-          categories: [
-            {
-              category_id: 1,
-              category_name: "Groceries",
-              baseline_forecast: "100.00",
-              multiplier: 1.0,
-              refined_forecast: "100.00",
-            },
-          ],
-          anomalies: [],
-        }),
-      );
+        ],
+        anomalies: [],
+      }),
+    );
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -374,28 +374,28 @@ describe("AIForecastRefineToggle - fallback handling", () => {
   it("shows forecast_window_not_monthly reason copy (TBD-261)", async () => {
     serveForecast(
       estimateFixture(),
-        refinedFixture({
-          refined_forecast_expense: "100.00",
-          provenance: {
-            ai_applied: false,
-            fallback_reason: "forecast_window_not_monthly",
-            model: null,
-            confidence: null,
-            summary: null,
-            notes: [],
+      refinedFixture({
+        refined_forecast_expense: "100.00",
+        provenance: {
+          ai_applied: false,
+          fallback_reason: "forecast_window_not_monthly",
+          model: null,
+          confidence: null,
+          summary: null,
+          notes: [],
+        },
+        categories: [
+          {
+            category_id: 1,
+            category_name: "Groceries",
+            baseline_forecast: "100.00",
+            multiplier: 1.0,
+            refined_forecast: "100.00",
           },
-          categories: [
-            {
-              category_id: 1,
-              category_name: "Groceries",
-              baseline_forecast: "100.00",
-              multiplier: 1.0,
-              refined_forecast: "100.00",
-            },
-          ],
-          anomalies: [],
-        }),
-      );
+        ],
+        anomalies: [],
+      }),
+    );
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
