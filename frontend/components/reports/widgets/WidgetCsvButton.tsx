@@ -26,7 +26,10 @@ import { csvFilename, downloadCsv, toCsv, type CsvDataset } from "@/lib/reports/
 interface Props {
   /** Widget title; slugified into the download filename. */
   title: string;
-  /** The exact rows the widget is displaying. */
+  /**
+   * The rows the widget is displaying. A capped break-down passes more: the
+   * primaries its chart left out are exported too.
+   */
   dataset: CsvDataset;
   /** Hidden in edit mode. Defaults to view mode (false). */
   editMode?: boolean;

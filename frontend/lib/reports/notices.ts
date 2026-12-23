@@ -62,11 +62,30 @@
  * deliberately composes two notices into ONE string, so paraphrasing it
  * here silently drops one of them.
  *
- * ⚠ The two tenants do NOT share an empty-state rule. `truncated` is
- * dropped on an empty result ("showing the first 0 rows" beside "No
- * data" is noise); `warning` is KEPT, because the empty result can be
- * exactly what the warning explains — when every credit card lacks a
- * limit, `credit_utilization` returns zero rows WITH its
+ * ## `capped` is a drop the CLIENT made (TBD-487)
+ *
+ * This module first shipped saying it had two tenants and no third. That
+ * was wrong when written: a two-dimension bar already dropped every
+ * primary past its own cap (`capPrimaryBuckets`), with `meta.truncated`
+ * false because the server had returned everything. Neither tenant could
+ * say so. The truncation sentence states what the SERVER returned, and
+ * `source` is server-authored text.
+ *
+ * Its tone has its own flag, `derivesAcrossCap`, and must not borrow
+ * `derivesCrossRowAggregate`. A two-dimension bar sums across returned
+ * ROWS, so truncation makes its bars partial. It never sums across
+ * PRIMARIES, so the cap leaves every drawn bar exact.
+ *
+ * The end it names is known first-hand, not inferred: the client did the
+ * ordering and the cut. When the server ALSO truncated, both notices show
+ * and the capped one opens with "Of what came back", because it ranked
+ * and counted only that.
+ *
+ * ⚠ The tenants do NOT share an empty-state rule. `truncated` and
+ * `capped` are dropped on an empty result ("showing the first 0 rows"
+ * beside "No data" is noise); `warning` is KEPT, because the empty
+ * result can be exactly what the warning explains — when every credit
+ * card lacks a limit, `credit_utilization` returns zero rows WITH its
  * excluded-card disclosure set, and that source's own comment says
  * "Silent exclusion is not acceptable."
  *
@@ -82,16 +101,20 @@
  * (`limit: 1`, one row back). They now over-fetch one row and compare
  * `> limit`.
  */
+import type { PrimaryCap } from "@/lib/reports/breakdown";
 import type { QueryMeta, TruncatedEnd } from "@/lib/reports/types";
 
-/** The two conditions the register carries. There is no third tenant. */
-export type NoticeKind = "truncated" | "source";
+/**
+ * The conditions the register carries: the server cut the result short, the
+ * client left part of it out of the chart, or the source has a disclosure.
+ */
+export type NoticeKind = "truncated" | "capped" | "source";
 
 export type NoticeTone = "quiet" | "loud";
 
 /**
  * The widget's render state. Not a single `suppressed` boolean, because
- * the two tenants diverge on exactly one of these values — see the
+ * the tenants diverge on exactly one of these values — see the
  * empty-state note in the module docstring.
  */
 export type WidgetDataState = "loading" | "error" | "empty" | "ready";
@@ -109,10 +132,15 @@ export type WidgetDataState = "loading" | "error" | "empty" | "ready";
  * two-dimension bar's stack heights). Decides the loud SENTENCE: one
  * explains a number that is gone, the other warns about numbers that are
  * still on screen and under-report.
+ *
+ * `derivesAcrossCap` — true when something the widget draws sums across
+ * the buckets its own cap cut. Decides the TONE of `capped` only. Absent
+ * on widgets that have no client-side cap.
  */
 export interface WidgetNoticeContext {
   derivesCrossRowAggregate: boolean;
   withholdsCrossRowAggregate: boolean;
+  derivesAcrossCap?: boolean;
 }
 
 export interface WidgetNotice {
@@ -191,7 +219,9 @@ export function toneFor(
   widget: WidgetNoticeContext,
 ): NoticeTone {
   if (kind === "source") return "quiet";
-  return widget.derivesCrossRowAggregate ? "loud" : "quiet";
+  const partial =
+    kind === "capped" ? widget.derivesAcrossCap : widget.derivesCrossRowAggregate;
+  return partial ? "loud" : "quiet";
 }
 
 /**
@@ -267,9 +297,49 @@ function truncationText(
 }
 
 /**
+ * The client-side cap sentence: what is drawn, then what is not.
+ *
+ * "Groups", not "bars" or "rows": a grouped bar draws several bars per
+ * primary, and a row is a (primary, secondary) pair.
+ */
+function cappedText(
+  { kept, dropped, droppedEnd }: PrimaryCap,
+  tone: NoticeTone,
+  serverTruncated: boolean,
+): string {
+  const groups = `${kept} ${kept === 1 ? "group" : "groups"}`;
+  const totals = kept === 1 ? "total" : "totals";
+  const notDrawn = `${dropped === 1 ? "is" : "are"} not drawn`;
+
+  let sentence: string;
+  switch (droppedEnd) {
+    case "lowest-ranked":
+      sentence = `the ${groups} with the highest ${totals}; ${dropped} more ${notDrawn}.`;
+      break;
+    case "highest-ranked":
+      sentence = `the ${groups} with the lowest ${totals}; ${dropped} ranked higher ${notDrawn}.`;
+      break;
+    case "oldest":
+      sentence =
+        `the most recent ${kept} ${kept === 1 ? "period" : "periods"}; ` +
+        `${dropped} earlier ${dropped === 1 ? "period" : "periods"} in this range ${notDrawn}.`;
+      break;
+    default:
+      sentence = `${groups}; ${dropped} more ${notDrawn}.`;
+  }
+
+  const head = `${serverTruncated ? "Of what came back, showing" : "Showing"} ${sentence}`;
+  if (tone === "quiet") return head;
+  return (
+    `${head} Values that combine groups cover only the ones shown, so they ` +
+    `under-report.`
+  );
+}
+
+/**
  * Derive the notice set for one widget from the metas of every query it
- * fired (one for single-query widgets, N for multi-series widgets) and
- * the widget's render state.
+ * fired (one for single-query widgets, N for multi-series widgets), the
+ * widget's render state, and what its own cap left out, if it has one.
  *
  * Returns `null` when there is nothing to say — the ~95% case. Callers
  * render nothing at all: no placeholder, no reserved slot.
@@ -278,6 +348,7 @@ export function deriveWidgetNotices(
   metas: Array<QueryMeta | undefined>,
   widget: WidgetNoticeContext,
   state: WidgetDataState,
+  cap?: PrimaryCap | null,
 ): WidgetNoticeSet | null {
   // Nothing arrived, or nothing usable did. A notice about the SHAPE of
   // data that failed to arrive is noise.
@@ -311,6 +382,16 @@ export function deriveWidgetNotices(
         widget,
         agreedTruncatedEnd(truncatedMetas),
       ),
+    });
+  }
+
+  // ── client-side cap ───────────────────────────────────────────────
+  if (cap && state === "ready") {
+    const tone = toneFor("capped", widget);
+    notices.push({
+      kind: "capped",
+      tone,
+      text: cappedText(cap, tone, truncatedMetas.length > 0),
     });
   }
 

@@ -10,7 +10,7 @@
  * client-side cap on primaries, applied AFTER the pivot and BEFORE the
  * "Other" fold.
  */
-import { renderWithSWR, screen, waitFor } from "../../../utils/render-with-swr";
+import { fireEvent, renderWithSWR, screen, waitFor } from "../../../utils/render-with-swr";
 
 import BarWidget from "@/components/reports/widgets/BarWidget";
 import type {
@@ -18,6 +18,7 @@ import type {
   StackedBarWidget as StackedBarWidgetType,
 } from "@/lib/reports/types";
 import { runQuery } from "@/lib/reports/api";
+import { downloadCsv } from "@/lib/reports/csv";
 import { mockReportSources } from "../../../utils/mock-report-sources";
 
 vi.mock("@/lib/api", () => ({
@@ -28,6 +29,12 @@ vi.mock("@/lib/reports/api", () => ({
   runQuery: vi.fn(),
 }));
 
+// Keep the real serializer so the CSV fences read the actual file content.
+vi.mock("@/lib/reports/csv", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/reports/csv")>();
+  return { ...actual, downloadCsv: vi.fn() };
+});
+
 vi.mock("@/components/reports/widgets/BarWidgetChart", () => ({
   default: (props: {
     rows: Array<Record<string, number | string>>;
@@ -36,6 +43,7 @@ vi.mock("@/components/reports/widgets/BarWidgetChart", () => ({
   }) => (
     <div
       data-testid="bar-chart-stub"
+      data-rows={JSON.stringify(props.rows)}
       data-labels={JSON.stringify(props.rows.map((r) => String(r.label)))}
       data-secondary-values={JSON.stringify(props.secondaryValues)}
       data-series-keys={JSON.stringify(props.seriesKeys)}
@@ -262,5 +270,228 @@ describe("two-dimension limit caps primary buckets (TBD-382 R3)", () => {
 
     await waitFor(() => expect(runQueryMock).toHaveBeenCalledTimes(1));
     expect(runQueryMock.mock.calls[0][0].limit).toBe(10);
+  });
+});
+
+/**
+ * TBD-487: the client-side cap says what it dropped, and the CSV keeps it.
+ */
+describe("a capped break-down admits the drop (TBD-487)", () => {
+  const runQueryMock = vi.mocked(runQuery);
+  const downloadMock = vi.mocked(downloadCsv);
+
+  beforeEach(() => {
+    runQueryMock.mockReset();
+    downloadMock.mockReset();
+  });
+
+  type Pair = { category: string; account: string; value: number };
+
+  /** `n` primaries, two pairs each, C001 the largest total. */
+  function primaries(n: number): Pair[] {
+    const rows: Pair[] = [];
+    for (let i = 1; i <= n; i += 1) {
+      const category = `C${String(i).padStart(3, "0")}`;
+      rows.push({ category, account: "X", value: (n - i + 1) * 10 });
+      rows.push({ category, account: "Y", value: 1 });
+    }
+    return rows;
+  }
+
+  function serve(rows: Array<Record<string, string | number>>, over = {}) {
+    runQueryMock.mockResolvedValueOnce({
+      rows,
+      meta: { row_count: rows.length, truncated: false, query_ms: 1, ...over },
+    });
+  }
+
+  async function notice() {
+    const button = await screen.findByTestId("widget-notices");
+    return {
+      tone: button.getAttribute("data-tone"),
+      name: button.getAttribute("aria-label"),
+      text: screen.getByTestId("widget-notices-summary").textContent,
+    };
+  }
+
+  async function exportedCsv(): Promise<string[][]> {
+    const button = await screen.findByTestId("widget-csv-export");
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    const [, csv] = downloadMock.mock.calls[0];
+    return (csv as string)
+      .trim()
+      .split("\r\n")
+      .map((line) => line.split(","));
+  }
+
+  // KILLS: "always capped", and `>=` for `>` at the boundary.
+  it("says nothing when every primary fits, including exactly at the cap", async () => {
+    serve(primaries(10));
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 10 })} />);
+
+    expect(await labels()).toHaveLength(10);
+    expect(screen.queryByTestId("widget-notices")).not.toBeInTheDocument();
+  });
+
+  // KILLS: counting (primary, secondary) PAIRS: 26 rows come back here, and
+  // three PRIMARIES go.
+  it("emits exactly one quiet notice with the number of dropped primaries", async () => {
+    serve(primaries(13));
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 10 })} />);
+
+    expect(await labels()).toHaveLength(10);
+    expect(await notice()).toEqual({
+      tone: "quiet",
+      name: "Data note for Bar: 1 note",
+      text: "Showing the 10 groups with the highest totals; 3 more are not drawn.",
+    });
+  });
+
+  // KILLS: wiring only `config.limit`. The default cap drops too.
+  it("covers the default cap when the widget has no limit", async () => {
+    serve(primaries(102));
+    renderWithSWR(<BarWidget widget={makeBar({ limit: undefined })} />);
+
+    expect(await labels()).toHaveLength(100);
+    expect((await notice()).text).toBe(
+      "Showing the 100 groups with the highest totals; 2 more are not drawn.",
+    );
+  });
+
+  // KILLS: one sentence for all three branches of `capPrimaryBuckets`.
+  it.each([
+    [
+      "value asc",
+      { by: "value", dir: "asc" } as const,
+      ["C013", "C012", "C011"],
+      "Showing the 3 groups with the lowest totals; 10 ranked higher are not drawn.",
+    ],
+    [
+      "dimension",
+      { by: "dimension", dir: "asc" } as const,
+      ["C001", "C002", "C003"],
+      "Showing 3 groups; 10 more are not drawn.",
+    ],
+  ])("names the end a %s sort dropped", async (_name, sort, kept, text) => {
+    serve(primaries(13));
+    renderWithSWR(<BarWidget widget={makeBar({ sort, limit: 3 })} />);
+
+    expect(await labels()).toEqual(kept);
+    expect((await notice()).text).toBe(text);
+  });
+
+  it("names the earlier periods on a time primary, for a stacked_bar", async () => {
+    serve(
+      ["2026-01", "2026-02", "2026-03", "2026-04"].map((month) => ({
+        month,
+        category: "Food",
+        value: 5,
+      })),
+    );
+    renderWithSWR(<BarWidget widget={makeStacked({ limit: 3 })} />);
+
+    expect(await labels()).toEqual(["2026-02", "2026-03", "2026-04"]);
+    expect((await notice()).text).toBe(
+      "Showing the most recent 3 periods; 1 earlier period in this range is not drawn.",
+    );
+  });
+
+  // The reason the bar's tone is quiet. "Other" folds SECONDARIES inside one
+  // kept primary, the cap drops whole primaries, so every drawn segment is
+  // still complete. KILLS: any change that makes the fold lose a value under
+  // the cap, which would make the quiet tone a lie.
+  it("stays quiet with an 'Other' fold because each drawn bar is still exact", async () => {
+    const rows: Pair[] = [];
+    for (let p = 1; p <= 5; p += 1) {
+      for (let s = 1; s <= 11; s += 1) {
+        rows.push({ category: `P${p}`, account: `S${s}`, value: p * 100 + s });
+      }
+    }
+    serve(rows);
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 3 })} />);
+
+    const stub = await screen.findByTestId("bar-chart-stub");
+    const keys: string[] = JSON.parse(stub.getAttribute("data-series-keys")!);
+    const drawn: Array<Record<string, number | string>> = JSON.parse(
+      stub.getAttribute("data-rows")!,
+    );
+    expect(JSON.parse(stub.getAttribute("data-secondary-values")!)).toContain("Other");
+    expect(drawn.map((r) => r.label)).toEqual(["P5", "P4", "P3"]);
+    for (const bar of drawn) {
+      const whole = rows
+        .filter((r) => r.category === bar.label)
+        .reduce((sum, r) => sum + r.value, 0);
+      expect(keys.reduce((sum, k) => sum + Number(bar[k]), 0)).toBe(whole);
+    }
+    expect((await notice()).tone).toBe("quiet");
+  });
+
+  // KILLS: one notice swallowing the other, and an unqualified ranking claim
+  // over totals the server already cut short.
+  it("shows both facts when the server truncated too", async () => {
+    serve(primaries(13), {
+      row_count: 500,
+      truncated: true,
+      truncated_end: "lowest-ranked",
+    });
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 10 })} />);
+
+    expect(await notice()).toEqual({
+      tone: "loud",
+      name: "Data warning for Bar: 2 notes",
+      text:
+        "Only the first 500 rows of the break-down were returned. The values " +
+        "drawn are sums over only what came back, so they under-report. " +
+        "Of what came back, showing the 10 groups with the highest totals; " +
+        "3 more are not drawn.",
+    });
+  });
+
+  // The server limits a one-dimension bar, so nothing is dropped here.
+  it("never emits the notice on a one-dimension bar", async () => {
+    serve(primaries(6).filter((r) => r.account === "X"));
+    renderWithSWR(
+      <BarWidget widget={makeBar({ dimensions: ["category"], limit: 3 })} />,
+    );
+
+    expect(await labels()).toHaveLength(6);
+    expect(screen.queryByTestId("widget-notices")).not.toBeInTheDocument();
+  });
+
+  // KILLS: exporting the capped rows, and dropping the column of a secondary
+  // that only exists under a dropped primary.
+  it("keeps the dropped primaries and their secondaries in the CSV", async () => {
+    serve([...primaries(4), { category: "Small", account: "Ghost", value: 2 }]);
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 2 })} />);
+
+    expect(await labels()).toEqual(["C001", "C002"]);
+    expect(await exportedCsv()).toEqual([
+      ["Category", "Ghost", "X", "Y"],
+      ["C001", "0", "40", "1"],
+      ["C002", "0", "30", "1"],
+      ["C003", "0", "20", "1"],
+      ["C004", "0", "10", "1"],
+      ["Small", "2", "0", "0"],
+    ]);
+  });
+
+  // KILLS: choosing CSV columns by a non-zero GRAND total. A net measure can
+  // cancel out across primaries while each cell is real.
+  it("keeps a CSV column whose values cancel out", async () => {
+    serve([
+      { category: "A", account: "X", value: 50 },
+      { category: "B", account: "X", value: 40 },
+      { category: "A", account: "Refunds", value: 7 },
+      { category: "B", account: "Refunds", value: -7 },
+    ]);
+    renderWithSWR(<BarWidget widget={makeBar({ limit: 1 })} />);
+
+    expect(await labels()).toEqual(["A"]);
+    expect(await exportedCsv()).toEqual([
+      ["Category", "Refunds", "X"],
+      ["A", "7", "50"],
+      ["B", "-7", "40"],
+    ]);
   });
 });
