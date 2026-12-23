@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch, setAccessToken } from "@/lib/api";
 import type { User } from "@/lib/types";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -29,6 +30,12 @@ const TEST_USER = {
   subscription_plan: null,
   trial_end: null,
 } as unknown as User;
+
+const RESTORED_ROUTES = [
+  { path: "/api/v1/auth/status", body: { needs_setup: false } },
+  { path: "/api/v1/auth/refresh", method: "POST", body: { access_token: "restored-token" } },
+  { path: "/api/v1/auth/me", body: TEST_USER },
+];
 
 // Records every authExitReason value seen across React commits, so a test
 // can assert the reason never *transiently* passed through a forbidden state
@@ -58,10 +65,7 @@ describe("AuthProvider — authExitReason", () => {
   });
 
   function mountRestored() {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false } as never)
-      .mockResolvedValueOnce({ access_token: "restored-token" } as never)
-      .mockResolvedValueOnce(TEST_USER as never);
+    serve(RESTORED_ROUTES);
     render(
       <AuthProvider>
         <Harness />
@@ -111,11 +115,10 @@ describe("AuthProvider — authExitReason", () => {
   });
 
   it("sets reason=manual on user-initiated logout (and never emits the expired signal)", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false } as never)
-      .mockResolvedValueOnce({ access_token: "restored-token" } as never)
-      .mockResolvedValueOnce(TEST_USER as never)
-      .mockResolvedValueOnce(undefined as never); // POST /logout
+    serve([
+      ...RESTORED_ROUTES,
+      { path: "/api/v1/auth/logout", method: "POST", body: undefined },
+    ]);
     render(
       <AuthProvider>
         <Harness />

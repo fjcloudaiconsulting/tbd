@@ -16,6 +16,7 @@ import AnnouncementBar, {
   Announcement,
 } from "@/components/announcements/AnnouncementBar";
 import { apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>(
@@ -29,6 +30,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mockedApiFetch = vi.mocked(apiFetch);
+const LIST = "/api/v1/announcements";
 
 function mkRow(
   id: number,
@@ -55,7 +57,7 @@ describe("AnnouncementBar", () => {
   });
 
   it("renders nothing when the API returns an empty array", async () => {
-    mockedApiFetch.mockResolvedValueOnce([]);
+    serve([{ path: LIST, body: [] }]);
     const { container } = render(<AnnouncementBar />);
     // Initial render is empty before the effect resolves; flush.
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalled());
@@ -63,7 +65,7 @@ describe("AnnouncementBar", () => {
   });
 
   it("renders nothing when the fetch fails", async () => {
-    mockedApiFetch.mockRejectedValueOnce(new Error("network"));
+    serve([{ path: LIST, body: new Error("network") }]);
     const { container } = render(<AnnouncementBar />);
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalled());
     expect(container.querySelector("[data-testid='announcement-bar']")).toBeNull();
@@ -86,7 +88,7 @@ describe("AnnouncementBar", () => {
     _label,
     payload,
   ) => {
-    mockedApiFetch.mockResolvedValueOnce(payload as unknown as never);
+    serve([{ path: LIST, body: payload }]);
     const { container } = render(<AnnouncementBar />);
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalled());
     expect(
@@ -99,10 +101,15 @@ describe("AnnouncementBar", () => {
   });
 
   it("renders multiple rows in the order returned by the API", async () => {
-    mockedApiFetch.mockResolvedValueOnce([
-      mkRow(1, "maintenance", "Maintenance"),
-      mkRow(2, "promo", "Promo"),
-      mkRow(3, "info", "Info"),
+    serve([
+      {
+        path: LIST,
+        body: [
+          mkRow(1, "maintenance", "Maintenance"),
+          mkRow(2, "promo", "Promo"),
+          mkRow(3, "info", "Info"),
+        ],
+      },
     ]);
     render(<AnnouncementBar />);
     await waitFor(() => {
@@ -115,8 +122,8 @@ describe("AnnouncementBar", () => {
   });
 
   it("does NOT render a dismiss button on maintenance rows", async () => {
-    mockedApiFetch.mockResolvedValueOnce([
-      mkRow(1, "maintenance", "Heads up"),
+    serve([
+      { path: LIST, body: [mkRow(1, "maintenance", "Heads up")] },
     ]);
     render(<AnnouncementBar />);
     await screen.findByText("Heads up");
@@ -124,9 +131,14 @@ describe("AnnouncementBar", () => {
   });
 
   it("renders a dismiss button on info and promo rows", async () => {
-    mockedApiFetch.mockResolvedValueOnce([
-      mkRow(1, "info", "i"),
-      mkRow(2, "promo", "p"),
+    serve([
+      {
+        path: LIST,
+        body: [
+          mkRow(1, "info", "i"),
+          mkRow(2, "promo", "p"),
+        ],
+      },
     ]);
     render(<AnnouncementBar />);
     await waitFor(() => {
@@ -135,12 +147,16 @@ describe("AnnouncementBar", () => {
   });
 
   it("optimistically removes a dismissed row and POSTs to the API", async () => {
-    mockedApiFetch
-      .mockResolvedValueOnce([
-        mkRow(1, "info", "Dismiss me"),
-        mkRow(2, "promo", "Stay"),
-      ])
-      .mockResolvedValueOnce(undefined);
+    serve([
+      {
+        path: LIST,
+        body: [
+          mkRow(1, "info", "Dismiss me"),
+          mkRow(2, "promo", "Stay"),
+        ],
+      },
+      { path: `${LIST}/`, method: "POST", body: undefined },
+    ]);
     render(<AnnouncementBar />);
     await screen.findByText("Dismiss me");
 
@@ -160,9 +176,10 @@ describe("AnnouncementBar", () => {
   });
 
   it("restores the row when the dismiss POST fails", async () => {
-    mockedApiFetch
-      .mockResolvedValueOnce([mkRow(1, "info", "Dismiss me")])
-      .mockRejectedValueOnce(new Error("offline"));
+    serve([
+      { path: LIST, body: [mkRow(1, "info", "Dismiss me")] },
+      { path: `${LIST}/`, method: "POST", body: new Error("offline") },
+    ]);
     render(<AnnouncementBar />);
     await screen.findByText("Dismiss me");
 
@@ -176,13 +193,18 @@ describe("AnnouncementBar", () => {
   });
 
   it("auto-linkifies http(s) URLs in the body", async () => {
-    mockedApiFetch.mockResolvedValueOnce([
-      mkRow(
-        1,
-        "info",
-        "Visit",
-        "See https://example.com/path for details.",
-      ),
+    serve([
+      {
+        path: LIST,
+        body: [
+          mkRow(
+            1,
+            "info",
+            "Visit",
+            "See https://example.com/path for details.",
+          ),
+        ],
+      },
     ]);
     const { container } = render(<AnnouncementBar />);
     await screen.findByText("Visit");
@@ -195,13 +217,18 @@ describe("AnnouncementBar", () => {
   });
 
   it("does NOT linkify non-http schemes like javascript: or data:", async () => {
-    mockedApiFetch.mockResolvedValueOnce([
-      mkRow(
-        1,
-        "info",
-        "Sketchy",
-        "Click javascript:alert(1) or data:text/html,<x>",
-      ),
+    serve([
+      {
+        path: LIST,
+        body: [
+          mkRow(
+            1,
+            "info",
+            "Sketchy",
+            "Click javascript:alert(1) or data:text/html,<x>",
+          ),
+        ],
+      },
     ]);
     const { container } = render(<AnnouncementBar />);
     await screen.findByText("Sketchy");

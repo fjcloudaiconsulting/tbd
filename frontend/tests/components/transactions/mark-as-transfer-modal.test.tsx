@@ -3,11 +3,16 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MarkAsTransferModal from "@/components/transactions/MarkAsTransferModal";
 import { apiFetch } from "@/lib/api";
 import type { Account, Transaction } from "@/lib/types";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, apiFetch: vi.fn() };
 });
+
+const CANDIDATES =
+  "/api/v1/transactions/1/transfer-candidates?destination_account_id=20";
+const CONVERT = "/api/v1/transactions/1/convert-to-transfer";
 
 const source: Transaction = {
   id: 1,
@@ -96,7 +101,7 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("Stage 2 zero candidates: shows 'Create partner leg' as primary action", async () => {
-    apiFetchMock.mockResolvedValueOnce({ candidates: [] } as never);
+    serve([{ path: CANDIDATES, body: { candidates: [] } }]);
     render(
       <MarkAsTransferModal
         source={source}
@@ -115,20 +120,25 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("Stage 2 single same-day match: candidate pre-selected, primary 'Pair as transfer' enabled", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      candidates: [
-        {
-          id: 99,
-          date: "2026-04-29",
-          description: "Buffer received",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
+    serve([
+      {
+        path: CANDIDATES,
+        body: {
+          candidates: [
+            {
+              id: 99,
+              date: "2026-04-29",
+              description: "Buffer received",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+          ],
         },
-      ],
-    } as never);
+      },
+    ]);
     render(
       <MarkAsTransferModal
         source={source}
@@ -148,20 +158,25 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("Stage 2 single near-date match: radio NOT pre-selected, primary disabled until ticked", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      candidates: [
-        {
-          id: 99,
-          date: "2026-04-30",
-          description: "Buffer",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 1,
-          confidence: "near_date",
+    serve([
+      {
+        path: CANDIDATES,
+        body: {
+          candidates: [
+            {
+              id: 99,
+              date: "2026-04-30",
+              description: "Buffer",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 1,
+              confidence: "near_date",
+            },
+          ],
         },
-      ],
-    } as never);
+      },
+    ]);
     render(
       <MarkAsTransferModal
         source={source}
@@ -186,30 +201,35 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("Stage 2 multi-candidate: radios shown, none pre-selected, primary disabled until pick", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      candidates: [
-        {
-          id: 99,
-          date: "2026-04-29",
-          description: "A",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
+    serve([
+      {
+        path: CANDIDATES,
+        body: {
+          candidates: [
+            {
+              id: 99,
+              date: "2026-04-29",
+              description: "A",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+            {
+              id: 100,
+              date: "2026-04-29",
+              description: "B",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+          ],
         },
-        {
-          id: 100,
-          date: "2026-04-29",
-          description: "B",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
-        },
-      ],
-    } as never);
+      },
+    ]);
     render(
       <MarkAsTransferModal
         source={source}
@@ -232,7 +252,7 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("does not enable Create partner leg when candidate fetch fails", async () => {
-    apiFetchMock.mockRejectedValueOnce(new Error("transient API error"));
+    serve([{ path: CANDIDATES, body: new Error("transient API error") }]);
     render(
       <MarkAsTransferModal
         source={source}
@@ -257,21 +277,26 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("submit pair calls POST /convert-to-transfer with pair_with_transaction_id", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      candidates: [
-        {
-          id: 99,
-          date: "2026-04-29",
-          description: "X",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
+    serve([
+      {
+        path: CANDIDATES,
+        body: {
+          candidates: [
+            {
+              id: 99,
+              date: "2026-04-29",
+              description: "X",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+          ],
         },
-      ],
-    } as never);
-    apiFetchMock.mockResolvedValueOnce([] as never);
+      },
+      { path: CONVERT, method: "POST", body: [] },
+    ]);
     const onConverted = vi.fn();
     render(
       <MarkAsTransferModal
@@ -290,7 +315,7 @@ describe("MarkAsTransferModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Pair as transfer/i }));
     await waitFor(() => expect(onConverted).toHaveBeenCalled());
     expect(apiFetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/transactions/1/convert-to-transfer",
+      CONVERT,
       expect.objectContaining({
         method: "POST",
         body: expect.stringContaining('"pair_with_transaction_id":99'),
@@ -299,32 +324,37 @@ describe("MarkAsTransferModal", () => {
   });
 
   it("candidate rows show each candidate's settled date (and — when null)", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      candidates: [
-        {
-          id: 99,
-          date: "2026-04-29",
-          settled_date: "2026-05-02",
-          description: "Settled leg",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
+    serve([
+      {
+        path: CANDIDATES,
+        body: {
+          candidates: [
+            {
+              id: 99,
+              date: "2026-04-29",
+              settled_date: "2026-05-02",
+              description: "Settled leg",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+            {
+              id: 100,
+              date: "2026-04-29",
+              settled_date: null,
+              description: "Unsettled leg",
+              amount: 500,
+              account_id: 20,
+              account_name: "Savings",
+              date_diff_days: 0,
+              confidence: "same_day",
+            },
+          ],
         },
-        {
-          id: 100,
-          date: "2026-04-29",
-          settled_date: null,
-          description: "Unsettled leg",
-          amount: 500,
-          account_id: 20,
-          account_name: "Savings",
-          date_diff_days: 0,
-          confidence: "same_day",
-        },
-      ],
-    } as never);
+      },
+    ]);
     render(
       <MarkAsTransferModal
         source={source}
