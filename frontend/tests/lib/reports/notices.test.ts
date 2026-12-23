@@ -12,6 +12,7 @@ import {
   toneFor,
   type WidgetNoticeSet,
 } from "@/lib/reports/notices";
+import type { PrimaryCap } from "@/lib/reports/breakdown";
 import type { QueryMeta } from "@/lib/reports/types";
 
 function meta(over: Partial<QueryMeta> = {}): QueryMeta {
@@ -163,7 +164,7 @@ describe("deriveWidgetNotices", () => {
     expect(set.tone).toBe("quiet");
   });
 
-  // ── B2: the two tenants do NOT share an empty-state rule ──────────
+  // ── B2: the tenants do NOT share an empty-state rule ──────────────
   // KILLS: one `suppressed` boolean covering loading/error/empty for both
   // tenants. When every credit card lacks a limit, `credit_utilization`
   // returns ZERO rows WITH the warning set — so a blanket empty-state
@@ -455,6 +456,57 @@ describe("truncation end across several series", () => {
       "ready",
     ) as WidgetNoticeSet;
     expect(set.summary).toContain("the most recent 120 periods");
+  });
+});
+
+// ── TBD-487: the third tenant, a drop the CLIENT made ──────────────
+describe("capped", () => {
+  const cap = (over: Partial<PrimaryCap> = {}): PrimaryCap => ({
+    kept: 10,
+    dropped: 40,
+    droppedEnd: "lowest-ranked",
+    ...over,
+  });
+  const text = (c: PrimaryCap) =>
+    deriveWidgetNotices([meta()], RENDERED, "ready", c)!.summary;
+
+  it("emits one notice for a cap and none without one", () => {
+    const set = deriveWidgetNotices([meta()], RENDERED, "ready", cap())!;
+    expect(set.notices.map((n) => n.kind)).toEqual(["capped"]);
+    expect(deriveWidgetNotices([meta()], RENDERED, "ready", null)).toBeNull();
+  });
+
+  // KILLS: tone keyed on the condition, and tone read off
+  // `derivesCrossRowAggregate`, which is about what the SERVER returned.
+  it("takes its tone from whether the widget sums across the cap", () => {
+    const quiet = deriveWidgetNotices([meta()], RENDERED, "ready", cap())!;
+    const loud = deriveWidgetNotices(
+      [meta()],
+      { ...RENDERED, derivesAcrossCap: true },
+      "ready",
+      cap(),
+    )!;
+    expect(quiet.tone).toBe("quiet");
+    expect(loud.tone).toBe("loud");
+    expect(loud.summary).toBe(
+      `${quiet.summary} Values that combine groups cover only the ones ` +
+        "shown, so they under-report.",
+    );
+  });
+
+  it("agrees in number", () => {
+    expect(text(cap({ kept: 1, dropped: 1 }))).toBe(
+      "Showing the 1 group with the highest total; 1 more is not drawn.",
+    );
+    expect(text(cap({ kept: 1, dropped: 2, droppedEnd: "oldest" }))).toBe(
+      "Showing the most recent 1 period; 2 earlier periods in this range are not drawn.",
+    );
+  });
+
+  it("says nothing while loading, on error or on an empty result", () => {
+    for (const state of ["loading", "error", "empty"] as const) {
+      expect(deriveWidgetNotices([meta()], RENDERED, state, cap())).toBeNull();
+    }
   });
 });
 

@@ -27,7 +27,7 @@
 import { CHART_SERIES } from "@/lib/chart-colors";
 
 import { pivotBySecondaryDimension } from "./series";
-import type { Dimension, QueryRow, SortSpec } from "./types";
+import type { Dimension, QueryRow, SortSpec, TruncatedEnd } from "./types";
 
 /**
  * The backend's own ceiling (`MAX_LIMIT` in
@@ -77,6 +77,16 @@ export function isTimeDimension(key: string | undefined): boolean {
 
 export type BreakdownRow = { label: string } & Record<string, number | string>;
 
+/** What the client-side primary cap left out of the chart (TBD-487). */
+export interface PrimaryCap {
+  /** Primary buckets drawn. */
+  kept: number;
+  /** Primary buckets that came back but are not drawn. Always > 0. */
+  dropped: number;
+  /** Which end went, or `null` when the order has no reader-facing end. */
+  droppedEnd: Exclude<TruncatedEnd, "newest"> | null;
+}
+
 export interface Breakdown {
   /** Rows handed to Recharts: capped primaries, folded secondary keys. */
   rows: BreakdownRow[];
@@ -86,9 +96,16 @@ export interface Breakdown {
   seriesKeys: string[];
   /** Fill colours, parallel to ``secondaryValues``. */
   sliceColors: string[];
+  /** What the cap dropped, or `null` when every primary is drawn. */
+  cap: PrimaryCap | null;
   /**
-   * RAW, UNFOLDED column labels for the CSV export, over the same capped
-   * rows. docs/product/PRODUCT.md's line-item visibility principle requires every total
+   * EVERY primary that came back, uncapped, in the chart's order. The cap is
+   * announced by a notice, and the export is where the rest stays reachable.
+   */
+  csvRows: BreakdownRow[];
+  /**
+   * RAW, UNFOLDED column labels for the CSV export, over ``csvRows``.
+   * docs/product/PRODUCT.md's line-item visibility principle requires every total
    * to have a path to its constituent rows, and the fold is a truncation the
    * user did not choose: 11 distinct secondary values means 12 CSV columns
    * (label + 11), not 9.
@@ -103,6 +120,8 @@ export const EMPTY_BREAKDOWN: Breakdown = {
   secondaryValues: [],
   seriesKeys: [],
   sliceColors: [],
+  cap: null,
+  csvRows: [],
   csvValues: [],
   csvKeys: [],
 };
@@ -127,6 +146,9 @@ function rowTotal(row: BreakdownRow, keys: string[]): number {
  * category". Capping that drops an arbitrary subset of months out of the
  * middle of the series. Sorting after capping merely re-orders a set that
  * already lost the wrong members.
+ *
+ * Returns the full ``ordered`` list too, for the CSV, and names the end each
+ * branch drops. The client made this drop, so it knows the end first-hand.
  */
 export function capPrimaryBuckets(
   rows: BreakdownRow[],
@@ -134,31 +156,42 @@ export function capPrimaryBuckets(
   primaryKey: string,
   cap: number,
   sort: SortSpec | undefined,
-): BreakdownRow[] {
-  // 1. A time primary always reads chronologically, and keeps the TAIL —
-  //    the most recent N, as an unsorted net-worth series does server-side.
+): { ordered: BreakdownRow[]; kept: BreakdownRow[]; cap: PrimaryCap | null } {
+  let ordered: BreakdownRow[];
+  let droppedEnd: PrimaryCap["droppedEnd"];
+
   if (isTimeDimension(primaryKey)) {
-    const chronological = [...rows].sort((a, b) =>
+    // 1. A time primary always reads chronologically, and keeps the TAIL —
+    //    the most recent N, as an unsorted net-worth series does server-side.
+    ordered = [...rows].sort((a, b) =>
       String(a.label).localeCompare(String(b.label)),
     );
-    return chronological.length > cap ? chronological.slice(-cap) : chronological;
+    droppedEnd = "oldest";
+  } else if (sort?.by === "dimension") {
+    // 2. An explicit dimension sort on a non-time primary is already the order
+    //    the user asked for: keep it, take the head. Alphabetical order has no
+    //    reader-facing end, so none is named.
+    ordered = rows;
+    droppedEnd = null;
+  } else {
+    // 3. Otherwise rank by the bucket's own TOTAL. `sort.dir` is honoured so a
+    //    widget configured ascending is not silently re-ranked descending; the
+    //    spec's ruling names desc, which is what an absent dir resolves to.
+    const asc = sort?.dir === "asc";
+    ordered = [...rows].sort((a, b) => {
+      const delta = rowTotal(a, seriesKeys) - rowTotal(b, seriesKeys);
+      return asc ? delta : -delta;
+    });
+    droppedEnd = asc ? "highest-ranked" : "lowest-ranked";
   }
 
-  // 2. An explicit dimension sort on a non-time primary is already the order
-  //    the user asked for: keep it, take the head.
-  if (sort?.by === "dimension") {
-    return rows.length > cap ? rows.slice(0, cap) : rows;
-  }
-
-  // 3. Otherwise rank by the bucket's own TOTAL. `sort.dir` is honoured so a
-  //    widget configured ascending is not silently re-ranked descending; the
-  //    spec's ruling names desc, which is what an absent dir resolves to.
-  const asc = sort?.dir === "asc";
-  const ranked = [...rows].sort((a, b) => {
-    const delta = rowTotal(a, seriesKeys) - rowTotal(b, seriesKeys);
-    return asc ? delta : -delta;
-  });
-  return ranked.length > cap ? ranked.slice(0, cap) : ranked;
+  const dropped = ordered.length - cap;
+  if (dropped <= 0) return { ordered, kept: ordered, cap: null };
+  return {
+    ordered,
+    kept: droppedEnd === "oldest" ? ordered.slice(-cap) : ordered.slice(0, cap),
+    cap: { kept: cap, dropped, droppedEnd },
+  };
 }
 
 /**
@@ -174,20 +207,19 @@ export function buildBreakdown(
   options: { limit?: number; sort?: SortSpec } = {},
 ): Breakdown {
   const pivot = pivotBySecondaryDimension(queryRows, primaryKey, secondaryKey);
-  const cap = options.limit ?? DEFAULT_PRIMARY_CAP;
 
   // ── 1. cap primaries ───────────────────────────────────────────────
-  const rows = capPrimaryBuckets(
+  const { ordered, kept: rows, cap } = capPrimaryBuckets(
     pivot.rows,
     pivot.seriesKeys,
     primaryKey,
-    cap,
+    options.limit ?? DEFAULT_PRIMARY_CAP,
     options.sort,
   );
 
   // ── 2. rank the secondaries that actually reach a rendered bar ─────
   // A secondary whose whole contribution sat under a dropped primary is not
-  // in the chart, so it is not in the legend, the palette, or the export.
+  // in the chart, so it is not in the legend or the palette.
   const live = pivot.secondaryValues
     .map((label, i) => ({
       label,
@@ -196,8 +228,13 @@ export function buildBreakdown(
     }))
     .filter((s) => s.total !== 0);
 
-  // ── 3. the CSV keeps every live column, unfolded, alphabetically ───
-  const csv = [...live].sort((a, b) => a.label.localeCompare(b.label));
+  // ── 3. the CSV keeps every column with a value, unfolded, A to Z ────
+  // Over ALL primaries, and by cell rather than by grand total: a net measure
+  // can cancel out to zero across rows that each carry a real amount.
+  const csv = pivot.secondaryValues
+    .map((label, i) => ({ label, key: pivot.seriesKeys[i] }))
+    .filter((s) => ordered.some((r) => numeric(r, s.key) !== 0))
+    .sort((a, b) => a.label.localeCompare(b.label));
 
   // ── 4. fold, only when the palette actually runs out ───────────────
   // ⚠ The trigger is `> CHART_SERIES.length` (i.e. > 8), NOT `>=`. The head
@@ -241,6 +278,8 @@ export function buildBreakdown(
     secondaryValues,
     seriesKeys,
     sliceColors,
+    cap,
+    csvRows: ordered,
     csvValues: csv.map((s) => s.label),
     csvKeys: csv.map((s) => s.key),
   };

@@ -62,6 +62,7 @@ import {
   deriveWidgetNotices,
   type WidgetDataState,
 } from "@/lib/reports/notices";
+import type { PrimaryCap } from "@/lib/reports/breakdown";
 import type { QueryMeta } from "@/lib/reports/types";
 
 interface Props {
@@ -79,10 +80,17 @@ interface Props {
    * Chooses which loud sentence is true.
    */
   withholdsCrossRowAggregate: boolean;
+  /** What a client-side cap left out. Only a widget that caps passes it. */
+  cap?: PrimaryCap | null;
+  /**
+   * True when something the widget draws sums across primaries, so the cap
+   * leaves it partial. Drives the capped notice's severity. Pass it with `cap`.
+   */
+  derivesAcrossCap?: boolean;
   /** The widget's displayed title; part of the button's accessible name. */
   widgetTitle: string;
   /**
-   * The widget's render state. ⚠ NOT a `suppressed` boolean: the two
+   * The widget's render state. ⚠ NOT a `suppressed` boolean: the
    * tenants diverge on `"empty"`, where a source warning is often the
    * explanation FOR the emptiness and must survive.
    */
@@ -93,6 +101,8 @@ export default function WidgetNotices({
   metas,
   derivesCrossRowAggregate,
   withholdsCrossRowAggregate,
+  cap,
+  derivesAcrossCap,
   widgetTitle,
   state,
 }: Props) {
@@ -100,10 +110,22 @@ export default function WidgetNotices({
     () =>
       deriveWidgetNotices(
         metas,
-        { derivesCrossRowAggregate, withholdsCrossRowAggregate },
+        {
+          derivesCrossRowAggregate,
+          withholdsCrossRowAggregate,
+          derivesAcrossCap,
+        },
         state,
+        cap,
       ),
-    [metas, derivesCrossRowAggregate, withholdsCrossRowAggregate, state],
+    [
+      metas,
+      derivesCrossRowAggregate,
+      withholdsCrossRowAggregate,
+      derivesAcrossCap,
+      state,
+      cap,
+    ],
   );
 
   if (!set) return null;
