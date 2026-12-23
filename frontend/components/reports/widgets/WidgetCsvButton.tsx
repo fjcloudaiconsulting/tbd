@@ -3,12 +3,13 @@
 /**
  * Per-widget "Export CSV" affordance.
  *
- * Each widget already derives the exact rows it renders (single-measure
+ * Each widget already derives the rows it renders (single-measure
  * widgets from ``useReportQuery``; multi-series / table widgets from the
  * client-side merge of ``useSeriesQueries``). Rather than route a fresh
- * backend export endpoint, the widget passes that in-memory display data
- * down here as a ``{ headers, rows }`` dataset and this button serializes
- * + downloads it client-side.
+ * backend export endpoint, the widget passes that in-memory data down here
+ * as a ``{ headers, rows }`` dataset and this button serializes +
+ * downloads it client-side. A capped break-down passes more rows than it
+ * draws (see ``dataset`` below).
  *
  * Lives inside each widget's own header row (not in ``WidgetShell``)
  * because the rows are computed inside the widget body from hooks that

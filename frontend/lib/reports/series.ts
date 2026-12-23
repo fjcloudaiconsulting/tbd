@@ -205,9 +205,9 @@ export function seriesLabel(
  * There is no "Break down by" control on line / area to clear (``DataTab``
  * gates it to the bar family and ``table``), and no widget-type switcher.
  *
- * ⚠ This is NOT a member of the Notice Register (``lib/reports/notices.ts``),
- * whose docstring closes its tenant list at two. The register annotates a
- * chart that IS drawn; this replaces the chart. Do not fold them together.
+ * ⚠ This is NOT a member of the Notice Register (``lib/reports/notices.ts``).
+ * The register annotates a chart that IS drawn; this replaces the chart. Do
+ * not fold them together.
  *
  * ⚠ Actually DRAWING a two-dimension line / area is TBD-383 and needs four
  * design rulings that have not been made. If you are making this render, you
