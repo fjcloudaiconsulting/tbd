@@ -225,6 +225,17 @@ User-initiated email-change types (TBD-361 / TBD-362):
   Demanding a password to undo a mistake is the exact shape that made
   the original TBD-361 defect unrecoverable.
 
+User-initiated username change (TBD-476):
+
+* ``user.username.changed`` — the user changed their username, which
+  ``POST /api/v1/auth/login`` accepts as a credential, via
+  ``PUT /api/v1/users/me``. actor=self, target_org_id=their org,
+  ``outcome="success"``, written after the commit. ``detail`` carries
+  ``old_username`` (nothing else preserves it) and ``new_username``.
+  Resubmitting the current username records nothing. The route's other
+  profile fields (names, phone, avatar) are not credentials and get no
+  row. No admin route can rename a user.
+
 Sign-in attempt limits (BE-02, ``app/auth/attempts.py``):
 
 * ``auth.login.locked`` — the wrong password that filled an account's

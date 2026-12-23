@@ -36,6 +36,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -395,6 +396,184 @@ async def test_email_change_no_change_writes_no_audit(session_factory):
             )
         ).scalars().all()
     assert len(rows) == 0
+
+
+# ── username change (TBD-476) ─────────────────────────────────────────────
+
+
+async def _audit_rows(session_factory, event_type: str | None = None) -> list[AuditEvent]:
+    stmt = select(AuditEvent)
+    if event_type is not None:
+        stmt = stmt.where(AuditEvent.event_type == event_type)
+    async with session_factory() as db:
+        return list((await db.execute(stmt)).scalars().all())
+
+
+async def _stored_username(session_factory, user_id: int) -> str:
+    async with session_factory() as db:
+        return await db.scalar(select(User.username).where(User.id == user_id))
+
+
+@pytest.mark.asyncio
+async def test_username_change_writes_audit_with_old_and_new(session_factory):
+    seed = await _seed_user(session_factory)
+    app = _make_app(session_factory, seed["user_id"], router=users_router)
+    with TestClient(app) as client:
+        res = client.put("/api/v1/users/me", json={"username": "alice-renamed"})
+    assert res.status_code == 200, res.text
+    assert await _stored_username(session_factory, seed["user_id"]) == "alice-renamed"
+
+    rows = await _audit_rows(session_factory)
+    assert [r.event_type for r in rows] == ["user.username.changed"]
+    row = rows[0]
+    assert row.outcome == AuditOutcome.SUCCESS
+    assert row.actor_user_id == seed["user_id"]
+    assert row.actor_email == seed["email"]
+    assert row.target_org_id == seed["org_id"]
+    assert row.target_org_name == "Acme"
+    assert row.detail == {"old_username": "alice", "new_username": "alice-renamed"}
+
+
+@pytest.mark.asyncio
+async def test_username_and_email_change_write_one_row_each(session_factory):
+    """One request can do both; neither row may displace the other."""
+    seed = await _seed_user(session_factory)
+    app = _make_app(session_factory, seed["user_id"], router=users_router)
+    with TestClient(app) as client:
+        res = client.put(
+            "/api/v1/users/me",
+            json={
+                "username": "alice-renamed",
+                "email": "new-address@acme.io",
+                "current_password": "starting-password-1",
+            },
+        )
+    assert res.status_code == 200, res.text
+
+    rows = await _audit_rows(session_factory)
+    assert sorted(r.event_type for r in rows) == [
+        "user.email.change_requested",
+        "user.username.changed",
+    ]
+    [row] = [r for r in rows if r.event_type == "user.username.changed"]
+    # The email has not moved yet, so the row names the live address.
+    assert row.actor_email == seed["email"]
+    assert row.detail == {"old_username": "alice", "new_username": "alice-renamed"}
+
+
+@pytest.mark.asyncio
+async def test_profile_update_without_a_username_change_writes_no_audit(session_factory):
+    """Resubmitting the current username is not a change, and the fields
+    that are not credentials get no row."""
+    seed = await _seed_user(session_factory)
+    app = _make_app(session_factory, seed["user_id"], router=users_router)
+    with TestClient(app) as client:
+        res = client.put(
+            "/api/v1/users/me",
+            json={
+                "username": "alice",
+                "first_name": "Alicia",
+                "last_name": "Example",
+                "phone": "+31 20 555 0100",
+                "avatar_url": "https://example.com/a.png",
+            },
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["first_name"] == "Alicia"
+    assert await _audit_rows(session_factory) == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_status"),
+    [
+        pytest.param({"username": "no spaces allowed"}, 422, id="invalid-username"),
+        pytest.param({"username": "bob"}, 409, id="username-taken"),
+        pytest.param(
+            {
+                "username": "alice-renamed",
+                "email": "new-address@acme.io",
+                "current_password": "wrong-password",
+            },
+            400,
+            id="reauth-failed",
+        ),
+        pytest.param(
+            {
+                "username": "alice-renamed",
+                "email": "bob@acme.io",
+                "current_password": "starting-password-1",
+            },
+            409,
+            id="email-taken",
+        ),
+        pytest.param(
+            {
+                "username": "alice-renamed",
+                "email": "\u00e4lice@acme.io",
+                "current_password": "starting-password-1",
+            },
+            422,
+            id="email-not-ascii",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_refused_username_change_writes_no_audit(
+    session_factory, payload, expected_status
+):
+    """The email checks run after the username is assigned, so a refusal
+    there must take the username change, and its row, down with it."""
+    seed = await _seed_user(session_factory)
+    async with session_factory() as db:
+        db.add(
+            User(
+                org_id=seed["org_id"],
+                username="bob",
+                email="bob@acme.io",
+                password_hash="unused",
+                role=Role.MEMBER,
+                is_active=True,
+                email_verified=True,
+            )
+        )
+        await db.commit()
+    app = _make_app(session_factory, seed["user_id"], router=users_router)
+    with TestClient(app) as client:
+        res = client.put("/api/v1/users/me", json=payload)
+    assert res.status_code == expected_status, res.text
+
+    assert await _stored_username(session_factory, seed["user_id"]) == "alice"
+    assert await _audit_rows(session_factory, "user.username.changed") == []
+
+
+@pytest.mark.asyncio
+async def test_username_change_whose_commit_fails_writes_no_audit(session_factory):
+    """Two renames can race past the "taken" check; the unique index then
+    refuses one at commit. Only the business session fails here: the audit
+    session stays healthy, so a row written before the commit would show."""
+    seed = await _seed_user(session_factory)
+    app = _make_app(session_factory, seed["user_id"], router=users_router)
+    commits_refused = 0
+
+    async def get_db_with_failing_commit() -> AsyncIterator[AsyncSession]:
+        async with session_factory() as session:
+
+            async def refuse() -> None:
+                nonlocal commits_refused
+                commits_refused += 1
+                raise IntegrityError("UPDATE users", {}, Exception("duplicate"))
+
+            session.commit = refuse
+            yield session
+
+    app.dependency_overrides[get_db] = get_db_with_failing_commit
+    with TestClient(app, raise_server_exceptions=False) as client:
+        res = client.put("/api/v1/users/me", json={"username": "alice-renamed"})
+    assert res.status_code == 500
+    assert commits_refused == 1
+
+    assert await _stored_username(session_factory, seed["user_id"]) == "alice"
+    assert await _audit_rows(session_factory) == []
 
 
 # ── MFA enable + disable ──────────────────────────────────────────────────
