@@ -548,7 +548,7 @@ jobs:
     services:
       mysql:
         # Use the same Renovate-managed pin as docker-compose.yml.
-        image: mirror.gcr.io/library/mysql:8.4@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+        image: mirror.gcr.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_ROOT_PASSWORD: ci_root_secret
           MYSQL_DATABASE: pfv2
