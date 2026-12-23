@@ -9,13 +9,15 @@ How: a call graph over ``app/``, resolved through imports. A function "sends"
 when it calls an ``httpx`` client or verb, or calls a function that does. The
 fence then flags every call to such a function made from ``services/scheduler/``
 where a session is open: anywhere in a function that is handed a session, or
-inside an ``async with <...session...>()`` block. That is stricter than
+inside an ``async with`` block. Every ``async with`` counts, whatever the
+factory is called, except asyncio's and httpx's own. That is stricter than
 "between open and commit" on purpose, so nobody has to reason about which
 commit was the last one.
 
 ⚠ Ceiling: resolution is lexical. A call through an object (``adapter.chat()``,
-``job.run()``) or a name built at runtime is not followed. The behaviour is
-covered by ``test_job_emails_after_commit.py``.
+``job.run()``) or a name built at runtime is not followed, and a session opened
+without ``async with`` is not seen. The behaviour is covered by
+``test_job_emails_after_commit.py``.
 """
 from __future__ import annotations
 
@@ -125,7 +127,13 @@ def _senders(modules: dict[str, _Module]) -> set[Ref]:
     return senders
 
 
-def _session_regions(fn: FunctionNode) -> list[ast.AST]:
+def _may_open_session(m: _Module, expr: ast.expr, fn: FunctionNode) -> bool:
+    """Any context manager counts, whatever its name, unless it is asyncio's or httpx's."""
+    ref = m.resolve(expr.func, fn) if isinstance(expr, ast.Call) else None
+    return ref is None or ref[0] not in ("asyncio", "httpx")
+
+
+def _session_regions(m: _Module, fn: FunctionNode) -> list[ast.AST]:
     """The parts of ``fn`` that run with a session open."""
     args = [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
     if any(a.arg == "db" or (a.annotation and "AsyncSession" in ast.unparse(a.annotation)) for a in args):
@@ -134,7 +142,7 @@ def _session_regions(fn: FunctionNode) -> list[ast.AST]:
         stmt
         for node in ast.walk(fn)
         if isinstance(node, ast.AsyncWith)
-        and any("session" in ast.unparse(item.context_expr) for item in node.items)
+        and any(_may_open_session(m, item.context_expr, fn) for item in node.items)
         for stmt in node.body
     ]
 
@@ -150,7 +158,7 @@ def _scan(overrides: dict[str, str] | None = None) -> tuple[set[str], set[Ref], 
             continue
         for name, nodes in m.functions.items():
             for fn in nodes:
-                for region in _session_regions(fn):
+                for region in _session_regions(m, fn):
                     holders.add((m.name, name))
                     offenders |= {
                         f"{m.name}.{name}:{line} calls {ref[1]}"
@@ -208,6 +216,13 @@ MUTANTS = {
         f"{JOBS}.platform_ai_catalog",
         "rows = {r.openrouter_id",
         "await fetch(); rows = {r.openrouter_id"),
+    **{
+        f"session opened by {opener}": (
+            f"{JOBS}.platform_ai_catalog",
+            "async with session_factory() as db:\n            rows = {r.openrouter_id",
+            f"async with {opener} as db:\n            await fetch(); rows = {{r.openrouter_id")
+        for opener in ("factory()", "SessionLocal()", "asyncio.timeout(5), factory()")
+    },
 }
 
 
