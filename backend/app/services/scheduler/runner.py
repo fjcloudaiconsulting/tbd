@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app import tracing
 from app.database import async_session
 from app.models.user import Organization
+from app.services.notification_service import DeferredEmail, send_deferred_emails
 from app.services.scheduler import org_settings
 from app.services.scheduler.audit import record_run
 from app.services.scheduler.base import OUTCOME_SUCCESS
@@ -55,6 +56,7 @@ async def run_all_due(
     for org in orgs:
         org_did_work = False
         for job in registry:
+            emails: list[DeferredEmail] = []
             async with session_factory() as db:
                 try:
                     if not await org_settings.get_bool(db, org.id, job.setting_key):
@@ -66,6 +68,7 @@ async def run_all_due(
                         f"job {job.job_type}", SpanKind.INTERNAL, {"job.kind": job.job_type}
                     ):
                         result = await job.run(db, org, today)
+                    emails = result.emails
                     if result.outcome == OUTCOME_SUCCESS:
                         org_did_work = True
                     logger.info(
@@ -93,6 +96,9 @@ async def run_all_due(
                             "error": summary,
                         },
                     )
+            # After the session block, never inside it: a slow Mailgun must not
+            # hold a transaction, its metadata locks or a pooled connection.
+            await send_deferred_emails(emails)
         if org_did_work:
             worked_orgs += 1
             if max_orgs is not None and max_orgs > 0 and worked_orgs >= max_orgs:

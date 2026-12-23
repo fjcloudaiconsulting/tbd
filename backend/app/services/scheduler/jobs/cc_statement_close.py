@@ -38,7 +38,7 @@ from app import tracing
 from app.models.notification import NotificationCategory
 from app.models.user import Organization
 from app.services.cc_statement_service import statement_outstanding
-from app.services.notification_service import dispatch_notification_to_org_members
+from app.services.notification_service import DeferredEmail, dispatch_notification_to_org_members
 from app.services.notification_templates import scheduler_cc_statement_closed
 from app.services.scheduler import org_settings
 from app.services.scheduler.audit import (
@@ -143,6 +143,7 @@ class CcStatementCloseJob:
     async def run(self, db: AsyncSession, org: Organization, today: datetime.date) -> JobResult:
         due = await self._due_cards(db, org, today)
         dispatched_account_ids: list[int] = []
+        emails: list[DeferredEmail] = []
 
         for card in due:
             try:
@@ -162,6 +163,7 @@ class CcStatementCloseJob:
                     card.account_name, amount_str, card.currency, card.payment_date, card.account_id
                 )
                 send_email = card.owed > 0  # $0 due -> in-app only (D10)
+                card_emails: list[DeferredEmail] = []
                 await dispatch_notification_to_org_members(
                     db,
                     org_id=org.id,
@@ -172,8 +174,11 @@ class CcStatementCloseJob:
                     email_body=email_body,
                     link_url=link,
                     send_email=send_email,
+                    defer_email_to=card_emails,
                 )
                 await db.commit()
+                # Only now: a card that rolled back must not email anyone.
+                emails.extend(card_emails)
                 dispatched_account_ids.append(card.account_id)
             except Exception as exc:  # noqa: BLE001 — isolate per-card failures
                 # Shared session: roll back before touching it again, or
@@ -189,6 +194,7 @@ class CcStatementCloseJob:
 
         if dispatched_account_ids:
             return JobResult.ok(
-                {"dispatched_account_ids": dispatched_account_ids, "count": len(dispatched_account_ids)}
+                {"dispatched_account_ids": dispatched_account_ids, "count": len(dispatched_account_ids)},
+                emails=emails,
             )
         return JobResult.noop()

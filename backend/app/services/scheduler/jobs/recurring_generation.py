@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.recurring import RecurringTransaction
 from app.models.user import Organization
 from app.services.billing_service import current_cycle_window
-from app.services.notification_service import dispatch_notification_to_org_members
+from app.services.notification_service import DeferredEmail, dispatch_notification_to_org_members
 from app.services.notification_templates import scheduler_recurring_generated
 from app.services.recurring_filters import active_series_filter
 from app.services.recurring_service import generate_due_transactions
@@ -64,10 +64,12 @@ class RecurringGenerationJob:
         title, body, link = scheduler_recurring_generated(
             generated=generated, settled=settled, backfilled=backfilled,
         )
+        emails: list[DeferredEmail] = []
         await dispatch_notification_to_org_members(
             db, org_id=org.id, category=NotificationCategory.ORG_ACTIVITY,
             event_type=f"scheduler.{self.job_type}.success",
             title=title, body=body, link_url=link, audit_event_id=audit_id,
+            defer_email_to=emails,
         )
         await db.commit()
-        return JobResult.ok(counts)
+        return JobResult.ok(counts, emails=emails)
