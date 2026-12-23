@@ -392,11 +392,13 @@ async def get_plan_for_period(
     keeps using get_or_create_plan because users land there to set one up.
 
     Neither the plan nor the *period* is created: an unsaved stand-in period
-    has no ``id``, so it matches no plan.
+    has no ``id``, so it has no plan.
     """
     today = today or datetime.date.today()
     # Read-only: GET /forecast-plans/current and the agent's read tool.
     period = await resolve_period_for_read(db, org_id, period_start, today=today)
+    if period.id is None:
+        return None
     result = await db.execute(
         select(ForecastPlan).where(
             ForecastPlan.org_id == org_id,
