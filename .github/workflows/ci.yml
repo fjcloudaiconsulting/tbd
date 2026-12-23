@@ -535,7 +535,7 @@ jobs:
   # are therefore NOT exercised here; only the migrations themselves are.
   migrations:
     name: Backend Migrations
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted", "homelab"]') }}
     needs: changes
     # TBD-404: this job boots the whole app against real MySQL and hits
     # /ready, so its scope is every backend change, not just backend/alembic/.
@@ -968,7 +968,7 @@ jobs:
   # vitest, and the out-apex checks read that build's output.
   frontend-work:
     name: Frontend Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted", "homelab"]') }}
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
     steps:
@@ -1006,7 +1006,7 @@ jobs:
 
   frontend-static:
     name: Frontend Build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted", "homelab"]') }}
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
     steps:
