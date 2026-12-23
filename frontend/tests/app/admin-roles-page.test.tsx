@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import AdminRolesPage from "@/app/admin/roles/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -111,7 +112,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     await screen.findByText("Superadmin");
     expect(screen.getByText("system")).toBeInTheDocument();
@@ -129,7 +130,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     // Default order sends limit/offset but no sort_by (backend frozen-first).
@@ -156,7 +157,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole("button", { name: /^name/i }));
@@ -182,7 +183,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(calls[0]).toContain("sort_by=permission_count");
@@ -223,7 +224,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     // The clamped page renders its real rows...
     await screen.findByText("Superadmin");
@@ -242,7 +243,7 @@ describe("AdminRolesPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
@@ -269,7 +270,7 @@ describe("AdminRolesPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     // Reaches the data-load path (so the "New role" button is rendered) and
     // does NOT redirect to /dashboard.
@@ -305,7 +306,7 @@ describe("AdminRolesPage", () => {
       throw new Error(`unexpected path: ${path}`);
     });
 
-    render(<AdminRolesPage />);
+    renderWithSWR(<AdminRolesPage />);
 
     // Wait for the load to complete (button enables once catalog arrives).
     const newButton = await screen.findByRole("button", { name: /new role/i });
@@ -328,5 +329,64 @@ describe("AdminRolesPage", () => {
       // Modal closed.
       expect(screen.queryByRole("dialog")).toBeNull();
     });
+  });
+
+  it("reloads after a create, and Next then reaches the new page", async () => {
+    // 25 roles fill page 1. The seeded page 2 is empty, so it clamps back to
+    // page 1. The create makes 26, and page 2 must now open: a leftover
+    // response for that same URL still says 25 and would clamp it away again.
+    searchParamsValue = new URLSearchParams("offset=25");
+    const roles = Array.from({ length: 25 }, (_, i) => ({
+      id: i + 1,
+      slug: `role_${i + 1}`,
+      name: `Role ${i + 1}`,
+      description: null,
+      is_system_frozen: false,
+      permission_count: 1,
+      created_at: "2026-05-07T09:00:00",
+      updated_at: "2026-05-07T09:00:00",
+    }));
+    apiFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/v1/admin/permissions") return CATALOG;
+      if (init?.method === "POST") {
+        const { slug, name } = JSON.parse(init.body as string);
+        roles.push({ ...roles[0], id: 26, slug, name });
+        return roles[25];
+      }
+      const offset = Number(new URL(path, "http://x").searchParams.get("offset"));
+      return { items: roles.slice(offset, offset + 25), total: roles.length };
+    });
+
+    renderWithSWR(<AdminRolesPage />);
+
+    await screen.findByText("Role 1");
+    expect(screen.queryByRole("button", { name: /next page/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /new role/i }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/slug/i), {
+      target: { value: "support" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^name$/i), {
+      target: { value: "Support" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /create role/i }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /next page/i }));
+    expect(await screen.findByText("Support")).toBeInTheDocument();
+    expect(screen.queryByText("Role 1")).toBeNull();
+  });
+
+  it("shows a failed permission catalog load", async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/admin/permissions") throw new Error("catalog down");
+      return { items: [], total: 0 };
+    });
+
+    renderWithSWR(<AdminRolesPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("catalog down");
+    await screen.findByText("No roles defined.");
+    expect(screen.getByRole("alert")).toHaveTextContent("catalog down");
   });
 });

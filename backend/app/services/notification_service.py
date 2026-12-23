@@ -36,6 +36,7 @@ surfaces per-category email and in-app toggles.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -168,6 +169,65 @@ async def _email_preference_allows(
     return bool(getattr(prefs, field))
 
 
+@dataclass(frozen=True, slots=True)
+class DeferredEmail:
+    """One preference-approved email, held until its caller has committed.
+
+    Plain values only, so it stays usable after the session is gone.
+    """
+
+    user_id: int
+    email: str
+    event_type: str
+    title: str
+    body: str
+    link_url: Optional[str] = None
+
+
+async def _email_if_allowed(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    email: str,
+    category: NotificationCategory,
+    event_type: str,
+    title: str,
+    body: str,
+    link_url: Optional[str] = None,
+) -> DeferredEmail | None:
+    """The email for one recipient, or ``None`` when their preference says no.
+
+    A failed preference read is logged and drops the email, never the fan-out.
+    """
+    try:
+        if not await _email_preference_allows(db, user_id=user_id, category=category):
+            return None
+    except Exception:  # noqa: BLE001 — email never fails the fan-out
+        _log_email_failed(user_id, event_type)
+        return None
+    return DeferredEmail(user_id, email, event_type, title, body, link_url)
+
+
+def _log_email_failed(user_id: int, event_type: str) -> None:
+    logger.warning(
+        "notification.fanout.email_failed",
+        extra={"user_id": user_id, "event_type": event_type},
+    )
+
+
+async def send_deferred_emails(emails: Iterable[DeferredEmail]) -> None:
+    """Send emails collected with ``defer_email_to``. Best-effort, never raises.
+
+    Call it after the commit AND after the session has closed: each send can
+    take up to ``MAILGUN_SEND_TOTAL_TIMEOUT_S`` (TBD-454).
+    """
+    for e in emails:
+        try:
+            await send_notification_email(e.email, title=e.title, body=e.body, link_url=e.link_url)
+        except Exception:  # noqa: BLE001 — one failed send never stops the rest
+            _log_email_failed(e.user_id, e.event_type)
+
+
 async def _send_notification_email_best_effort(
     db: AsyncSession,
     *,
@@ -186,22 +246,18 @@ async def _send_notification_email_best_effort(
     is force-on via ``_email_preference_allows``; other categories respect the
     user's ``email_{category}`` toggle.
 
-    Callers MUST invoke this AFTER the in-app savepoint has closed, so the
-    outbound Mailgun HTTP call never holds a DB transaction open. Shared by both
-    org fan-outs (``dispatch_notification_to_org_admins`` and
+    Callers MUST invoke this AFTER the in-app savepoint has closed. That does
+    not end the caller's own transaction: a caller that has not committed yet
+    holds it across the Mailgun call. Shared by both org fan-outs
+    (``dispatch_notification_to_org_admins`` and
     ``dispatch_notification_to_org_members``) so the two channels stay in sync.
     """
-    try:
-        if await _email_preference_allows(db, user_id=user_id, category=category):
-            await send_notification_email(email, title=title, body=body, link_url=link_url)
-    except Exception:  # noqa: BLE001 — email never fails the fan-out
-        logger.warning(
-            "notification.fanout.email_failed",
-            extra={
-                "user_id": user_id,
-                "event_type": event_type,
-            },
-        )
+    deferred = await _email_if_allowed(
+        db, user_id=user_id, email=email, category=category,
+        event_type=event_type, title=title, body=body, link_url=link_url,
+    )
+    if deferred is not None:
+        await send_deferred_emails([deferred])
 
 
 async def send_security_email_best_effort(
@@ -562,6 +618,7 @@ async def dispatch_notification_to_org_members(
     audit_event_id: Optional[int] = None,
     send_email: bool = True,
     email_body: Optional[str] = None,
+    defer_email_to: list[DeferredEmail] | None = None,
 ) -> int:
     """Fan out to every ACTIVE user of ``org_id`` (all roles), dual-channel.
 
@@ -577,6 +634,12 @@ async def dispatch_notification_to_org_members(
     ``None``, falling back to ``body``) lets the email diverge from the
     in-app copy — e.g. omitting a dollar amount from the email while the
     in-app row keeps it. Both are no-ops for every pre-existing caller.
+
+    ``defer_email_to`` (default ``None`` = send now) makes this function send
+    nothing: each email that passed the preference check is appended to the
+    given list, and the caller hands it to ``send_deferred_emails`` once its
+    transaction has committed and its session is closed. An out-parameter, like
+    ``close_period``'s ``closed_ids``, so the return value stays the row count.
     """
     rows = (
         await db.execute(
@@ -603,12 +666,17 @@ async def dispatch_notification_to_org_members(
                     "event_type": event_type,
                 },
             )
-        # Email outside the savepoint, gated by the email pref (shared helper).
-        if send_email:
-            await _send_notification_email_best_effort(
-                db, user_id=uid, email=email, category=category, event_type=event_type,
-                title=title, body=(email_body if email_body is not None else body), link_url=link_url,
-            )
+        # Email outside the savepoint, gated by the email pref (shared helpers).
+        if not send_email:
+            continue
+        message = dict(
+            user_id=uid, email=email, category=category, event_type=event_type,
+            title=title, body=(email_body if email_body is not None else body), link_url=link_url,
+        )
+        if defer_email_to is None:
+            await _send_notification_email_best_effort(db, **message)
+        elif (deferred := await _email_if_allowed(db, **message)) is not None:
+            defer_email_to.append(deferred)
     return written
 
 

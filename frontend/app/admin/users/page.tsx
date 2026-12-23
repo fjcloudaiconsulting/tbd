@@ -10,8 +10,9 @@ import SortableHeader from "@/components/ui/SortableHeader";
 import Spinner from "@/components/ui/Spinner";
 import { pageCount } from "@/lib/hooks/use-table-state";
 import type { SortDir } from "@/lib/hooks/use-table-state";
+import { useAdminQuery } from "@/lib/hooks/use-admin-query";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { apiFetch, extractErrorMessage } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { hasPlatformPermission } from "@/lib/auth";
 import {
   card,
@@ -184,10 +185,7 @@ function AdminUsersPageContent() {
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
   const [pageSize, setPageSize] = useState(initialPageSize);
 
-  const [data, setData] = useState<UsersListResponse | null>(null);
   const [orgOptions, setOrgOptions] = useState<OrgPickerOption[]>([]);
-  const [fetching, setFetching] = useState(true);
-  const [error, setError] = useState("");
 
   // Permission gate.
   useEffect(() => {
@@ -236,27 +234,21 @@ function AdminUsersPageContent() {
     return () => clearTimeout(handle);
   }, [qInput]);
 
-  // Fetch the list. Re-runs whenever any filter changes.
-  useEffect(() => {
-    if (loading || !user || !hasPlatformPermission(user, "users.view")) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag set before an in-effect fetch; proper fix arrives with the SWR data-hook migration
-    setFetching(true);
-    setError("");
-    const params = new URLSearchParams({
-      limit: String(pageSize),
-      offset: String(offset),
-      sort_by: sortBy,
-      sort_dir: sortDir,
-    });
-    if (q) params.set("q", q);
-    if (orgId !== "") params.set("org_id", String(orgId));
-    if (role) params.set("role", role);
-    if (status) params.set("status", status);
-    apiFetch<UsersListResponse>(`/api/v1/admin/users?${params.toString()}`)
-      .then((d) => setData(d))
-      .catch((err) => setError(extractErrorMessage(err, "Failed to load")))
-      .finally(() => setFetching(false));
-  }, [loading, user, q, orgId, role, status, offset, sortBy, sortDir, pageSize]);
+  // Fetch the list. A filter change is a new path, so a new request.
+  const listParams = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+    sort_by: sortBy,
+    sort_dir: sortDir,
+  });
+  if (q) listParams.set("q", q);
+  if (orgId !== "") listParams.set("org_id", String(orgId));
+  if (role) listParams.set("role", role);
+  if (status) listParams.set("status", status);
+  const canView = !loading && !!user && hasPlatformPermission(user, "users.view");
+  const { data, fetching, error } = useAdminQuery<UsersListResponse>(
+    canView ? `/api/v1/admin/users?${listParams.toString()}` : null,
+  );
 
   // Clamp an over-offset URL back to the last valid page once the data
   // lands. A shared URL like ?offset=9999&page_size=25 would render

@@ -1144,7 +1144,10 @@ async def close_period(
         select(Organization.name).where(Organization.id == actor_org_id)
     )
 
-    closing = await billing_service.get_current_period(db, actor_org_id)
+    # Read the clock once: with no open period, the anchor created here and the
+    # close below must use the same date.
+    today = datetime.date.today()
+    closing = await billing_service.get_current_period(db, actor_org_id, today=today)
     closed_period_id = closing.id
     closed_period_start = closing.start_date
 
@@ -1184,7 +1187,9 @@ async def close_period(
         )
 
     try:
-        new_period = await billing_service.close_period(db, actor_org_id, close_date)
+        new_period = await billing_service.close_period(
+            db, actor_org_id, close_date, today=today
+        )
     except Exception as exc:  # noqa: BLE001 — nothing may close unaudited.
         # ValidationError (close date before the period start) is not the only
         # way out of `close_period`: it also raises RuntimeError when the row
@@ -1211,9 +1216,8 @@ async def close_period(
         "success",
         close_date=resolved_close_date.isoformat(),
         # TBD-241 D10: a VERBATIM echo of the raw parameter, null when absent.
-        # Never re-derive the service's "yesterday" default to fill it — that is
-        # what the docstring above forbids, and under D2 it would additionally
-        # drift, because this route deliberately does not pass `today`.
+        # Never re-derive the service's "yesterday" default to fill it: that is
+        # what the docstring above forbids.
         # Honest limitation: the UI sends no `close_date`, so this key is null
         # for every human close and the audit row alone cannot distinguish
         # "asked for 07-27, clamped to 05-24" from "asked for 05-24". The clamp

@@ -1180,6 +1180,20 @@ describe("DashboardDataProvider — Phase 2b: toggleSpendingSort", () => {
   });
 });
 
+/**
+ * The latest recent-transactions page request. A chart-filter change starts
+ * one, and its setStates land after the click's act() has closed. A test that
+ * ends on the click must await this in waitFor, which also flushes the
+ * response, or they land after the test body as act() warnings (TBD-447).
+ */
+function lastPageUrl(): string {
+  return vi
+    .mocked(apiFetch)
+    .mock.calls.map((c) => String(c[0]))
+    .filter((u) => u.startsWith("/api/v1/transactions?"))
+    .at(-1)!;
+}
+
 describe("DashboardDataProvider — Phase 2b: chartFilter", () => {
   it("setChartFilter sets the filter value", async () => {
     vi.mocked(apiFetch).mockImplementation(makeApiFetchHandler() as never);
@@ -1198,6 +1212,7 @@ describe("DashboardDataProvider — Phase 2b: chartFilter", () => {
 
     // TBD-221: a category_id, not a name.
     expect(screen.getByTestId("chart-filter").textContent).toBe("10");
+    await waitFor(() => expect(lastPageUrl()).toContain("&category_id=10&"));
   });
 
   it("setChartFilter(null) clears the filter", async () => {
@@ -1213,11 +1228,13 @@ describe("DashboardDataProvider — Phase 2b: chartFilter", () => {
       screen.getByTestId("set-chart-filter").click();
     });
     expect(screen.getByTestId("chart-filter").textContent).toBe("10");
+    await waitFor(() => expect(lastPageUrl()).toContain("&category_id=10&"));
 
     act(() => {
       screen.getByTestId("clear-chart-filter").click();
     });
     expect(screen.getByTestId("chart-filter").textContent).toBe("null");
+    await waitFor(() => expect(lastPageUrl()).not.toContain("category_id="));
   });
 
   it("setPeriodIdx clears chartFilter", async () => {

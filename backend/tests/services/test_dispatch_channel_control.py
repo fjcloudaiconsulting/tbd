@@ -141,3 +141,44 @@ async def test_email_body_none_falls_back_to_body(session_factory, org_with_memb
             await db.commit()
     m.assert_awaited_once()
     assert m.await_args.kwargs["body"] == "same body everywhere"
+
+
+@pytest.mark.asyncio
+async def test_defer_email_to_collects_instead_of_sending(session_factory, org_with_member):
+    """TBD-454: rows are written and counted as before, no email goes out, and
+    the caller gets exactly what would have been sent, minus opted-out members."""
+    async with session_factory() as db:
+        muted = User(
+            org_id=org_with_member, username="muted", email="muted@test.io",
+            password_hash="x", role=Role.MEMBER, is_active=True, email_verified=True,
+        )
+        db.add(muted)
+        await db.flush()
+        prefs = ns._default_preferences(muted.id)
+        prefs.email_cc_statement = False
+        db.add(prefs)
+        await db.commit()
+
+    deferred: list[ns.DeferredEmail] = []
+    with patch.object(ns, "send_notification_email", new=AsyncMock()) as send:
+        async with session_factory() as db:
+            written = await ns.dispatch_notification_to_org_members(
+                db,
+                org_id=org_with_member,
+                category=NotificationCategory.CC_STATEMENT,
+                event_type="t",
+                title="x",
+                body="in-app 100.00 EUR due",
+                email_body="open the app",
+                link_url="/accounts",
+                defer_email_to=deferred,
+            )
+            await db.commit()
+        send.assert_not_awaited()
+        assert written == 2
+        assert [e.email for e in deferred] == ["member-a@test.io"]
+
+        await ns.send_deferred_emails(deferred)
+    send.assert_awaited_once_with(
+        "member-a@test.io", title="x", body="open the app", link_url="/accounts"
+    )

@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 
 import AdminAnalyticsPage from "@/app/admin/analytics/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -143,7 +144,7 @@ describe("AdminAnalyticsPage", () => {
   it("renders the analytics envelope for a superadmin", async () => {
     serve([{ path: "/api/v1/admin/analytics", body: POPULATED_RESPONSE }]);
 
-    render(<AdminAnalyticsPage />);
+    renderWithSWR(<AdminAnalyticsPage />);
 
     await screen.findByText(/Successful logins/i);
     expect(screen.getByText(/Transactions created/i)).toBeInTheDocument();
@@ -156,7 +157,7 @@ describe("AdminAnalyticsPage", () => {
   it("renders empty-state copy when no activity is present", async () => {
     serve([{ path: "/api/v1/admin/analytics", body: EMPTY_RESPONSE }]);
 
-    render(<AdminAnalyticsPage />);
+    renderWithSWR(<AdminAnalyticsPage />);
 
     await waitFor(() => {
       expect(
@@ -179,7 +180,7 @@ describe("AdminAnalyticsPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminAnalyticsPage />);
+    renderWithSWR(<AdminAnalyticsPage />);
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
@@ -202,7 +203,7 @@ describe("AdminAnalyticsPage", () => {
       refreshMe: vi.fn(),
     });
 
-    render(<AdminAnalyticsPage />);
+    renderWithSWR(<AdminAnalyticsPage />);
 
     await screen.findByText(/Successful logins/i);
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");

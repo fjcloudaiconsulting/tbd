@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 import AdminOrgsPage from "@/app/admin/orgs/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -103,7 +104,7 @@ describe("AdminOrgsPage", () => {
       total: 1, limit: 50, offset: 0,
     } }]);
 
-    render(<AdminOrgsPage />);
+    renderWithSWR(<AdminOrgsPage />);
 
     await screen.findByText("Acme");
     expect(screen.getByText("free")).toBeInTheDocument();
@@ -118,7 +119,7 @@ describe("AdminOrgsPage", () => {
       login: vi.fn(), register: vi.fn(), logout: vi.fn(), refreshMe: vi.fn(),
     });
 
-    render(<AdminOrgsPage />);
+    renderWithSWR(<AdminOrgsPage />);
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
@@ -148,7 +149,7 @@ describe("AdminOrgsPage", () => {
       login: vi.fn(), register: vi.fn(), logout: vi.fn(), refreshMe: vi.fn(),
     });
 
-    render(<AdminOrgsPage />);
+    renderWithSWR(<AdminOrgsPage />);
 
     await screen.findByText("Beta Co");
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");
@@ -163,7 +164,7 @@ describe("AdminOrgsPage", () => {
       { path: "/api/v1/admin/orgs", body: { items: [], total: 0, limit: 50, offset: 0 } },
     ]);
 
-    render(<AdminOrgsPage />);
+    renderWithSWR(<AdminOrgsPage />);
 
     const button = await screen.findByRole("button", {
       name: /sweep expired overrides/i,
@@ -180,5 +181,22 @@ describe("AdminOrgsPage", () => {
       );
     });
     await screen.findByText("Removed 3 expired overrides.");
+  });
+
+  it("shows a failed sweep and drops the message when the list changes", async () => {
+    serve([
+      { path: "/api/v1/admin/orgs/feature-overrides/sweep-expired", method: "POST", body: new Error("sweep down") },
+      { path: "/api/v1/admin/orgs", body: { items: [], total: 0, limit: 50, offset: 0 } },
+    ]);
+
+    renderWithSWR(<AdminOrgsPage />);
+
+    await screen.findByText("No organizations match.");
+    fireEvent.click(screen.getByRole("button", { name: /sweep expired overrides/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Sweep$/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("sweep down");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Name/ }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

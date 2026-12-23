@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.notification import NotificationCategory
 from app.models.user import Organization
 from app.services.billing_service import current_cycle_window
-from app.services.notification_service import dispatch_notification_to_org_members
+from app.services.notification_service import DeferredEmail, dispatch_notification_to_org_members
 from app.services.notification_templates import scheduler_billing_close_reminder
 from app.services.scheduler import org_settings
 from app.services.scheduler.audit import record_reminder, reminder_already_sent
@@ -36,10 +36,14 @@ class BillingReminderJob:
         days_until = (boundary - today).days
         audit_id = await record_reminder(org=org, period_start=boundary, detail={"days_until": days_until})
         title, body, link = scheduler_billing_close_reminder(close_date=boundary, days_until=days_until)
+        emails: list[DeferredEmail] = []
         await dispatch_notification_to_org_members(
             db, org_id=org.id, category=NotificationCategory.ORG_ACTIVITY,
             event_type="scheduler.billing_close.reminder",
             title=title, body=body, link_url=link, audit_event_id=audit_id,
+            defer_email_to=emails,
         )
         await db.commit()
-        return JobResult.ok({"period_start": boundary.isoformat(), "days_until": days_until})
+        return JobResult.ok(
+            {"period_start": boundary.isoformat(), "days_until": days_until}, emails=emails
+        )
