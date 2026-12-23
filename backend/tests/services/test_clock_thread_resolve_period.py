@@ -11,17 +11,17 @@ hangs off it.
 
 ``budget_service`` and ``forecast_plan_service`` each take an injectable
 ``today`` and each dropped it at every ``resolve_period`` call. These fences
-pin the thread at the eight call sites.
+pin the thread at the call sites that can auto-create.
 
 Every *fence* date below is 2099, which the wall clock cannot equal — a fence
 for "uses the injected clock, not ``date.today()``" is vacuous the moment the
 two can coincide (``reference_wall_clock_date_bomb_tests``, class 2).
 
-⚠ There are SEVEN fences and ONE guard, and the distinction matters when
+⚠ There are SIX fences and ONE guard, and the distinction matters when
 reading a green run. The ``today=None`` guard at the bottom re-reads
 ``date.today()`` on purpose: what it pins is "omitting the argument still
 works", not "the injected clock won". It is green against unmodified ``main``
-by design, so it is not evidence the thread is present. Only the seven 2099
+by design, so it is not evidence the thread is present. Only the six 2099
 assertions are.
 
 ``cycle_day`` is 15 everywhere, deliberately NOT 1: ``get_current_period``'s
@@ -191,31 +191,6 @@ async def test_get_or_create_plan_threads_its_clock_into_the_auto_create(
 
     assert await _anchors(session_factory) == [EXPECTED_ANCHOR], _msg(
         "get_or_create_plan"
-    )
-
-
-async def test_get_plan_for_period_threads_its_clock_into_the_auto_create(
-    session_factory,
-):
-    """FENCE — forecast_plan_service.get_plan_for_period.
-
-    ⚠ This function is documented as side-effect-free ("visiting the Dashboard
-    doesn't pollute the database with empty drafts") — that promise covers the
-    *plan* row only. `resolve_period`'s fallback still auto-creates the
-    *period*, which is precisely why the clock has to reach it.
-    """
-    await _seed_org_without_any_period(session_factory)
-
-    async with session_factory() as db:
-        assert (
-            await forecast_plan_service.get_plan_for_period(
-                db, ORG_ID, None, today=INJECTED
-            )
-            is None
-        )
-
-    assert await _anchors(session_factory) == [EXPECTED_ANCHOR], _msg(
-        "get_plan_for_period"
     )
 
 

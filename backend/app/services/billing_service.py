@@ -125,9 +125,8 @@ async def get_current_period(
     pass. ``budget_service.create_budgets_from_forecast`` also omits the
     clock and reaches this through :func:`resolve_period` when no period
     start is supplied. :func:`ensure_future_periods` anchors its cycles to
-    the open row.
-    TBD-845 tracks the settings close handler, which omits ``today`` but
-    needs to share the close operation's clock with bootstrap.
+    the open row. The settings close handler reads its clock once and passes
+    it through.
 
     :func:`resolve_period` passes the caller's clock through on its fallback
     to this function. An explicit period start only performs a lookup.
@@ -211,6 +210,29 @@ async def resolve_open_period(
     if period_start is None:
         return await find_open_period(db, org_id)
     return await resolve_period(db, org_id, period_start)
+
+
+async def resolve_period_for_read(
+    db: AsyncSession, org_id: int, period_start: datetime.date | None,
+    *, today: datetime.date,
+) -> BillingPeriod:
+    """:func:`resolve_open_period` for a read that needs a window even when no
+    period is open. READ-ONLY.
+
+    With no open row it returns what :func:`get_current_period` would: the row
+    already at the current cycle's start, else that open period UNSAVED
+    (``id`` is ``None``). Never add the result to the session.
+    """
+    period = await resolve_open_period(db, org_id, period_start)
+    if period is None:
+        cycle_day = await db.scalar(
+            select(Organization.billing_cycle_day).where(Organization.id == org_id)
+        )
+        start, _ = current_cycle_window(cycle_day or 1, today)
+        period = await _find_period_by_start(db, org_id, start)
+        if period is None:
+            period = BillingPeriod(org_id=org_id, start_date=start)
+    return period
 
 
 async def list_periods(db: AsyncSession, org_id: int) -> list[BillingPeriod]:
@@ -1101,8 +1123,9 @@ async def close_period(
     the D1 bound below. **It is now authoritative for the whole call** (TBD-297):
     it is resolved once at step 1 and threaded into ``get_current_period``, so
     the auto-create branch can no longer anchor a new row to a second clock.
-    One honest residual remains: the manual path supplies no ``today``, so it
-    reads ``date.today()`` here — one read, and every callee below shares it.
+    Both the scheduler and the manual settings close handler pass ``today``;
+    a caller that omits it falls back to ``date.today()`` at step 1 below, and
+    every callee below shares that one read.
 
     ``closed_ids`` is an optional **out-parameter**: when given, the id of the
     row this call actually closed is appended to it. D10 freezes the return

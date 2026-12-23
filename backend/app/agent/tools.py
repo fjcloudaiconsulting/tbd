@@ -10,10 +10,11 @@ themselves: those routes have no service layer, and calling the handler keeps
 the result byte-for-byte what REST returns instead of a second copy of the query.
 
 ⚠ The three period-based tools resolve the period READ-ONLY before calling the
-service and always pass it explicitly. ``list_budgets``, ``compute_forecast``
-and ``compute_spending_by_category`` all reach ``get_current_period`` when
-handed no period (or an unknown one), and that AUTO-CREATES and COMMITS a
-``BillingPeriod``: a read tool must never write.
+service and always pass it explicitly. ``list_budgets`` reaches
+``get_current_period`` when handed no period, and that AUTO-CREATES and COMMITS
+a ``BillingPeriod``: a read tool must never write. ``compute_forecast`` and
+``compute_spending_by_category`` silently answer for the current period when
+handed an unknown one.
 
 No module here may cause network egress (fenced by
 ``tests/agent/test_registry_fences.py``).
