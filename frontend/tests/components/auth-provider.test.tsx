@@ -10,6 +10,7 @@ import {
   signInWithAccessToken,
 } from "@/lib/api";
 import type { User } from "@/lib/types";
+import { serve, type ServeRoute } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   // Keep the real error classes so the AuthProvider's instanceof
@@ -48,6 +49,39 @@ const TEST_USER: User = {
   trial_end: null,
 };
 
+
+// AuthProvider's endpoints, addressed by path + method so an unrelated fetch
+// cannot consume a reply meant for the status/refresh/me sequence.
+const AUTH_STATUS = "/api/v1/auth/status";
+const AUTH_REFRESH = "/api/v1/auth/refresh";
+const AUTH_ME = "/api/v1/auth/me";
+const AUTH_LOGIN = "/api/v1/auth/login";
+const AUTH_LOGOUT = "/api/v1/auth/logout";
+
+const statusGet = (body: unknown): ServeRoute => ({ path: AUTH_STATUS, body });
+const statusSeq = (...sequence: unknown[]): ServeRoute => ({ path: AUTH_STATUS, sequence });
+const refreshPost = (body: unknown): ServeRoute => ({
+  path: AUTH_REFRESH,
+  method: "POST",
+  body,
+});
+const refreshSeq = (...sequence: unknown[]): ServeRoute => ({
+  path: AUTH_REFRESH,
+  method: "POST",
+  sequence,
+});
+const meGet = (body: unknown): ServeRoute => ({ path: AUTH_ME, body });
+const meSeq = (...sequence: unknown[]): ServeRoute => ({ path: AUTH_ME, sequence });
+const loginPost = (body: unknown): ServeRoute => ({
+  path: AUTH_LOGIN,
+  method: "POST",
+  body,
+});
+const logoutPost = (body: unknown): ServeRoute => ({
+  path: AUTH_LOGOUT,
+  method: "POST",
+  body,
+});
 
 function Harness() {
   const { user, loading, needsSetup, billingUiEnabled, features, login, logout } = useAuth();
@@ -115,7 +149,7 @@ describe("AuthProvider", () => {
   }
 
   it("stops at setup mode without attempting session restore", async () => {
-    apiFetchMock.mockResolvedValueOnce({ needs_setup: true });
+    serve([statusGet({ needs_setup: true })]);
 
     render(
       <AuthProvider>
@@ -133,10 +167,11 @@ describe("AuthProvider", () => {
   });
 
   it("restores an existing session on mount", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -156,11 +191,12 @@ describe("AuthProvider", () => {
   });
 
   it("logs in interactively and loads the current user", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))
-      .mockResolvedValueOnce({ access_token: "login-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+      loginPost({ access_token: "login-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -190,13 +226,12 @@ describe("AuthProvider", () => {
   it("login() retries /auth/me on transient timeout and succeeds", async () => {
     // /login succeeds. /auth/me times out twice then returns the user.
     // login() resolves and the caller can safely push /dashboard.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })                    // restore /status
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))   // restore /refresh terminal
-      .mockResolvedValueOnce({ access_token: "login-token" })           // login POST /login
-      .mockRejectedValueOnce(new ApiTimeoutError())                     // login /me attempt 1
-      .mockRejectedValueOnce(new ApiTimeoutError())                     // login /me attempt 2
-      .mockResolvedValueOnce(TEST_USER);                                // login /me attempt 3
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+      loginPost({ access_token: "login-token" }),
+      meSeq(new ApiTimeoutError(), new ApiTimeoutError(), TEST_USER),
+    ]);
 
     fakeBackoffClock();
     render(<AuthProvider><Harness /></AuthProvider>);
@@ -216,13 +251,12 @@ describe("AuthProvider", () => {
     // The caller (LoginPageBody) catches and shows an error message
     // instead of pushing /dashboard — which would have triggered
     // AppShell's `!loading && !user` redirect back to /login.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))
-      .mockResolvedValueOnce({ access_token: "login-token" })
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError());
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+      loginPost({ access_token: "login-token" }),
+      meSeq(new ApiTimeoutError(), new ApiTimeoutError(), new ApiTimeoutError()),
+    ]);
 
     fakeBackoffClock();
     render(<AuthProvider><Harness /></AuthProvider>);
@@ -253,11 +287,12 @@ describe("AuthProvider", () => {
     // rejects with 401. Treat as terminal: clear accessToken + user,
     // rethrow. The login flow aborts; the caller's catch shows an
     // error.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))
-      .mockResolvedValueOnce({ access_token: "login-token" })
-      .mockRejectedValueOnce(new ApiResponseError(401, "user inactive"));
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+      loginPost({ access_token: "login-token" }),
+      meGet(new ApiResponseError(401, "user inactive")),
+    ]);
 
     render(<AuthProvider><Harness /></AuthProvider>);
     await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
@@ -279,10 +314,11 @@ describe("AuthProvider", () => {
   });
 
   it("surfaces MFA challenges to the caller", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))
-      .mockResolvedValueOnce({ mfa_required: true, mfa_token: "mfa-token" });
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+      loginPost({ mfa_required: true, mfa_token: "mfa-token" }),
+    ]);
 
     render(
       <AuthProvider>
@@ -305,11 +341,12 @@ describe("AuthProvider", () => {
   });
 
   it("clears user state on logout even if the API call fails", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER)
-      .mockRejectedValueOnce(new Error("network down"));
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+      logoutPost(new Error("network down")),
+    ]);
 
     render(
       <AuthProvider>
@@ -331,10 +368,11 @@ describe("AuthProvider", () => {
   });
 
   it("clears user state when apiFetch dispatches auth:unauthenticated", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -364,12 +402,11 @@ describe("AuthProvider", () => {
     // on the third attempt. The user must end up signed in — without
     // the retry budget the first timeout would land them on /login
     // even though their cookie was perfectly valid.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockResolvedValueOnce({ access_token: "recovered-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshSeq(new ApiTimeoutError(), new ApiTimeoutError(), { access_token: "recovered-token" }),
+      meGet(TEST_USER),
+    ]);
 
     fakeBackoffClock();
     render(
@@ -386,11 +423,14 @@ describe("AuthProvider", () => {
   });
 
   it("retries /auth/refresh on transient 5xx during restore", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(503, "refresh_transient"))
-      .mockResolvedValueOnce({ access_token: "recovered-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshSeq(
+        new ApiResponseError(503, "refresh_transient"),
+        { access_token: "recovered-token" },
+      ),
+      meGet(TEST_USER),
+    ]);
 
     fakeBackoffClock();
     render(
@@ -409,9 +449,10 @@ describe("AuthProvider", () => {
   it("does NOT retry /auth/refresh on terminal 401 during restore", async () => {
     // A terminal 401 means the refresh cookie is dead — retrying just
     // wastes 750ms on the way to the login page.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"));
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost(new ApiResponseError(401, "no session")),
+    ]);
 
     render(
       <AuthProvider>
@@ -432,11 +473,11 @@ describe("AuthProvider", () => {
     // /auth/status is the FIRST cold-start endpoint AuthProvider hits.
     // A timeout here used to cascade the whole restore flow into the
     // signed-out tree even when /auth/refresh would have succeeded.
-    apiFetchMock
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "recovered-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusSeq(new ApiTimeoutError(), { needs_setup: false }),
+      refreshPost({ access_token: "recovered-token" }),
+      meGet(TEST_USER),
+    ]);
 
     fakeBackoffClock();
     render(
@@ -459,15 +500,17 @@ describe("AuthProvider", () => {
     // 2026-05-18 review fix: keep loading=true so the user sees the
     // spinner and can reload to retry; do not assume a transient
     // failure proves the session is dead.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      // TBD-625: the next restore pass, once the backend is back.
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusSeq({ needs_setup: false }, { needs_setup: false }),
+      refreshSeq(
+        new ApiTimeoutError(),
+        new ApiTimeoutError(),
+        new ApiTimeoutError(),
+        // TBD-625: the next restore pass, once the backend is back.
+        { access_token: "restored-token" },
+      ),
+      meGet(TEST_USER),
+    ]);
 
     // An exact clock (no shouldAdvanceTime) so the backoff schedule itself is
     // pinned: each retry fires on its 250ms / 500ms boundary, not before.
@@ -505,12 +548,11 @@ describe("AuthProvider", () => {
     // /auth/refresh succeeds. /auth/me times out twice then succeeds
     // on the third attempt. The user must end up signed in — a
     // single transient failure used to land them at /login.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meSeq(new ApiTimeoutError(), new ApiTimeoutError(), TEST_USER),
+    ]);
 
     fakeBackoffClock();
     render(
@@ -532,10 +574,11 @@ describe("AuthProvider", () => {
     // means the access token the refresh handed us is being rejected
     // by /me — treat as real logout: clear access token, set user to
     // null, allow AppShell to redirect.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"));
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(new ApiResponseError(401, "no session")),
+    ]);
 
     render(
       <AuthProvider>
@@ -561,9 +604,7 @@ describe("AuthProvider", () => {
     // Even before the status fetch settles, gated components must see
     // billingUiEnabled=false so the trial banner / settings tab stay
     // hidden on first render. (Pre-payment is the safe default.)
-    apiFetchMock.mockImplementation(
-      () => new Promise(() => {}), // never resolves
-    );
+    serve([statusGet(new Promise(() => {}))]);
 
     render(
       <AuthProvider>
@@ -575,10 +616,11 @@ describe("AuthProvider", () => {
   });
 
   it("flows billing_ui_enabled=true from /auth/status into context", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false, billing_ui_enabled: true })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false, billing_ui_enabled: true }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -595,10 +637,11 @@ describe("AuthProvider", () => {
   it("treats missing billing_ui_enabled in status payload as false", async () => {
     // Defensive: an older API revision that doesn't include the new
     // key must keep the customer-facing billing surface hidden.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -615,9 +658,7 @@ describe("AuthProvider", () => {
   // ── Resolved per-org features object from /auth/status ─────────────────
 
   it("defaults features to { reports: false, plans: false } before /auth/status resolves", async () => {
-    apiFetchMock.mockImplementation(
-      () => new Promise(() => {}), // never resolves
-    );
+    serve([statusGet(new Promise(() => {}))]);
 
     render(
       <AuthProvider>
@@ -630,13 +671,14 @@ describe("AuthProvider", () => {
   });
 
   it("flows features.reports=true and features.plans=false from /auth/status into context", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({
+    serve([
+      statusGet({
         needs_setup: false,
         features: { reports: true, plans: false },
-      })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+      }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -654,10 +696,11 @@ describe("AuthProvider", () => {
   it("treats missing features key in status payload as { reports: false, plans: false }", async () => {
     // Defensive: an older API revision that doesn't include the features
     // key must keep all feature-gated surfaces hidden.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockResolvedValueOnce(TEST_USER);
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meGet(TEST_USER),
+    ]);
 
     render(
       <AuthProvider>
@@ -680,11 +723,14 @@ describe("AuthProvider", () => {
     // /auth/status WITH the Bearer token. The authenticated response carries
     // per-org overrides — here reports=true — which must win over the unauth
     // value. This is the core correctness guarantee for Finding [4].
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false, features: { reports: false, plans: false } }) // (1) unauth /status
-      .mockResolvedValueOnce({ access_token: "restored-token" })                                  // (2) /refresh
-      .mockResolvedValueOnce(TEST_USER)                                                           // (3) /me
-      .mockResolvedValueOnce({ features: { reports: true, plans: false } });                      // (4) authed /status
+    serve([
+      statusSeq(
+        { needs_setup: false, features: { reports: false, plans: false } }, // (1) unauth /status
+        { features: { reports: true, plans: false } },                      // (4) authed /status
+      ),
+      refreshPost({ access_token: "restored-token" }), // (2) /refresh
+      meGet(TEST_USER),                                 // (3) /me
+    ]);
 
     render(
       <AuthProvider>
@@ -709,12 +755,15 @@ describe("AuthProvider", () => {
     // Interactive login sets the access token, loads the user, then re-fetches
     // /auth/status. The authenticated response carries per-org overrides
     // (reports=true). The context must reflect the per-org value.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false, features: { reports: false, plans: false } }) // (1) unauth /status at boot
-      .mockRejectedValueOnce(new ApiResponseError(401, "no session"))                            // (2) /refresh terminal — not signed in
-      .mockResolvedValueOnce({ access_token: "login-token" })                                   // (3) /login POST
-      .mockResolvedValueOnce(TEST_USER)                                                          // (4) /me
-      .mockResolvedValueOnce({ features: { reports: true, plans: false } });                     // (5) authed /status
+    serve([
+      statusSeq(
+        { needs_setup: false, features: { reports: false, plans: false } }, // (1) unauth /status at boot
+        { features: { reports: true, plans: false } },                      // (5) authed /status
+      ),
+      refreshPost(new ApiResponseError(401, "no session")), // (2) /refresh terminal — not signed in
+      loginPost({ access_token: "login-token" }),           // (3) /login POST
+      meGet(TEST_USER),                                     // (4) /me
+    ]);
 
     render(
       <AuthProvider>
@@ -746,11 +795,14 @@ describe("AuthProvider", () => {
     // If the authenticated re-fetch throws, features must remain at the
     // global/env-level values from the initial unauthenticated read — the
     // failure must not prevent the user reaching the app or crash the flow.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false, features: { reports: true, plans: false } }) // (1) unauth /status
-      .mockResolvedValueOnce({ access_token: "restored-token" })                               // (2) /refresh
-      .mockResolvedValueOnce(TEST_USER)                                                        // (3) /me
-      .mockRejectedValueOnce(new ApiTimeoutError());                                           // (4) authed /status fails
+    serve([
+      statusSeq(
+        { needs_setup: false, features: { reports: true, plans: false } }, // (1) unauth /status
+        new ApiTimeoutError(),                                             // (4) authed /status fails
+      ),
+      refreshPost({ access_token: "restored-token" }), // (2) /refresh
+      meGet(TEST_USER),                                 // (3) /me
+    ]);
 
     render(
       <AuthProvider>
@@ -772,12 +824,15 @@ describe("AuthProvider", () => {
     // After a successful session with per-org features enabled, logout must
     // reset features to the fail-closed default so a signed-out user
     // does not retain the previous org's feature resolution.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false, features: { reports: false, plans: false } }) // (1) unauth /status
-      .mockResolvedValueOnce({ access_token: "restored-token" })                                 // (2) /refresh
-      .mockResolvedValueOnce(TEST_USER)                                                          // (3) /me
-      .mockResolvedValueOnce({ features: { reports: true, plans: true } })                       // (4) authed /status
-      .mockRejectedValueOnce(new Error("network down"));                                         // (5) /logout best-effort fail
+    serve([
+      statusSeq(
+        { needs_setup: false, features: { reports: false, plans: false } }, // (1) unauth /status
+        { features: { reports: true, plans: true } },                       // (4) authed /status
+      ),
+      refreshPost({ access_token: "restored-token" }), // (2) /refresh
+      meGet(TEST_USER),                                 // (3) /me
+      logoutPost(new Error("network down")),            // (5) /logout best-effort fail
+    ]);
 
     render(
       <AuthProvider>
@@ -808,12 +863,11 @@ describe("AuthProvider", () => {
     // session. The user can reload to retry; the access token is
     // preserved so the reload's silent refresh path is not forced.
     // 2026-05-18 review fix.
-    apiFetchMock
-      .mockResolvedValueOnce({ needs_setup: false })
-      .mockResolvedValueOnce({ access_token: "restored-token" })
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError())
-      .mockRejectedValueOnce(new ApiTimeoutError());
+    serve([
+      statusGet({ needs_setup: false }),
+      refreshPost({ access_token: "restored-token" }),
+      meSeq(new ApiTimeoutError(), new ApiTimeoutError(), new ApiTimeoutError()),
+    ]);
 
     fakeBackoffClock();
     render(

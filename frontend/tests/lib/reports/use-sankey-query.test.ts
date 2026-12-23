@@ -6,17 +6,18 @@
  * ``runSankeyQuery`` delegates to) posts to the real URL without hitting the
  * network.
  *
- * The hook tests use ``renderHook`` from ``@testing-library/react`` with an
- * SWR ``SWRConfig`` wrapper to disable deduplication/caching between cases.
+ * The hook tests use ``renderHookWithSWR`` from the shared
+ * ``tests/utils/render-with-swr`` harness to disable deduplication/caching
+ * between cases.
  */
 
-import { renderHook, waitFor } from "@testing-library/react";
-import { createElement } from "react";
-import { SWRConfig } from "swr";
+import { waitFor } from "@testing-library/react";
+
 import { setAccessToken, signInWithAccessToken } from "@/lib/api";
 import { runSankeyQuery } from "@/lib/reports/api";
 import { useSankeyQuery } from "@/lib/reports/useSankeyQuery";
 import type { CanvasFilters, SankeyResponse, SankeyWidget } from "@/lib/reports/types";
+import { renderHookWithSWR } from "@/tests/utils/render-with-swr";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -50,15 +51,6 @@ function makeWidget(overrides: Partial<SankeyWidget["config"]> = {}): SankeyWidg
       ...overrides,
     },
   };
-}
-
-/** SWR wrapper that disables deduplication so each test gets a fresh fetch. */
-function swrWrapper({ children }: { children: React.ReactNode }) {
-  return createElement(
-    SWRConfig,
-    { value: { provider: () => new Map(), dedupingInterval: 0 } },
-    children,
-  );
 }
 
 // ─── runSankeyQuery ──────────────────────────────────────────────────────────
@@ -151,9 +143,8 @@ describe("useSankeyQuery", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(MOCK_SANKEY_RESPONSE));
 
     const widget = makeWidget();
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -172,9 +163,8 @@ describe("useSankeyQuery", () => {
     };
     const widget = makeWidget();
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, canvasFilters),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -197,9 +187,8 @@ describe("useSankeyQuery", () => {
       filters: { date_range: { start: "2026-02-01", end: "2026-02-28" } },
     });
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, canvasFilters),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -222,9 +211,8 @@ describe("useSankeyQuery", () => {
     const canvasFilters: CanvasFilters = { status: "settled" };
     const widget = makeWidget();
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, canvasFilters),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -244,9 +232,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget({ spending_granularity: "category_master" });
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -260,9 +247,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget({ top_n: 5 });
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -276,9 +262,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget(); // no top_n
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -292,9 +277,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget();
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -314,9 +298,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget({ filters: { transfers_only: true } });
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -332,9 +315,8 @@ describe("useSankeyQuery", () => {
 
     const widget = makeWidget();
 
-    const { result } = renderHook(
+    const { result } = renderHookWithSWR(
       () => useSankeyQuery(widget, undefined),
-      { wrapper: swrWrapper },
     );
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));

@@ -1,5 +1,12 @@
 import type { ReactElement, ReactNode } from "react";
-import { render, type RenderOptions, type RenderResult } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  type RenderHookOptions,
+  type RenderHookResult,
+  type RenderOptions,
+  type RenderResult,
+} from "@testing-library/react";
 import { SWRConfig } from "swr";
 
 /**
@@ -38,6 +45,23 @@ export function renderWithSWR(
     ...result,
     rerender: (node: ReactNode) => result.rerender(withSWR(node)),
   };
+}
+
+/**
+ * The `renderHook` counterpart of `renderWithSWR`: same per-call cache Map and
+ * `dedupingInterval: 0`, reused across the renderHook's rerenders.
+ */
+export function renderHookWithSWR<Result, Props>(
+  callback: (initialProps: Props) => Result,
+  options?: RenderHookOptions<Props>,
+): RenderHookResult<Result, Props> {
+  const cache = new Map();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
+      {children}
+    </SWRConfig>
+  );
+  return renderHook(callback, { ...options, wrapper });
 }
 
 export { screen, waitFor, fireEvent, act, within } from "@testing-library/react";

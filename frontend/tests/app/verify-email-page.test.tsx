@@ -7,14 +7,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import VerifyEmailPage from "@/app/verify-email/page";
-import { ApiResponseError } from "@/lib/api";
+import { ApiResponseError, apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 
-const apiFetchMock = vi.fn();
+const VERIFY = "/api/v1/auth/verify-email";
 let tokenParam = "";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  apiFetch: (...args: unknown[]) => apiFetchMock(...args),
+  apiFetch: vi.fn(),
 }));
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({ user: null }) }));
 // Reads the live URL, as Next.js does: once the page strips ?token= from the
@@ -22,6 +23,8 @@ vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({ user: null 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
+
+const apiFetchMock = vi.mocked(apiFetch);
 
 const b64url = (o: object) =>
   btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -47,8 +50,12 @@ function renderPage() {
   return render(<VerifyEmailPage />);
 }
 
-async function reachForm() {
-  apiFetchMock.mockRejectedValueOnce(required());
+function serveVerify(...replies: unknown[]) {
+  serve([{ path: VERIFY, method: "POST", sequence: replies }]);
+}
+
+async function reachForm(next?: unknown) {
+  serveVerify(...(next === undefined ? [required()] : [required(), next]));
   renderPage();
   return screen.findByLabelText("Password");
 }
@@ -82,8 +89,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("submit posts {token, password} and shows success", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockResolvedValueOnce({ detail: "Email verified" });
+    const field = await reachForm({ detail: "Email verified" });
     fireEvent.change(field, { target: { value: "hunter2hunter2" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     await screen.findByText("Email verified!");
@@ -94,8 +100,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("Enter submits the form", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockResolvedValueOnce({ detail: "Email verified" });
+    const field = await reachForm({ detail: "Email verified" });
     fireEvent.change(field, { target: { value: "pw-pw-pw-1" } });
     fireEvent.submit(field.closest("form")!);
     await screen.findByText("Email verified!");
@@ -103,8 +108,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("password_incorrect shows an inline alert and keeps the field", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockRejectedValueOnce(incorrect());
+    const field = await reachForm(incorrect());
     fireEvent.change(field, { target: { value: "nope-nope-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     const alert = await screen.findByRole("alert");
@@ -113,8 +117,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("a 429 keeps the form with an inline message", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockRejectedValueOnce(new ApiResponseError(429, "Too many requests"));
+    const field = await reachForm(new ApiResponseError(429, "Too many requests"));
     fireEvent.change(field, { target: { value: "pw-pw-pw-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     await screen.findByRole("alert");
@@ -122,8 +125,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("a generic invalid-token 400 on resubmit is the final screen", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockRejectedValueOnce(
+    const field = await reachForm(
       new ApiResponseError(400, "Invalid or expired verification token"),
     );
     fireEvent.change(field, { target: { value: "pw-pw-pw-1" } });
@@ -133,8 +135,7 @@ describe("verify-email page, password confirmation", () => {
   });
 
   it("a 409 on resubmit goes straight to the final screen with its message", async () => {
-    const field = await reachForm();
-    apiFetchMock.mockRejectedValueOnce(new ApiResponseError(409, "That address is now in use."));
+    const field = await reachForm(new ApiResponseError(409, "That address is now in use."));
     fireEvent.change(field, { target: { value: "pw-pw-pw-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     await screen.findByText("That address is now in use.");
@@ -151,9 +152,8 @@ describe("verify-email page, password confirmation", () => {
 
   it("a garbage token still renders the form and posts", async () => {
     tokenParam = "garbage";
-    const field = await reachForm();
+    const field = await reachForm({ detail: "Email verified" });
     expect(screen.getByRole("link", { name: "Forgot password?" })).toBeTruthy();
-    apiFetchMock.mockResolvedValueOnce({ detail: "Email verified" });
     fireEvent.change(field, { target: { value: "pw-pw-pw-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     await waitFor(() => expect(bodies()[1]).toEqual({ token: "garbage", password: "pw-pw-pw-1" }));
@@ -170,7 +170,7 @@ describe("verify-email page, password confirmation", () => {
     [400, "Invalid or expired verification token"],
     [409, "That address is now in use."],
   ])("an initial %i is the final screen with no Password field", async (status, msg) => {
-    apiFetchMock.mockRejectedValueOnce(new ApiResponseError(status, msg));
+    serveVerify(new ApiResponseError(status, msg));
     renderPage();
     await screen.findByText(msg);
     expect(screen.queryByLabelText("Password")).toBeNull();

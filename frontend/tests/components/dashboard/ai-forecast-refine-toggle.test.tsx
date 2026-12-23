@@ -6,6 +6,7 @@ import AIForecastRefineToggle, {
   type RefinedForecastResponse,
 } from "@/components/dashboard/AIForecastRefineToggle";
 import { setBalancesHidden } from "@/lib/format";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -83,14 +84,28 @@ beforeEach(() => {
   mockedFetch.mockReset();
 });
 
+const ESTIMATE = "/api/v1/ai/forecast/refine/estimate";
+const REFINE = "/api/v1/ai/forecast/refine";
+
+function serveForecast(
+  estimate: unknown = estimateFixture(),
+  refined: unknown = refinedFixture(),
+) {
+  serve([
+    // More specific prefix first: REFINE is a prefix of ESTIMATE.
+    { path: ESTIMATE, method: "POST", body: estimate },
+    { path: REFINE, method: "POST", body: refined },
+  ]);
+}
+
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 describe("AIForecastRefineToggle - idle and apply flow", () => {
   it("renders the apply CTA when idle; clicking opens the configure panel", async () => {
-    // First call is the estimate (on panel mount).
-    mockedFetch.mockResolvedValue(estimateFixture());
+    // Only the estimate route is hit before Confirm; the refine route is not called yet.
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     const button = screen.getByTestId("ai-forecast-refine-toggle");
@@ -112,9 +127,7 @@ describe("AIForecastRefineToggle - idle and apply flow", () => {
 
   it("opens the review step after Confirm; nothing is reflected until Apply", async () => {
     // First call: estimate. Second call: refine.
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(refinedFixture());
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -146,9 +159,7 @@ describe("AIForecastRefineToggle - idle and apply flow", () => {
   });
 
   it("shows the AI-refined badge after the user accepts and applies", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(refinedFixture());
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -184,9 +195,7 @@ describe("AIForecastRefineToggle - idle and apply flow", () => {
   });
 
   it("skipping a row reverts that category to baseline (zero net delta)", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(refinedFixture());
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -213,9 +222,7 @@ describe("AIForecastRefineToggle - idle and apply flow", () => {
   });
 
   it("Cancel on the review modal discards the result (back to idle)", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(refinedFixture());
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -236,9 +243,7 @@ describe("AIForecastRefineToggle - idle and apply flow", () => {
 
 describe("AIForecastRefineToggle - tooltip details", () => {
   it("toggles the detail panel and lists adjustments + anomalies", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(refinedFixture());
+    serveForecast();
 
     render(<AIForecastRefineToggle periodStart="2026-05-01" />);
     fireEvent.click(screen.getByTestId("ai-forecast-refine-toggle"));
@@ -288,9 +293,8 @@ describe("AIForecastRefineToggle - Hide balances (TBD-527)", () => {
   it("masks the LLM summary in the review modal and in the details panel", async () => {
     // provenance.summary is free LLM text; the refine prompt never forbids amounts.
     const SUMMARY = "Groceries rose to about 7373.37 this month.";
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(
+    serveForecast(
+      estimateFixture(),
         refinedFixture({ provenance: { ...refinedFixture().provenance, summary: SUMMARY } }),
       );
 
@@ -326,9 +330,8 @@ describe("AIForecastRefineToggle - Hide balances (TBD-527)", () => {
 
 describe("AIForecastRefineToggle - fallback handling", () => {
   it("shows fallback badge + reason when backend returns ai_applied=false", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(
+    serveForecast(
+      estimateFixture(),
         refinedFixture({
           refined_forecast_expense: "100.00",
           provenance: {
@@ -369,9 +372,8 @@ describe("AIForecastRefineToggle - fallback handling", () => {
   });
 
   it("shows forecast_window_not_monthly reason copy (TBD-261)", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(estimateFixture())
-      .mockResolvedValueOnce(
+    serveForecast(
+      estimateFixture(),
         refinedFixture({
           refined_forecast_expense: "100.00",
           provenance: {
@@ -412,9 +414,13 @@ describe("AIForecastRefineToggle - fallback handling", () => {
   });
 
   it("hides itself entirely when the estimate call returns a 403 (feature gate closed)", async () => {
-    mockedFetch.mockRejectedValue(
-      new ApiResponseError(403, "feature_not_enabled", "feature_not_enabled"),
-    );
+    serve([
+      {
+        path: ESTIMATE,
+        method: "POST",
+        body: new ApiResponseError(403, "feature_not_enabled", "feature_not_enabled"),
+      },
+    ]);
 
     const { container } = render(
       <AIForecastRefineToggle periodStart="2026-05-01" />,
