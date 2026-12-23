@@ -125,9 +125,8 @@ async def get_current_period(
     pass. ``budget_service.create_budgets_from_forecast`` also omits the
     clock and reaches this through :func:`resolve_period` when no period
     start is supplied. :func:`ensure_future_periods` anchors its cycles to
-    the open row.
-    TBD-845 tracks the settings close handler, which omits ``today`` but
-    needs to share the close operation's clock with bootstrap.
+    the open row. The settings close handler reads its clock once and passes
+    it through.
 
     :func:`resolve_period` passes the caller's clock through on its fallback
     to this function. An explicit period start only performs a lookup.
@@ -1124,8 +1123,9 @@ async def close_period(
     the D1 bound below. **It is now authoritative for the whole call** (TBD-297):
     it is resolved once at step 1 and threaded into ``get_current_period``, so
     the auto-create branch can no longer anchor a new row to a second clock.
-    One honest residual remains: the manual path supplies no ``today``, so it
-    reads ``date.today()`` here — one read, and every callee below shares it.
+    Both the scheduler and the manual settings close handler pass ``today``;
+    a caller that omits it falls back to ``date.today()`` at step 1 below, and
+    every callee below shares that one read.
 
     ``closed_ids`` is an optional **out-parameter**: when given, the id of the
     row this call actually closed is appended to it. D10 freezes the return
