@@ -1,6 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { renderWithSWR } from "../utils/render-with-swr";
+import { serve, type ServeRoute } from "../utils/serve-api";
 
 import ImportPage from "@/app/import/page";
 import { apiFetch } from "@/lib/api";
@@ -103,14 +104,16 @@ function basePreview(rows: ImportPreviewRow[]): ImportPreviewResponse {
  * Render the page, wait for accounts/categories to load (so the upload form
  * shows), then trigger the file upload to drop the preview into state.
  */
-async function renderAndPreview(preview: ImportPreviewResponse) {
-  const apiFetchMock = vi.mocked(apiFetch);
-  apiFetchMock.mockImplementation(((url: string) => {
-    if (url === "/api/v1/accounts") return Promise.resolve([ACCOUNT]);
-    if (url === "/api/v1/categories") return Promise.resolve([CATEGORY_EXP, CATEGORY_INC]);
-    if (url === "/api/v1/import/preview") return Promise.resolve(preview);
-    return Promise.resolve(undefined);
-  }) as never);
+async function renderAndPreview(
+  preview: ImportPreviewResponse,
+  extraRoutes: ServeRoute[] = [],
+) {
+  serve([
+    { path: "/api/v1/accounts", body: [ACCOUNT] },
+    { path: "/api/v1/categories", body: [CATEGORY_EXP, CATEGORY_INC] },
+    { path: "/api/v1/import/preview", method: "POST", body: preview },
+    ...extraRoutes,
+  ]);
 
   render(<ImportPage />);
 
@@ -681,25 +684,31 @@ describe("ImportPage transfer pill column", () => {
   it("a retried confirm reuses the preview's idempotency key (TBD-737)", async () => {
     const preview = basePreview([baseRow({ row_number: 1 })]);
 
-    await renderAndPreview(preview);
+    await renderAndPreview(preview, [
+      {
+        path: "/api/v1/import/confirm",
+        method: "POST",
+        sequence: [
+          new Error("network down"),
+          {
+            imported_count: 1,
+            paired_count: 0,
+            dropped_duplicate_count: 0,
+            skipped_count: 0,
+            error_count: 0,
+            errors: [],
+            import_id: 7,
+            replayed: true,
+          },
+        ],
+      },
+    ]);
 
     const selects = document.querySelectorAll("select");
     const defaultCatSelect = selects[selects.length - 1] as HTMLSelectElement;
     fireEvent.change(defaultCatSelect, { target: { value: "5" } });
 
-    // First confirm fails (e.g. the network dropped), the second succeeds.
     const apiFetchMock = vi.mocked(apiFetch);
-    apiFetchMock.mockRejectedValueOnce(new Error("network down") as never);
-    apiFetchMock.mockResolvedValueOnce({
-      imported_count: 1,
-      paired_count: 0,
-      dropped_duplicate_count: 0,
-      skipped_count: 0,
-      error_count: 0,
-      errors: [],
-      import_id: 7,
-      replayed: true,
-    } as never);
 
     fireEvent.click(screen.getByRole("button", { name: /import 1 transaction/i }));
     await screen.findByText(/network down|import failed/i);
