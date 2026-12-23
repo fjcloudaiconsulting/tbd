@@ -136,7 +136,7 @@ export function capPrimaryBuckets(
   sort: SortSpec | undefined,
 ): BreakdownRow[] {
   // 1. A time primary always reads chronologically, and keeps the TAIL —
-  //    the most recent N. Precedent: networth.py:277-284.
+  //    the most recent N, as an unsorted net-worth series does server-side.
   if (isTimeDimension(primaryKey)) {
     const chronological = [...rows].sort((a, b) =>
       String(a.label).localeCompare(String(b.label)),

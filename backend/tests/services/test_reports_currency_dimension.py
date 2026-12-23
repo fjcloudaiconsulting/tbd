@@ -2,7 +2,7 @@
 
 Four of the five report sources already publish currency as a dimension and a
 filter (``reports/sources/accounts.py:43,56``, ``recurring.py:54,69``,
-``networth.py:65,76``, ``credit_utilization.py:74,90``). ``transactions`` -- the
+``networth.py``, ``credit_utilization.py:74,90``). ``transactions`` -- the
 default source, the one every seeded widget is built on -- publishes neither, so a multi-currency org cannot
 separate its own money by hand. TBD-325 PR 2 papered over that with a SCOPE
 clause (``reports_query_service.py`` ``org_currency_filter``), which deletes the
@@ -10,8 +10,8 @@ non-primary money from the figure rather than partitioning it.
 
 ⚠ THE MECHANISM IS PARTITION ON REQUEST, NOT UNCONDITIONAL PARTITION, and the
 difference is not a preference. ``credit_utilization.py:305-308`` and
-``networth.py:281-283`` can always-group-then-pop because they sort and slice in
-PYTHON over the full grouped set, so their "is the whole result one currency?"
+``networth.py`` can always-group-then-pop because they sort and slice in PYTHON
+over the full grouped set, so their "is the whole result one currency?"
 predicate sees every row. This compiler applies a SQL ``LIMIT``
 (``reports_query_service.py`` step 6), so the same predicate would only ever see
 a PAGE: a two-currency org whose first page happens to sort all-EUR would get the

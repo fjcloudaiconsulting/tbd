@@ -277,8 +277,8 @@ describe("deriveWidgetNotices", () => {
 // ── TBD-484: the end is REPORTED, not inferred ─────────────────────
 //
 // `truncated` is not one fact. The server now says which end its limit
-// dropped, because the client could not: `networth` tail-keeps only on
-// its time-series branch, and `sort.dir` inverts the answer for the
+// dropped, because the client could not: `networth` tail-keeps only an
+// unsorted time series, and `sort.dir` inverts the answer for the
 // ranking sources too (every seeded line/area widget sends
 // `sort: {by:"dimension", dir:"asc"}` over `month`, so it keeps the
 // OLDEST rows and drops the NEWEST). The whole `(dataset, dimensions)`
