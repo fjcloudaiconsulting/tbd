@@ -97,7 +97,10 @@ async def update_profile(
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
 ):
-    if body.username is not None and body.username != current_user.username:
+    # Snapshot BEFORE the assignment, for the post-commit audit row.
+    old_username = current_user.username
+    username_changing = body.username is not None and body.username != old_username
+    if username_changing:
         # Enforce the stricter /register rules only on actual changes so
         # legacy users with a grandfathered short/looser username can
         # still update their other profile fields.
@@ -282,6 +285,27 @@ async def update_profile(
     # which expires the ORM instance; building the response here keeps the
     # return value independent of that and avoids a post-rollback lazy-load.
     user_response = _user_response(current_user)
+
+    if username_changing:
+        # TBD-476. /login accepts the username, so this is a credential
+        # change. The other profile fields (names, phone, avatar) are not
+        # credentials and deliberately get no row. Before the email block:
+        # its best-effort dispatch may roll back and expire `current_user`.
+        await audit_service.record_audit_event(
+            session_factory,
+            event_type="user.username.changed",
+            actor_user_id=current_user.id,
+            actor_email=current_user.email,
+            target_org_id=current_user.org_id,
+            target_org_name=current_user.organization.name,
+            request_id=_request_id(),
+            ip_address=get_client_ip(request),
+            outcome="success",
+            detail={
+                "old_username": old_username,
+                "new_username": current_user.username,
+            },
+        )
 
     if email_changing:
         # Audit AFTER the business commit succeeds. Independent-session
