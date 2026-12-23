@@ -605,14 +605,22 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     });
 
     renderWithSWR(<TransactionsPage />);
-    await waitForStableTxList();
-    fireEvent.click(await screen.findByLabelText("Next page", undefined, { timeout: 8000 }));
+    // Wait for the pagination control: it only mounts once the first list
+    // load has set total (30 > 25), so it pins the cold-mount settle this
+    // test needs without waitForStableTxList's per-poll role-name scan over
+    // every row in both layouts (measured ~130ms per scan).
+    fireEvent.click(await screen.findByLabelText("Next page"));
     await screen.findAllByLabelText("Select transaction 26");
     fireEvent.click(screen.getAllByLabelText("Select all on page")[0]);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete selected$/ }));
     confirmBulkDelete(await screen.findByRole("dialog"));
 
-    // Wait for the clamp's own reload of page 1 to land.
+    // One predicate for the clamp's own reload of page 1 AND both banners.
+    // Three sequential waits here (call made, rows back, banner text) each
+    // restarted the findBy poll window, and the clamp's reload empties the
+    // table for a frame before page 1 returns. Row 1's checkbox (the clamped
+    // page) plus both sentences is the settle point of the sequence.
+    const region = screen.getByTestId("transactions-live-region");
     await waitFor(() => {
       const calls = apiFetchMock.mock.calls.map(([u]) => u as string);
       const del = calls.indexOf("/api/v1/transactions/bulk-delete");
@@ -620,11 +628,7 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
       expect(
         calls.slice(del + 1).some((u) => u.startsWith("/api/v1/transactions?") && u.includes("offset=0")),
       ).toBe(true);
-    });
-    await screen.findAllByLabelText("Select transaction 1");
-
-    const region = screen.getByTestId("transactions-live-region");
-    await waitFor(() => {
+      expect(screen.getAllByLabelText("Select transaction 1").length).toBeGreaterThan(0);
       expect(region.textContent).toContain("Deleted 4 of the 5 transactions you selected. 1 was already gone.");
       expect(region.textContent).toContain("1 matched duplicate was marked rejected.");
     });
