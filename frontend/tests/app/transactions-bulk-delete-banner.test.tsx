@@ -567,9 +567,8 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
   });
 
   // TBD-541: legitimate headroom. The time is spread over real render and query
-  // work, not one slow wait. Under load (vitest pinned to one core shared with
-  // 3 busy loops) this test measured 2288-4951ms over 8 runs; with 5 busy
-  // loops 6060-8702ms over 8 runs. 20_000 matches
+  // work, not one slow wait: about 440ms alone, 6935-9651ms over 6 runs with
+  // vitest pinned to one core shared with 20 busy loops. 20_000 matches
   // transactions-server-pagination.test.tsx.
   it("both banners survive the page clamp when a bulk delete empties the last page", async () => {
     // 30 rows at 25 per page, user on page 2, deletes its 5 rows. The reload
@@ -610,20 +609,15 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     });
 
     renderWithSWR(<TransactionsPage />);
-    // Wait for the pagination control: it only mounts once the first list
-    // load has set total (30 > 25), so it pins the cold-mount settle this
-    // test needs without waitForStableTxList's per-poll role-name scan over
-    // every row in both layouts (measured ~130ms per scan).
+    // The pagination control only mounts once the first list load has set
+    // total (30 > 25), so it is the cold-mount settle point.
     fireEvent.click(await screen.findByLabelText("Next page"));
     await screen.findAllByLabelText("Select transaction 26");
     fireEvent.click(screen.getAllByLabelText("Select all on page")[0]);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete selected$/ }));
     confirmBulkDelete(await screen.findByRole("dialog"));
 
-    // Wait for the clamp's reload of page 1: the offset=0 list call after the
-    // bulk delete, page 1's row 1 checkbox back, and both banner sentences
-    // still on screen.
-    const region = screen.getByTestId("transactions-live-region");
+    // Wait for the clamp's own reload of page 1 to land.
     await waitFor(() => {
       const calls = apiFetchMock.mock.calls.map(([u]) => u as string);
       const del = calls.indexOf("/api/v1/transactions/bulk-delete");
@@ -631,7 +625,13 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
       expect(
         calls.slice(del + 1).some((u) => u.startsWith("/api/v1/transactions?") && u.includes("offset=0")),
       ).toBe(true);
-      expect(screen.getAllByLabelText("Select transaction 1").length).toBeGreaterThan(0);
+    });
+    await screen.findAllByLabelText("Select transaction 1");
+
+    // Separate from the row wait on purpose: a check in the same waitFor stops
+    // at the first render that shows row 1, before a later clear lands.
+    const region = screen.getByTestId("transactions-live-region");
+    await waitFor(() => {
       expect(region.textContent).toContain("Deleted 4 of the 5 transactions you selected. 1 was already gone.");
       expect(region.textContent).toContain("1 matched duplicate was marked rejected.");
     });
