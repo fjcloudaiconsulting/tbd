@@ -566,6 +566,10 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     expect(screen.queryByTestId("transactions-bulk-delete-result")).toBeNull();
   });
 
+  // TBD-541: legitimate headroom. The time is spread over real render and query
+  // work, not one slow wait: about 440ms alone, 6935-9651ms over 6 runs with
+  // vitest pinned to one core shared with 20 busy loops. 20_000 matches
+  // transactions-server-pagination.test.tsx.
   it("both banners survive the page clamp when a bulk delete empties the last page", async () => {
     // 30 rows at 25 per page, user on page 2, deletes its 5 rows. The reload
     // shrinks total to 25, the clamp moves the page back to 1, and that page
@@ -605,8 +609,9 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     });
 
     renderWithSWR(<TransactionsPage />);
-    await waitForStableTxList();
-    fireEvent.click(await screen.findByLabelText("Next page", undefined, { timeout: 8000 }));
+    // The pagination control only mounts once the first list load has set
+    // total (30 > 25), so it is the cold-mount settle point.
+    fireEvent.click(await screen.findByLabelText("Next page"));
     await screen.findAllByLabelText("Select transaction 26");
     fireEvent.click(screen.getAllByLabelText("Select all on page")[0]);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete selected$/ }));
@@ -623,6 +628,8 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
     });
     await screen.findAllByLabelText("Select transaction 1");
 
+    // Separate from the row wait on purpose: a check in the same waitFor stops
+    // at the first render that shows row 1, before a later clear lands.
     const region = screen.getByTestId("transactions-live-region");
     await waitFor(() => {
       expect(region.textContent).toContain("Deleted 4 of the 5 transactions you selected. 1 was already gone.");
@@ -635,7 +642,7 @@ describe("TransactionsPage — bulk-delete banner tone, announcement and gate (T
       target: { value: "bakery" },
     });
     await waitFor(() => expect(region.textContent).toBe(""));
-  });
+  }, 20_000);
 
   it("a failed batch edit after a partial bulk delete does not leave the caution on screen", async () => {
     // Kills a write handler that clears `error` but not the delete banners:
