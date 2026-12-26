@@ -11,6 +11,7 @@ import type { ComponentProps } from "react";
 
 import BudgetRebalanceModal from "@/components/budgets/BudgetRebalanceModal";
 import { apiFetch, ApiResponseError } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import { setBalancesHidden } from "@/lib/format";
 
 vi.mock("@/lib/api", async () => {
@@ -261,7 +262,7 @@ function renderModalWithCommittingParent(
   onApplied: (budgets: typeof BUDGETS) => Promise<void> | void = () => {},
 ) {
   const err = new ApiResponseError(status, "Budgets changed since you opened this.", "budget_changed");
-  vi.mocked(apiFetch).mockRejectedValueOnce(err);
+  serve([{ path: "/api/v1/budgets/rebalance", method: "POST", body: err }]);
   const onClose = vi.fn();
   const reloaded = [
     { id: 11, category_id: 1, category_name: "Transportation", amount: 95 },
@@ -331,7 +332,7 @@ it("F-F5c: a rejecting onApplied on the reconcile path shows 'Could not reload'"
   fireEvent.change(amountInput("Groceries"), { target: { value: "100.00" } });
 
   const err = new ApiResponseError(409, "Budgets changed since you opened this.", "budget_changed");
-  vi.mocked(apiFetch).mockRejectedValueOnce(err);
+  serve([{ path: "/api/v1/budgets/rebalance", method: "POST", body: err }]);
   fireEvent.click(screen.getByRole("button", { name: /^apply$/i }));
 
   await waitFor(() =>
@@ -567,9 +568,11 @@ it("F-F5d: a close and reopen while the 409 reload is in flight keeps the new se
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
-  vi.mocked(apiFetch).mockRejectedValueOnce(
-    new ApiResponseError(409, "Budgets changed since you opened this.", "budget_changed"),
-  );
+  serve([{
+    path: "/api/v1/budgets/rebalance",
+    method: "POST",
+    body: new ApiResponseError(409, "Budgets changed since you opened this.", "budget_changed"),
+  }]);
   const props = { budgets: BUDGETS, canSuggest: false, onApplied: () => pending, onClose: () => {} };
   const { rerender } = render(<BudgetRebalanceModal open {...props} />);
 

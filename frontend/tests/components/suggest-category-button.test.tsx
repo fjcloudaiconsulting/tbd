@@ -12,6 +12,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import SuggestCategoryButton from "@/components/transactions/SuggestCategoryButton";
 import { apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -26,13 +27,17 @@ describe("SuggestCategoryButton", () => {
   });
 
   it("calls the categorize endpoint and surfaces the suggestion", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      transaction_id: 42,
-      category_id: 7,
-      category_name: "Groceries",
-      confidence: 0.83,
-      reasoning: "Whole Foods Market resembles a grocery purchase.",
-    } as never);
+    serve([{
+      path: "/api/v1/ai/categorize",
+      method: "POST",
+      body: {
+        transaction_id: 42,
+        category_id: 7,
+        category_name: "Groceries",
+        confidence: 0.83,
+        reasoning: "Whole Foods Market resembles a grocery purchase.",
+      },
+    }]);
 
     const onSuggested = vi.fn();
     render(
@@ -63,7 +68,11 @@ describe("SuggestCategoryButton", () => {
   });
 
   it("renders an error and does not call onSuggested when the API fails", async () => {
-    apiFetchMock.mockRejectedValueOnce(new Error("503 service unavailable"));
+    serve([{
+      path: "/api/v1/ai/categorize",
+      method: "POST",
+      body: new Error("503 service unavailable"),
+    }]);
 
     const onSuggested = vi.fn();
     render(

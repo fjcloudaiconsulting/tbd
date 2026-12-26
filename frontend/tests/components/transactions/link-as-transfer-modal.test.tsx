@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import LinkAsTransferModal from "@/components/transactions/LinkAsTransferModal";
 import { apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import type { Transaction } from "@/lib/types";
 
 vi.mock("@/lib/api", async () => {
@@ -76,7 +77,7 @@ describe("LinkAsTransferModal", () => {
   });
 
   it("submit calls POST /api/v1/transactions/pair with correct body", async () => {
-    apiFetchMock.mockResolvedValueOnce([] as never);
+    serve([{ path: "/api/v1/transactions/pair", method: "POST", body: [] }]);
     const onLinked = vi.fn();
 
     render(
@@ -118,7 +119,11 @@ describe("LinkAsTransferModal", () => {
   });
 
   it("displays error message when API rejects", async () => {
-    apiFetchMock.mockRejectedValueOnce(new Error("Pair failed: invariant"));
+    serve([{
+      path: "/api/v1/transactions/pair",
+      method: "POST",
+      body: new Error("Pair failed: invariant"),
+    }]);
 
     render(
       <LinkAsTransferModal
