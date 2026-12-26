@@ -116,6 +116,7 @@ describe("apex build target — scripts/build-apex.sh", () => {
       "docs",
       "_next",
       "_meta.json",
+      "favicon.ico",
       // Static social-share image copied from public/og.png. Must be on
       // the output allowlist or the post-build guard rejects it.
       "og.png",
@@ -124,6 +125,23 @@ describe("apex build target — scripts/build-apex.sh", () => {
       "llms.txt",
     ]) {
       expect(script).toContain(`"${allowed}"`);
+    }
+  });
+
+  it("preserves transparent corners in each legacy favicon size", () => {
+    const icon = readFileSync(path.join(frontendDir, "public/favicon.ico"));
+    expect(icon.subarray(0, 6)).toEqual(Buffer.from([0, 0, 1, 0, 3, 0])); // ICO, three images
+    for (const [i, size] of [16, 32, 48].entries()) {
+      const entry = 6 + i * 16;
+      expect([icon[entry], icon[entry + 1]]).toEqual([size, size]);
+      const start = icon.readUInt32LE(entry + 12);
+      const end = start + icon.readUInt32LE(entry + 8);
+      // Older readers use the one-bit mask after the 40-byte header and BGRA pixels.
+      const mask = icon.subarray(start + 40 + size * size * 4, end);
+      const stride = Math.ceil(size / 32) * 4;
+      expect(mask).toHaveLength(size * stride);
+      expect(mask[0] & 0x80).toBe(0x80); // transparent corner
+      expect(mask[(size / 2) * stride + size / 16] & 0x80).toBe(0); // opaque center
     }
   });
 

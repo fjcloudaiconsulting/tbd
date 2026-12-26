@@ -171,15 +171,15 @@ the brand would compete with the surrounding content.
 | Path | Format | Purpose |
 |---|---|---|
 | `frontend/app/icon.svg` | SVG (32px viewport) | Primary favicon. Served at `/icon.svg` |
+| `frontend/public/favicon.ico` | ICO (16, 32 and 48px) | Fallback at `/favicon.ico` for older browsers and crawlers on both hosts |
 | `frontend/app/apple-icon.tsx` | Generated PNG (180×180) | iOS home-screen icon. Served at `/apple-icon` |
 | `frontend/app/opengraph-image.tsx` | Generated PNG (1200×630) | Social-share card. Served at `/opengraph-image` |
 | `frontend/components/brand/Logo.tsx` | React (inline SVG) | In-app lockup component |
 
-The `apple-icon` and `opengraph-image` files are dynamic — Next.js
-generates the PNG at build time via `next/og`. No image binaries are
-committed; this keeps the asset visually in lockstep with the
-`<Mark />` component and avoids drift between source-of-truth SVG and
-shipped raster.
+Next.js generates the `apple-icon` and `opengraph-image` PNGs at build
+time via `next/og`. When the mark changes, re-export all three sizes of
+`favicon.ico` from `icon.svg`. Preserve the one-bit transparency mask in
+each size for older readers and commit the updated file.
 
 ## Imports for downstream teams
 
