@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.315.4](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.3...v0.315.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **auth:** record username changes in the audit log (TBD-476) ([#1234](https://github.com/fjcloudaiconsulting/tbd/issues/1234)) ([04424b1](https://github.com/fjcloudaiconsulting/tbd/commit/04424b1a7a56486cf8d70ab9f5e65b6cb166c778))
+* **billing:** close a period from a single clock read (TBD-845) ([#1228](https://github.com/fjcloudaiconsulting/tbd/issues/1228)) ([6dd0d56](https://github.com/fjcloudaiconsulting/tbd/commit/6dd0d561f7dff21deb128f7a763d5b5ab5359740))
+* **reports:** honour sort on the net worth source (TBD-485) ([#1235](https://github.com/fjcloudaiconsulting/tbd/issues/1235)) ([63c201f](https://github.com/fjcloudaiconsulting/tbd/commit/63c201f959c2b9dc297447bee97df8521860fd01))
+* **scheduler:** send job emails after the database session closes (TBD-454) ([#1231](https://github.com/fjcloudaiconsulting/tbd/issues/1231)) ([a427e89](https://github.com/fjcloudaiconsulting/tbd/commit/a427e89fab1c31d20d7f5ccf984de645f1571ef9))
+
 ## [0.315.3](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.2...v0.315.3) (2026-12-21)
 
 
