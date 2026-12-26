@@ -52,9 +52,10 @@ describe("pendingByAccount", () => {
     expect(total([row("2027-01-04", "10"), row("2027-01-05", "200")], [late, DEC])).toBe(-10);
   });
 
-  it("projects the end from a mid-month cycle day", () => {
-    const mid = { ...DEC, start_date: "2026-12-15" };
-    expect(total([row("2027-01-14", "10"), row("2027-01-15", "200")], [mid], 15)).toBe(-10);
+  it("ends the last period a month after its own start, not on the cycle day", () => {
+    // Closed by hand: the period starts on the 10th, the cycle day is the 1st.
+    const offCycle = { ...DEC, start_date: "2026-12-10" };
+    expect(total([row("2027-01-09", "10"), row("2027-01-10", "200")], [offCycle], 1)).toBe(-10);
   });
 
   it("never cuts before today when the open period is overdue for closing", () => {
@@ -71,7 +72,26 @@ describe("pendingByAccount", () => {
     expect(total(rows, [DEC])).toBe(25);
   });
 
-  it("counts everything while the periods are unknown", () => {
-    expect(total([row("2027-01-10", "200")])).toBe(-200);
+  const PAST: BillingPeriod = { id: 3, start_date: "2026-10-01", end_date: "2026-10-31" };
+  describe.each([
+    ["the list is empty", []],
+    ["the list is not loaded", undefined],
+    ["no listed period is open", [PAST]],
+  ])("when %s", (_name, periods) => {
+    it.each([
+      // cycle day, today, last day in, first day out
+      [1, TODAY, "2026-12-31", "2027-01-01"],
+      [15, TODAY, "2027-01-14", "2027-01-15"],
+      [15, "2026-12-10", "2026-12-14", "2026-12-15"],
+      [15, "2027-01-02", "2027-01-14", "2027-01-15"],
+    ])("falls back to the cycle of day %i on %s", (day, today, lastIn, firstOut) => {
+      const rows = [row("2026-10-05", "7"), row(lastIn, "10"), row(firstOut, "200")];
+      expect(total(rows, periods, day, today)).toBe(-17);
+    });
+  });
+
+  it("ends a closed period of this cycle on its own end date", () => {
+    const closed = { ...DEC, end_date: "2027-01-03" };
+    expect(total([row("2027-01-03", "10"), row("2027-01-04", "200")], [closed])).toBe(-10);
   });
 });

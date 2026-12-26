@@ -69,7 +69,12 @@ describe("AccountsPage — pending line ignores reverted rows (TBD-272)", () => 
     } as never);
   });
 
-  it("leaves out reverted rows and rows planned for a later month", async () => {
+  it.each([
+    ["the periods are listed", () => Promise.resolve([{ id: 1, start_date: "2026-04-01", end_date: null }])],
+    ["there are no periods yet", () => Promise.resolve([])],
+    ["the periods are still loading", () => new Promise(() => {})],
+    ["the periods fail to load", () => Promise.reject(new Error("down"))],
+  ])("leaves out reverted rows and rows planned for a later month when %s", async (_name, periods) => {
     const pending = [
       { ...ROW, id: 1, description: "Rent", amount: "120.00", is_reverted: false },
       { ...ROW, id: 2, description: "Skipped rent", amount: "80.00", is_reverted: true },
@@ -77,7 +82,7 @@ describe("AccountsPage — pending line ignores reverted rows (TBD-272)", () => 
     ];
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
       if (url === "/api/v1/settings/billing-periods")
-        return Promise.resolve([{ id: 1, start_date: "2026-04-01", end_date: null }]);
+        return periods();
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
       if (url.startsWith("/api/v1/transactions?status=pending"))
