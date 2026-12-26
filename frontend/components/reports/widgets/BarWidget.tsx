@@ -199,11 +199,12 @@ export default function BarWidget({
 
   // CSV export. Single-series: [dimension, measure]. Sliced: [primary
   // dimension, ...one column per secondary value] — the RAW, UNFOLDED
-  // columns, so "Other" always has a drill path back to its rows.
+  // columns, so "Other" always has a drill path back to its rows, and
+  // EVERY primary, so what the cap left out of the chart is still here.
   const csvDataset = sliced
     ? {
         headers: [primaryHeader, ...breakdown.csvValues],
-        rows: breakdown.rows.map((r) => [
+        rows: breakdown.csvRows.map((r) => [
           String(r.label),
           ...breakdown.csvKeys.map((sk) =>
             typeof r[sk] === "number" ? (r[sk] as number) : 0,
@@ -247,11 +248,19 @@ export default function BarWidget({
               (primary, secondary) PAIR, so past that cap `capPrimaryBuckets`
               ranks on a partial `rowTotal`, the "Other" fold sums a partial
               tail, and every bar height is a partial sum — loud. Nothing is
-              withheld: those sums ARE the chart. */}
+              withheld: those sums ARE the chart.
+
+              `derivesAcrossCap` IS a literal, because it holds for every
+              configuration: the cap drops whole primaries, while a bar and
+              its "Other" segment only sum secondaries INSIDE one kept
+              primary. Turn it on if anything drawn here ever sums across
+              primaries. */}
           <WidgetNotices
             metas={[data?.meta]}
+            cap={breakdown.cap}
             derivesCrossRowAggregate={sliced}
             withholdsCrossRowAggregate={false}
+            derivesAcrossCap={false}
             widgetTitle={title}
             state={widgetDataState(isLoading, error, hasRows)}
           />
