@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AcceptInviteBody from "@/components/auth/AcceptInviteBody";
 import { ApiResponseError, apiFetch, signInWithAccessToken } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -24,12 +25,23 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
+const PREVIEW = "/api/v1/orgs/invitations/preview";
+const ACCEPT = "/api/v1/orgs/invitations/accept";
 
 describe("AcceptInviteBody", () => {
   const apiFetchMock = vi.mocked(apiFetch);
   const setAccessTokenMock = vi.mocked(signInWithAccessToken);
   const useAuthMock = vi.mocked(useAuth);
   const refreshMeMock = vi.fn();
+
+  // The accept POST only: an unrelated POST from an effect on `submitting`
+  // must not shift the body assertion.
+  const acceptPosts = () =>
+    apiFetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === ACCEPT &&
+        (init as { method?: string } | undefined)?.method === "POST",
+    );
 
   beforeEach(() => {
     apiFetchMock.mockReset();
@@ -49,14 +61,19 @@ describe("AcceptInviteBody", () => {
   });
 
   it("loads the preview, submits the accept request, and routes to /dashboard", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({
-        org_name: "Acme",
-        email: "newbie@acme.io",
-        role: "member",
-        is_reactivation: false,
-      } as never)
-      .mockResolvedValueOnce({ access_token: "fresh-jwt" } as never);
+    serve([
+      {
+        path: PREVIEW,
+        method: "POST",
+        body: {
+          org_name: "Acme",
+          email: "newbie@acme.io",
+          role: "member",
+          is_reactivation: false,
+        },
+      },
+      { path: ACCEPT, method: "POST", body: { access_token: "fresh-jwt" } },
+    ]);
 
     render(<AcceptInviteBody />);
 
@@ -70,8 +87,10 @@ describe("AcceptInviteBody", () => {
     fireEvent.click(screen.getByRole("button", { name: /Accept/i }));
 
     await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/orgs/invitations/accept",
+      const calls = acceptPosts();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual([
+        ACCEPT,
         expect.objectContaining({
           method: "POST",
           body: JSON.stringify({
@@ -80,7 +99,7 @@ describe("AcceptInviteBody", () => {
             password: "strong-pw-1234",
           }),
         }),
-      );
+      ]);
     });
     await waitFor(() => {
       expect(setAccessTokenMock).toHaveBeenCalledWith("fresh-jwt");
@@ -90,21 +109,27 @@ describe("AcceptInviteBody", () => {
 
   it("drops the invite token from the address bar before the preview request (FE-03)", async () => {
     let urlAtPreview = "";
-    apiFetchMock.mockImplementationOnce(async () => {
-      urlAtPreview = window.location.href;
-      return {
-        org_name: "Acme",
-        email: "newbie@acme.io",
-        role: "member",
-        is_reactivation: false,
-      } as never;
-    });
+    serve([
+      {
+        path: PREVIEW,
+        method: "POST",
+        get body() {
+          urlAtPreview = window.location.href;
+          return {
+            org_name: "Acme",
+            email: "newbie@acme.io",
+            role: "member",
+            is_reactivation: false,
+          };
+        },
+      },
+    ]);
 
     render(<AcceptInviteBody />);
 
     await screen.findByText(/Acme/);
     // TBD-738: the token travels in the POST body, never in the request URL.
-    expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/orgs/invitations/preview", {
+    expect(apiFetchMock).toHaveBeenCalledWith(PREVIEW, {
       method: "POST",
       body: JSON.stringify({ token: "valid-token" }),
     });
@@ -117,12 +142,16 @@ describe("AcceptInviteBody", () => {
   });
 
   it("shows the unavailable message when preview returns 410", async () => {
-    apiFetchMock.mockRejectedValueOnce(
-      new ApiResponseError(
-        410, "This invitation is no longer available.",
-        "invitation_unavailable",
-      ),
-    );
+    serve([
+      {
+        path: PREVIEW,
+        method: "POST",
+        body: new ApiResponseError(
+          410, "This invitation is no longer available.",
+          "invitation_unavailable",
+        ),
+      },
+    ]);
     render(<AcceptInviteBody />);
     await screen.findByText(/no longer available/i);
     expect(
@@ -131,15 +160,20 @@ describe("AcceptInviteBody", () => {
   });
 
   it("locks the username field and uses the existing username on reactivation", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({
-        org_name: "Acme",
-        email: "rejoiner@acme.io",
-        role: "admin",
-        is_reactivation: true,
-        existing_username: "rejoiner",
-      } as never)
-      .mockResolvedValueOnce({ access_token: "tok" } as never);
+    serve([
+      {
+        path: PREVIEW,
+        method: "POST",
+        body: {
+          org_name: "Acme",
+          email: "rejoiner@acme.io",
+          role: "admin",
+          is_reactivation: true,
+          existing_username: "rejoiner",
+        },
+      },
+      { path: ACCEPT, method: "POST", body: { access_token: "tok" } },
+    ]);
 
     render(<AcceptInviteBody />);
 
@@ -153,16 +187,19 @@ describe("AcceptInviteBody", () => {
     fireEvent.click(screen.getByRole("button", { name: /Rejoin/i }));
 
     await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/orgs/invitations/accept",
+      const calls = acceptPosts();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual([
+        ACCEPT,
         expect.objectContaining({
+          method: "POST",
           body: JSON.stringify({
             token: "valid-token",
             username: "rejoiner",
             password: "brand-new-pw-1234",
           }),
         }),
-      );
+      ]);
     });
   });
 });

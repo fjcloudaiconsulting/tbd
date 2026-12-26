@@ -16,9 +16,19 @@ import { errorText } from "@/lib/agent/chat";
 import AiMasterSwitchCard from "@/components/ai/AiMasterSwitchCard";
 import { fallbackReasonLabel } from "@/components/dashboard/AIForecastRefineToggle";
 import { AIForecastRefinePanel } from "@/components/dashboard/AIForecastRefinePanel";
+import { serve } from "@/tests/utils/serve-api";
 
 const fetchMock = vi.mocked(apiFetch);
 const CONSENT = "/api/v1/settings/ai-providers/consent";
+const ESTIMATE = "/api/v1/ai/forecast/refine/estimate";
+
+// The consent POSTs only: an unrelated request above the card must not shift
+// these assertions.
+const consentPosts = () =>
+  fetchMock.mock.calls.filter(
+    ([url, init]) =>
+      url === CONSENT && (init as { method?: string } | undefined)?.method === "POST",
+  );
 const OFF =
   "AI is off for your organization. An admin can turn it on in Settings, AI providers.";
 
@@ -34,7 +44,9 @@ function snapshot(over: Record<string, unknown> = {}) {
   };
 }
 
-beforeEach(() => fetchMock.mockReset());
+beforeEach(() => {
+  fetchMock.mockReset();
+});
 
 describe("AI off copy", () => {
   it("errorText maps ai_consent_required to the one AI-off sentence", () => {
@@ -44,10 +56,16 @@ describe("AI off copy", () => {
     expect(fallbackReasonLabel("ai_consent_required")).toBe(OFF);
   });
   it("the forecast panel renders it for ai_consent_required", async () => {
-    fetchMock.mockResolvedValue({
-      est_prompt_tokens: 0, est_output_tokens: 0, est_cost_cents: 0,
-      duration_band: "~20-40s", can_proceed: false, reason: "ai_consent_required",
-    });
+    serve([
+      {
+        path: ESTIMATE,
+        method: "POST",
+        body: {
+          est_prompt_tokens: 0, est_output_tokens: 0, est_cost_cents: 0,
+          duration_band: "~20-40s", can_proceed: false, reason: "ai_consent_required",
+        },
+      },
+    ]);
     render(<AIForecastRefinePanel onApplied={() => {}} />);
     expect(await screen.findByText(OFF)).toBeInTheDocument();
   });
@@ -55,7 +73,9 @@ describe("AI off copy", () => {
 
 describe("AiMasterSwitchCard", () => {
   it("a stale version renders Off with the box unticked, button disabled until ticked", async () => {
-    fetchMock.mockResolvedValue(snapshot({ has_consent: true, consent_version: "v1" }));
+    serve([
+      { path: CONSENT, body: snapshot({ has_consent: true, consent_version: "v1" }) },
+    ]);
     render(<AiMasterSwitchCard />);
     expect(await screen.findByText("Off")).toBeInTheDocument();
     const box = screen.getByRole("checkbox");
@@ -70,7 +90,9 @@ describe("AiMasterSwitchCard", () => {
     // FENCE (TBD-592). Wrong implementations: keying the line on !on (it then shows
     // on a fresh org that never accepted), or dropping it (a stale org reads only "Off").
     const PAUSED = /Our AI terms changed, so AI is paused\./;
-    fetchMock.mockResolvedValue(snapshot({ has_consent: true, consent_version: "v1" }));
+    serve([
+      { path: CONSENT, body: snapshot({ has_consent: true, consent_version: "v1" }) },
+    ]);
     const stale = render(<AiMasterSwitchCard />);
     expect(await stale.findByText(PAUSED)).toBeInTheDocument();
     stale.unmount();
@@ -81,7 +103,7 @@ describe("AiMasterSwitchCard", () => {
       snapshot({ has_consent: false, consent_version: "v1" }),
     ];
     for (const s of cases) {
-      fetchMock.mockResolvedValue(s);
+      serve([{ path: CONSENT, body: s }]);
       const view = render(<AiMasterSwitchCard />);
       await view.findByText(/AI is off until you turn it on/);
       expect(view.queryByText(PAUSED)).toBeNull();
@@ -90,40 +112,47 @@ describe("AiMasterSwitchCard", () => {
   });
 
   it("the consent box accepts the AI Terms and links to them", async () => {
-    fetchMock.mockResolvedValue(snapshot());
+    serve([{ path: CONSENT, body: snapshot() }]);
     render(<AiMasterSwitchCard />);
     expect(await screen.findByRole("checkbox", { name: /^I accept the AI Terms\s*\.$/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "AI Terms" })).toHaveAttribute("href", "/ai-terms");
   });
 
   it("On posts the current version and NO allow_* keys", async () => {
-    fetchMock.mockResolvedValueOnce(snapshot({ allow_training: false }));
+    const updated = snapshot({ has_consent: true, consent_version: "v2" });
+    serve([
+      { path: CONSENT, sequence: [snapshot({ allow_training: false }), updated] },
+      { path: CONSENT, method: "POST", body: updated },
+    ]);
     render(<AiMasterSwitchCard />);
     fireEvent.click(await screen.findByRole("checkbox"));
-    fetchMock.mockResolvedValue(snapshot({ has_consent: true, consent_version: "v2" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn AI on" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    const [url, init] = fetchMock.mock.calls[1] as [string, { method: string; body: string }];
-    expect(url).toBe(CONSENT);
+    await waitFor(() => expect(consentPosts()).toHaveLength(1));
+    const [, init] = consentPosts()[0] as [string, { method: string; body: string }];
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body)).toEqual({ consent_version: "v2" });
     expect(await screen.findByText("On")).toBeInTheDocument();
   });
 
   it("Off posts revoked: true", async () => {
-    fetchMock.mockResolvedValueOnce(snapshot({ has_consent: true, consent_version: "v2" }));
+    serve([
+      {
+        path: CONSENT,
+        sequence: [snapshot({ has_consent: true, consent_version: "v2" }), snapshot()],
+      },
+      { path: CONSENT, method: "POST", body: snapshot() },
+    ]);
     render(<AiMasterSwitchCard />);
     expect(await screen.findByText("On")).toBeInTheDocument();
-    fetchMock.mockResolvedValue(snapshot());
     fireEvent.click(screen.getByRole("button", { name: "Turn AI off" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    const init = fetchMock.mock.calls[1][1] as { body: string };
+    await waitFor(() => expect(consentPosts()).toHaveLength(1));
+    const init = consentPosts()[0][1] as { body: string };
     expect(JSON.parse(init.body)).toEqual({ consent_version: "v2", revoked: true });
     expect(await screen.findByText("Off")).toBeInTheDocument();
   });
 
   it("links to the privacy section and is axe clean", async () => {
-    fetchMock.mockResolvedValue(snapshot());
+    serve([{ path: CONSENT, body: snapshot() }]);
     const { container } = render(<AiMasterSwitchCard />);
     const link = await screen.findByRole("link", { name: "How AI uses your data" });
     expect(link).toHaveAttribute("href", "/privacy#ai-providers");

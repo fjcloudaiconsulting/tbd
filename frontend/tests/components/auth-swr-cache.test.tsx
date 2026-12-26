@@ -3,15 +3,17 @@
  * signs out (or the session is ended for them), user B signs in on the same
  * tab, and B's still-pending fetches must not be answered from A's cache.
  * Driven through the REAL AuthProvider and the real apiFetch (only the
- * network is mocked), under a fresh-cache SWRConfig like the app's global one.
+ * network is mocked), under a fresh-cache SWRConfig via the shared
+ * `renderWithSWR` harness, like the app's global one.
  */
 import { useEffect, useState } from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
-import useSWR, { SWRConfig } from "swr";
+import { act, screen, waitFor } from "@testing-library/react";
+import useSWR from "swr";
 
 import { AuthProvider, useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch, signInWithAccessToken } from "@/lib/api";
 import { useAiStatus } from "@/lib/hooks/use-ai-status";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 // vitest.setup.ts stubs this hook out globally; this fence needs the real SWR call.
 vi.unmock("@/lib/hooks/use-ai-status");
@@ -76,10 +78,10 @@ function Harness() {
 }
 
 const mount = () =>
-  render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <AuthProvider><Harness /></AuthProvider>
-    </SWRConfig>,
+  renderWithSWR(
+    <AuthProvider>
+      <Harness />
+    </AuthProvider>,
   );
 const settled = (who: string) => waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent(who));
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 
 import AddMasterWithSubsModal from "@/components/ui/AddMasterWithSubsModal";
 import { ApiResponseError, apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import type { Category } from "@/lib/types";
 
 vi.mock("@/lib/api", async () => {
@@ -128,6 +129,13 @@ const newMaster: Category = {
 describe("AddMasterWithSubsModal", () => {
   const apiFetchMock = vi.mocked(apiFetch);
 
+  // Calls to the categories API only: an unrelated request above the modal
+  // must not shift these call-count and ordering assertions.
+  const categoryCalls = () =>
+    apiFetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith("/api/v1/categories"),
+    );
+
   beforeEach(() => {
     apiFetchMock.mockReset();
   });
@@ -238,7 +246,7 @@ describe("AddMasterWithSubsModal", () => {
   });
 
   it("creates master with no subs selected (no confirm dialog)", async () => {
-    apiFetchMock.mockResolvedValueOnce(newMaster as never);
+    serve([{ path: "/api/v1/categories", method: "POST", body: newMaster }]);
     const onCreated = vi.fn();
 
     render(
@@ -256,7 +264,7 @@ describe("AddMasterWithSubsModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Create master$/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(newMaster));
-    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(categoryCalls()).toHaveLength(1);
     expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/v1/categories",
       expect.objectContaining({
@@ -296,34 +304,40 @@ describe("AddMasterWithSubsModal", () => {
     expect(
       screen.getByText(/Affected transactions and forecast items/i),
     ).toBeInTheDocument();
-    expect(apiFetchMock).not.toHaveBeenCalled();
+    expect(categoryCalls()).toHaveLength(0);
   });
 
   it("on confirm Yes: POSTs master then a single atomic batch-move call", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce(newMaster as never) // POST /categories
-      .mockResolvedValueOnce({
-        moves: [
-          {
-            category_id: 11,
-            source_master_id: 1,
-            target_master_id: 99,
-            affected_transaction_count: 12,
-            affected_recurring_count: 1,
-            affected_forecast_item_count: 0,
-            budget_actuals_shifted: true,
-          },
-          {
-            category_id: 21,
-            source_master_id: 2,
-            target_master_id: 99,
-            affected_transaction_count: 0,
-            affected_recurring_count: 0,
-            affected_forecast_item_count: 1,
-            budget_actuals_shifted: false,
-          },
-        ],
-      } as never); // POST /batch-move
+    serve([
+      // More specific path first: /categories is a prefix of /categories/batch-move.
+      {
+        path: "/api/v1/categories/batch-move",
+        method: "POST",
+        body: {
+          moves: [
+            {
+              category_id: 11,
+              source_master_id: 1,
+              target_master_id: 99,
+              affected_transaction_count: 12,
+              affected_recurring_count: 1,
+              affected_forecast_item_count: 0,
+              budget_actuals_shifted: true,
+            },
+            {
+              category_id: 21,
+              source_master_id: 2,
+              target_master_id: 99,
+              affected_transaction_count: 0,
+              affected_recurring_count: 0,
+              affected_forecast_item_count: 1,
+              budget_actuals_shifted: false,
+            },
+          ],
+        },
+      },
+      { path: "/api/v1/categories", method: "POST", body: newMaster },
+    ]);
 
     const onCreated = vi.fn();
     render(
@@ -364,7 +378,7 @@ describe("AddMasterWithSubsModal", () => {
 
     // Exactly two calls: POST master + POST batch-move (NO per-row
     // PATCH loop, NO preview loop).
-    const calls = apiFetchMock.mock.calls;
+    const calls = categoryCalls();
     expect(calls).toHaveLength(2);
     expect(calls[0][0]).toBe("/api/v1/categories");
     expect(calls[0][1]).toMatchObject({ method: "POST" });
@@ -381,16 +395,19 @@ describe("AddMasterWithSubsModal", () => {
   });
 
   it("atomic failure (409 name_collision) keeps master and surfaces error; no per-row retry/skip UI", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce(newMaster as never) // POST master ok
-      .mockRejectedValueOnce(
-        new ApiResponseError(
+    serve([
+      {
+        path: "/api/v1/categories/batch-move",
+        method: "POST",
+        body: new ApiResponseError(
           409,
           'Lifestyle already has a subcategory named "Groceries". Rename one before moving.',
           undefined,
           { detail: "name_collision" },
         ),
-      ); // POST /batch-move -> 409
+      },
+      { path: "/api/v1/categories", method: "POST", body: newMaster },
+    ]);
 
     const onCreated = vi.fn();
     render(
@@ -463,14 +480,19 @@ describe("AddMasterWithSubsModal", () => {
   });
 
   it("retry path: user adjusts selection and the second batch-move succeeds", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce(newMaster as never) // POST master ok
-      .mockRejectedValueOnce(
-        new ApiResponseError(409, "name_collision detail", undefined, {
-          detail: "name_collision",
-        }),
-      ) // first batch-move -> 409
-      .mockResolvedValueOnce({ moves: [] } as never); // second batch-move ok
+    serve([
+      {
+        path: "/api/v1/categories/batch-move",
+        method: "POST",
+        sequence: [
+          new ApiResponseError(409, "name_collision detail", undefined, {
+            detail: "name_collision",
+          }),
+          { moves: [] },
+        ],
+      },
+      { path: "/api/v1/categories", method: "POST", body: newMaster },
+    ]);
 
     const onCreated = vi.fn();
     render(
@@ -515,7 +537,7 @@ describe("AddMasterWithSubsModal", () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(newMaster));
 
     // 3 calls total: POST master, batch-move (failed), batch-move (ok).
-    const calls = apiFetchMock.mock.calls;
+    const calls = categoryCalls();
     expect(calls).toHaveLength(3);
     expect(calls[2][0]).toBe("/api/v1/categories/batch-move");
     expect(calls[2][1]).toMatchObject({
@@ -527,12 +549,16 @@ describe("AddMasterWithSubsModal", () => {
   });
 
   it("surfaces 409 from POST master without committing any moves", async () => {
-    apiFetchMock.mockRejectedValueOnce(
-      new ApiResponseError(
-        409,
-        "A master category named Dining out already exists.",
-      ),
-    );
+    serve([
+      {
+        path: "/api/v1/categories",
+        method: "POST",
+        body: new ApiResponseError(
+          409,
+          "A master category named Dining out already exists.",
+        ),
+      },
+    ]);
 
     render(
       <AddMasterWithSubsModal
@@ -551,7 +577,7 @@ describe("AddMasterWithSubsModal", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
     );
     // Only the POST happened; no batch-move.
-    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(categoryCalls()).toHaveLength(1);
   });
 
   it("Escape closes the modal when not submitting and no master created yet", async () => {
@@ -582,7 +608,7 @@ describe("AddMasterWithSubsModal", () => {
   });
 
   it("awaits async onCreated; reload errors surface inline with retry-refresh", async () => {
-    apiFetchMock.mockResolvedValueOnce(newMaster as never);
+    serve([{ path: "/api/v1/categories", method: "POST", body: newMaster }]);
     let onCreatedCallCount = 0;
     const onCreated = vi.fn(async () => {
       onCreatedCallCount += 1;

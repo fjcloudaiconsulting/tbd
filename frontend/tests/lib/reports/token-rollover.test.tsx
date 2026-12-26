@@ -8,9 +8,7 @@
  *
  * Only ``Date`` is faked, so SWR and ``waitFor`` keep their real timers.
  */
-import { renderHook, waitFor } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
-import { SWRConfig } from "swr";
+import { waitFor } from "@testing-library/react";
 
 import { runQuery, runSankeyQuery } from "@/lib/reports/api";
 import type {
@@ -22,6 +20,7 @@ import type {
 } from "@/lib/reports/types";
 import { useSeriesQueries } from "@/lib/reports/useReportQuery";
 import { useSankeyQuery } from "@/lib/reports/useSankeyQuery";
+import { renderHookWithSWR } from "@/tests/utils/render-with-swr";
 import { mockReportSources } from "../../utils/mock-report-sources";
 
 vi.mock("@/lib/api", () => ({
@@ -39,14 +38,6 @@ const runSankeyMock = vi.mocked(runSankeyQuery);
 const THIS_MONTH: CanvasFilters = { date_range: { preset: "this_month" } };
 const OCTOBER = ["2026-10-01", "2026-10-31"];
 const NOVEMBER = ["2026-11-01", "2026-11-30"];
-
-function swrWrapper({ children }: { children: ReactNode }) {
-  return createElement(
-    SWRConfig,
-    { value: { provider: () => new Map(), dedupingInterval: 0 } },
-    children,
-  );
-}
 
 function dateValue(filters: Filter[]): unknown {
   return filters.find((f) => f.field === "date")?.value;
@@ -101,9 +92,8 @@ afterEach(() => {
 describe("calendar tokens re-resolve when the day changes", () => {
   it("multi-series (line/area/table): every series moves to the new month", async () => {
     const measures = LINE.config.measures.map((s) => s.measure);
-    const { result, rerender } = renderHook(
+    const { result, rerender } = renderHookWithSWR(
       () => useSeriesQueries(LINE, THIS_MONTH, measures),
-      { wrapper: swrWrapper },
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     const october = runQueryMock.mock.calls.map((c) => c[0] as ReportsQuery);
@@ -122,9 +112,8 @@ describe("calendar tokens re-resolve when the day changes", () => {
   });
 
   it("sankey: the wire body moves to the new month", async () => {
-    const { result, rerender } = renderHook(
+    const { result, rerender } = renderHookWithSWR(
       () => useSankeyQuery(SANKEY, THIS_MONTH),
-      { wrapper: swrWrapper },
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(dateValue(result.current.query.filters)).toEqual(OCTOBER);

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import SecurityPage from "@/app/settings/security/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { serve, type ServeRoute } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -62,16 +63,20 @@ function mockUser(passwordSet: boolean) {
   } as never);
 }
 
+// The security page reads /api/v1/settings on mount for admins; every other
+// endpoint is action-specific and added per test.
+function serveSecurity(extra: ServeRoute[] = []) {
+  serve([{ path: "/api/v1/settings", body: [] }, ...extra]);
+}
+
 describe("Security page — Set a Password / Change Password gate", () => {
   beforeEach(() => {
     vi.mocked(apiFetch).mockReset();
-    // Default: every read endpoint returns empty so the MFA/session
-    // sub-cards mount cleanly without coupling to this test.
-    vi.mocked(apiFetch).mockResolvedValue([] as never);
   });
 
   it("renders 'Set a Password' card when password_set is false", async () => {
     mockUser(false);
+    serveSecurity();
     render(<SecurityPage />);
     expect(
       await screen.findByRole("heading", { name: /Set a Password/i }),
@@ -88,6 +93,7 @@ describe("Security page — Set a Password / Change Password gate", () => {
 
   it("renders 'Change Password' card when password_set is true", async () => {
     mockUser(true);
+    serveSecurity();
     render(<SecurityPage />);
     expect(
       await screen.findByRole("heading", { name: /Change Password/i }),
@@ -98,6 +104,7 @@ describe("Security page — Set a Password / Change Password gate", () => {
 
   it("disables Set Password until the user verifies with Google", async () => {
     mockUser(false);
+    serveSecurity();
     render(<SecurityPage />);
     const submit = screen.getByRole("button", { name: /Set Password/i });
     expect(submit).toBeDisabled();
@@ -105,6 +112,7 @@ describe("Security page — Set a Password / Change Password gate", () => {
 
   it("does not POST /me/password without a step-up token (Finding 1)", async () => {
     mockUser(false);
+    serveSecurity();
     render(<SecurityPage />);
     fireEvent.change(screen.getByLabelText(/^New Password$/i), {
       target: { value: "fresh-password-1" },
@@ -117,9 +125,6 @@ describe("Security page — Set a Password / Change Password gate", () => {
     fireEvent.click(screen.getByRole("button", { name: /Set Password/i }));
 
     await waitFor(() => {
-      // No password POST should have happened. (Other endpoints, like
-      // the security page's settings reads, are gated to admins only
-      // and stay quiet for this fixture.)
       const passwordCalls = vi.mocked(apiFetch).mock.calls.filter(
         ([url]) => url === "/api/v1/users/me/password",
       );
@@ -129,9 +134,15 @@ describe("Security page — Set a Password / Change Password gate", () => {
 
   it("clicking 'Verify with Google' POSTs initiate with action=password_set", async () => {
     mockUser(false);
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      redirect_url: "https://accounts.google.com/o/oauth2/v2/auth?state=stepup",
-    } as never);
+    serveSecurity([
+      {
+        path: "/api/v1/auth/sso-stepup/initiate",
+        method: "POST",
+        body: {
+          redirect_url: "https://accounts.google.com/o/oauth2/v2/auth?state=stepup",
+        },
+      },
+    ]);
     // Stub navigation so the test doesn't actually leave the page.
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
@@ -160,6 +171,9 @@ describe("Security page — Set a Password / Change Password gate", () => {
 
   it("submits stepup_token with new_password when password_set is false", async () => {
     mockUser(false);
+    serveSecurity([
+      { path: "/api/v1/users/me/password", method: "POST", body: {} },
+    ]);
     // Seed the URL fragment so the page picks up the token on mount,
     // mirroring the redirect from the SSO step-up callback.
     const originalHash = window.location.hash;

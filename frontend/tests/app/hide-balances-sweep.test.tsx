@@ -19,7 +19,6 @@
  * plus a browser check at the visual gate.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { SWRConfig } from "swr";
 
 import AccountsPage from "@/app/accounts/page";
 import BudgetsPage from "@/app/budgets/page";
@@ -33,6 +32,7 @@ import { apiFetch } from "@/lib/api";
 import { setBalancesHidden } from "@/lib/format";
 import { DEFAULT_FEATURES } from "@/lib/features";
 import * as reportsApi from "@/lib/reports/api";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import { downloadCsv } from "@/lib/reports/csv";
 import type { Notification } from "@/lib/types";
 
@@ -293,10 +293,6 @@ function routeApi() {
   }) as never);
 }
 
-function renderPage(ui: React.ReactElement) {
-  return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{ui}</SWRConfig>);
-}
-
 beforeEach(() => {
   setBalancesHidden(false);
   vi.mocked(apiFetch).mockReset();
@@ -332,22 +328,22 @@ describe("F3 scanner self-test", () => {
 
 describe("F3: Hide balances masks every figure on the page", () => {
   it("accounts", async () => {
-    renderPage(<AccountsPage />);
+    renderWithSWR(<AccountsPage />);
     await expectToggleMasksPage(2); // balance + Pending line
   });
 
   it("transactions", async () => {
-    renderPage(<TransactionsPage />);
+    renderWithSWR(<TransactionsPage />);
     await expectToggleMasksPage(4); // amount + adjustment description, desktop and mobile rows
   });
 
   it("budgets", async () => {
-    renderPage(<BudgetsPage />);
+    renderWithSWR(<BudgetsPage />);
     await expectToggleMasksPage(4); // spent + remaining stat cards, row spent (mobile + desktop)
   });
 
   it("forecast plans", async () => {
-    renderPage(
+    renderWithSWR(
       <ForecastPlansClient
         initialPeriods={[PERIOD]}
         initialCategories={[CAT as never]}
@@ -358,7 +354,7 @@ describe("F3: Hide balances masks every figure on the page", () => {
   });
 
   it("dashboard", async () => {
-    renderPage(<DashboardPage />);
+    renderWithSWR(<DashboardPage />);
     await expectToggleMasksPage(7); // on-track tile x3, account tile balance + pending, recent tx amount, adjustment description
   });
 
@@ -375,7 +371,7 @@ describe("F3: Hide balances masks every figure on the page", () => {
       audit_event_id: null,
       created_at: "2026-09-15T08:00:00",
     } as unknown as Notification;
-    renderPage(
+    renderWithSWR(
       <>
         <AccountsPage />
         <NotificationPopover items={[item]} onAfterReadChange={() => {}} onClose={() => {}} />
@@ -445,12 +441,12 @@ describe("F3: Hide balances masks every figure on the page", () => {
     });
 
     it("a report with a KPI, a table and a bar widget", async () => {
-      renderPage(<ReportEditorPage />);
+      renderWithSWR(<ReportEditorPage />);
       await expectToggleMasksPage(3); // KPI value, table cell, table total
     });
 
     it("F5: CSV export stays unmasked while hidden", async () => {
-      renderPage(<ReportEditorPage />);
+      renderWithSWR(<ReportEditorPage />);
       await expectToggleMasksPage(3); // KPI value, table cell, table total
 
       const buttons = screen.getAllByTestId("widget-csv-export");

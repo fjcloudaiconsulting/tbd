@@ -22,12 +22,12 @@
  *     guard exists because a `?? []` nullish check let an error envelope reach
  *     a `for...of` and take down every money figure on the page (58 failures).
  */
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { SWRConfig } from "swr";
+import { act, screen, waitFor } from "@testing-library/react";
 
 import { apiFetch } from "@/lib/api";
 import { formatAmount } from "@/lib/format";
 import { OrgCurrencyProvider, useMoney, useOrgCurrency } from "@/lib/hooks/use-org-currency";
+import { renderWithSWR } from "@/tests/utils/render-with-swr";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -45,15 +45,6 @@ function Probe() {
   );
 }
 
-/** Fresh SWR cache per test — the default cache is module-scoped and leaks. */
-function renderIsolated(ui: React.ReactNode) {
-  return render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      {ui}
-    </SWRConfig>,
-  );
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -64,7 +55,7 @@ describe("with no provider", () => {
     // which THROWS outside a provider and broke 257 tests. Rendering bare is
     // both correct (no session, no currency) and identical to the
     // pre-TBD-503 output — never a wrong symbol.
-    renderIsolated(<Probe />);
+    renderWithSWR(<Probe />);
     // ⚠ THIS ASSERTION IS THE POINT. Without it the test passes against the
     // rejected design too: a `useOrgCurrency` that falls back to
     // `useAccounts()` with no provider renders IDENTICALLY here (unmocked
@@ -85,7 +76,7 @@ describe("with a provider", () => {
       { currency: "EUR" },
     ] as never);
 
-    renderIsolated(
+    renderWithSWR(
       <OrgCurrencyProvider>
         <Probe />
       </OrgCurrencyProvider>,
@@ -106,7 +97,7 @@ describe("with a provider", () => {
       { currency: "USD" },
     ] as never);
 
-    renderIsolated(
+    renderWithSWR(
       <OrgCurrencyProvider>
         <Probe />
       </OrgCurrencyProvider>,
@@ -119,7 +110,7 @@ describe("with a provider", () => {
 
   it("falls back to the code when the currency has no symbol", async () => {
     vi.mocked(apiFetch).mockResolvedValue([{ currency: "CHF" }] as never);
-    renderIsolated(
+    renderWithSWR(
       <OrgCurrencyProvider>
         <Probe />
       </OrgCurrencyProvider>,
@@ -135,7 +126,7 @@ describe("⚠ the two properties a naive test omits", () => {
     // The auth gate. `AppShell` passes `enabled={!loading && !!user}`, and
     // `accounts-swr-auth-gate.test.tsx` fences the same property one layer
     // down. A provider that fetched regardless would defeat both.
-    renderIsolated(
+    renderWithSWR(
       <OrgCurrencyProvider enabled={false}>
         <Probe />
       </OrgCurrencyProvider>,
@@ -160,7 +151,7 @@ describe("⚠ the two properties a naive test omits", () => {
     // `for...of` and threw "is not iterable", blanking every money figure on
     // the page. This is read on every render of the authenticated tree.
     vi.mocked(apiFetch).mockResolvedValue({ detail: "boom" } as never);
-    renderIsolated(
+    renderWithSWR(
       <OrgCurrencyProvider>
         <Probe />
       </OrgCurrencyProvider>,

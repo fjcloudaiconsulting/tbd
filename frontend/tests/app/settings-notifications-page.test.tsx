@@ -4,6 +4,7 @@ import NotificationsPage from "@/app/settings/notifications/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import type { NotificationPreferences } from "@/lib/types";
+import { serve } from "@/tests/utils/serve-api";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -26,43 +27,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/settings/notifications",
   useSearchParams: () => new URLSearchParams(),
 }));
-
-// ⚠ TBD-503: a `mockResolvedValueOnce` QUEUE is consumed in CALL ORDER
-// regardless of arguments, so ANY new fetch above the component under test
-// eats this page's first queued response and desynchronises everything after
-// it — failing with a symptom that points at the wrong file entirely. That is
-// exactly what happened here: an interim design mounted OrgCurrencyProvider
-// inside `AppShell`, and five unrelated suites broke at once.
-//
-// That provider now mounts in the ROOT LAYOUT (`OrgCurrencyBoundary`), which
-// no RTL test renders, so no accounts fetch reaches these pages today. The
-// helper stays regardless: the queue's order-dependence is the defect, and it
-// is one fetch away from biting again. Tracked for the rest of the suite in
-// TBD-504.
-//
-// Path- and METHOD-aware instead. Two rules that matter:
-//   - it THROWS on an unmatched path rather than returning a default, so an
-//     unexpected call stays as loud as the queue made it. A catch-all
-//     `Promise.resolve([])` would make every un-mocked endpoint fail open.
-//   - it branches on `init?.method`, because the page issues GET and PUT/DELETE
-//     against the SAME url and a url-only handler would serve the read payload
-//     to the write and mask a body-shape bug.
-type Route = { path: string; method?: string; body: unknown };
-function serve(routes: Route[]) {
-  vi.mocked(apiFetch).mockImplementation(
-    (async (path: unknown, init?: { method?: string }) => {
-      const url = String(path);
-      const method = init?.method ?? "GET";
-      for (const r of routes) {
-        if (url.startsWith(r.path) && (r.method ?? "GET") === method) {
-          if (r.body instanceof Error) throw r.body;
-          return r.body as never;
-        }
-      }
-      throw new Error(`unmocked ${method} ${url}`);
-    }) as never,
-  );
-}
 
 function makePrefs(
   overrides: Partial<NotificationPreferences> = {},
@@ -97,6 +61,15 @@ function mockAuth() {
     refreshMe: vi.fn().mockResolvedValue(undefined),
   } as never);
 }
+
+// The preference PUTs only: an unrelated request above the page must not
+// shift these assertions.
+const prefsPuts = () =>
+  vi.mocked(apiFetch).mock.calls.filter(
+    ([url, init]) =>
+      url === "/api/v1/notifications/preferences" &&
+      (init as { method?: string } | undefined)?.method === "PUT",
+  );
 
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
@@ -147,18 +120,13 @@ describe("Notification preferences settings page", () => {
     serve([{ path: "/api/v1/notifications/preferences", body: makePrefs() }]);
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     expect(sent.email_security).toBe(true);
 
-    // Belt and suspenders: no PUT call anywhere carried email_security: false.
-    for (const [, callOpts] of vi.mocked(apiFetch).mock.calls) {
+    // Belt and suspenders: no preference PUT anywhere carried email_security: false.
+    for (const [, callOpts] of prefsPuts()) {
       const body = (callOpts as { body?: string } | undefined)?.body;
       if (body) expect(JSON.parse(body).email_security).not.toBe(false);
     }
@@ -180,13 +148,8 @@ describe("Notification preferences settings page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // In-app channel fields ride along untouched; only the email side changed.
     expect(sent).toMatchObject({
@@ -247,13 +210,8 @@ describe("Notification preferences settings page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // Only the toggled in-app field changed; the full eight-field shape is
     // otherwise identical to the loaded prefs.
@@ -283,7 +241,9 @@ describe("Notification preferences settings page", () => {
   });
 
   it("shows an error when loading preferences fails", async () => {
-    vi.mocked(apiFetch).mockRejectedValueOnce(new Error("nope"));
+    serve([
+      { path: "/api/v1/notifications/preferences", body: new Error("nope") },
+    ]);
     render(<NotificationsPage />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/nope/i);
