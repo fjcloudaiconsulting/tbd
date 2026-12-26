@@ -310,12 +310,10 @@ async def test_fr3_other_orgs_ids_and_periods_return_nothing_of_theirs(factory):
 
 @pytest.mark.parametrize("seeded", [False, True], ids=["zero_periods", "open_period"])
 async def test_fr7_reads_write_nothing(factory, seeded):
-    """FENCE F-R7. Wrong implementations: ``budgets_list`` through
-    ``list_budgets -> resolve_period``, ``forecast_get`` through
-    ``resolve_spend_window``, or ``spending_by_category`` through the REST
-    rollup with no period, each AUTO-CREATING a ``BillingPeriod`` on an org
-    that has none. The seeded arm is the control and the case a fixture with an
-    open period would have hidden the bug in."""
+    """FENCE F-R7. Wrong implementation: ``budgets_list`` through
+    ``list_budgets -> resolve_period`` with no period, AUTO-CREATING a
+    ``BillingPeriod`` on an org that has none. The seeded arm is the control
+    and the case a fixture with an open period would have hidden the bug in."""
     async with factory() as db:
         a = await _org(db, "A", periods=seeded)
         # Another org WITH an open period: a lookup that forgot ``org_id``

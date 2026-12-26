@@ -163,9 +163,8 @@ async def _seed_org_with_data(
             )
             await db.commit()
 
-        # Billing period: compute_forecast falls back to
-        # get_current_period which auto-creates if missing, but we
-        # pre-seed an explicit one so the test pins the date math.
+        # Billing period: pre-seed an explicit one so the test pins
+        # the date math.
         period = BillingPeriod(
             org_id=org.id,
             start_date=period_start,
