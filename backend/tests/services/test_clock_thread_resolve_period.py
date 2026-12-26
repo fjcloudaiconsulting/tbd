@@ -11,14 +11,15 @@ hangs off it.
 
 ``budget_service`` and ``forecast_plan_service`` each take an injectable
 ``today`` and each dropped it at every ``resolve_period`` call. These fences
-pin the thread at the call sites that can auto-create.
+pin the thread at the call sites that can auto-create, and at
+``list_budgets``, which creates nothing but picks its cycle from the clock.
 
 Every *fence* date below is 2099, which the wall clock cannot equal — a fence
 for "uses the injected clock, not ``date.today()``" is vacuous the moment the
 two can coincide (``reference_wall_clock_date_bomb_tests``, class 2).
 
 ⚠ There are SIX fences and ONE guard, and the distinction matters when
-reading a green run. The ``today=None`` guard at the bottom re-reads
+reading a green run. The ``today=None`` guard on ``create_budget`` re-reads
 ``date.today()`` on purpose: what it pins is "omitting the argument still
 works", not "the injected clock won". It is green against unmodified ``main``
 by design, so it is not evidence the thread is present. Only the six 2099
@@ -30,7 +31,7 @@ against an implementation that ignores ``org.billing_cycle_day`` entirely.
 Asserting ``2099-03-15`` kills both wrong implementations at once — the one
 that reads the wall clock, and the one that ignores the org's cycle day.
 
-Every assertion reads the auto-created row's ``start_date`` from a FRESH
+Every auto-create assertion reads the created row's ``start_date`` from a FRESH
 session: the anchor itself, committed, not a quantity derived from it.
 
 Not fenced, and deliberately so: ``forecast_plan_service.copy_from_period``'s
@@ -53,6 +54,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.models import Base
 from app.models.billing import BillingPeriod
+from app.models.budget import Budget
 from app.models.category import Category, CategoryType
 from app.models.user import Organization
 from app.schemas.budget import BudgetCreate
@@ -128,22 +130,36 @@ def _msg(where: str) -> str:
 # ── budget_service ───────────────────────────────────────────────────────────
 
 
-async def test_list_budgets_threads_its_clock_into_the_auto_create(session_factory):
-    """FENCE — budget_service.list_budgets, `resolve_period` call site 1 of 2.
+async def test_list_budgets_threads_its_clock_into_the_period_lookup(session_factory):
+    """FENCE — budget_service.list_budgets, a read: its clock picks the cycle
+    to show and creates nothing.
 
-    Wrong implementation killed: `resolve_period(db, org_id, period_start)`
-    without `today=`.
+    No period is open, but one already sits at the injected clock's cycle
+    start. Wrong implementations killed: passing `date.today()` instead of the
+    caller's clock, and answering `[]` whenever no period is open.
     """
     await _seed_org_without_any_period(session_factory)
+    cat_id = await _seed_master_category(session_factory)
+    end = datetime.date(2099, 4, 14)
+    async with session_factory() as db:
+        db.add_all([
+            BillingPeriod(org_id=ORG_ID, start_date=EXPECTED_ANCHOR, end_date=end),
+            Budget(
+                org_id=ORG_ID, category_id=cat_id, amount=Decimal("100.00"),
+                period_start=EXPECTED_ANCHOR, period_end=end,
+            ),
+        ])
+        await db.commit()
 
     async with session_factory() as db:
-        await budget_service.list_budgets(db, ORG_ID, None, today=INJECTED)
+        rows = await budget_service.list_budgets(db, ORG_ID, None, today=INJECTED)
 
-    assert await _anchors(session_factory) == [EXPECTED_ANCHOR], _msg("list_budgets")
+    assert [(r.category_id, r.period_start) for r in rows] == [(cat_id, EXPECTED_ANCHOR)]
+    assert await _anchors(session_factory) == [EXPECTED_ANCHOR]
 
 
 async def test_create_budget_threads_its_clock_into_the_auto_create(session_factory):
-    """FENCE — budget_service.create_budget, `resolve_period` call site 2 of 2."""
+    """FENCE — budget_service.create_budget."""
     await _seed_org_without_any_period(session_factory)
     cat_id = await _seed_master_category(session_factory)
 
@@ -159,18 +175,21 @@ async def test_create_budget_threads_its_clock_into_the_auto_create(session_fact
     assert await _anchors(session_factory) == [EXPECTED_ANCHOR], _msg("create_budget")
 
 
-async def test_list_budgets_still_uses_the_wall_clock_when_none_given(session_factory):
+async def test_create_budget_still_uses_the_wall_clock_when_none_given(session_factory):
     """GUARD — omitting `today` is what every production caller does today
     (`routers/budgets.py`), and must keep the previous behaviour rather than
     crash or anchor to something arbitrary.
     """
     await _seed_org_without_any_period(session_factory)
+    cat_id = await _seed_master_category(session_factory)
     expected, _ = billing_service.current_cycle_window(
         CYCLE_DAY, datetime.date.today()
     )
 
     async with session_factory() as db:
-        await budget_service.list_budgets(db, ORG_ID, None)
+        await budget_service.create_budget(
+            db, ORG_ID, BudgetCreate(category_id=cat_id, amount=Decimal("100.00")), None,
+        )
 
     assert await _anchors(session_factory) == [expected]
 

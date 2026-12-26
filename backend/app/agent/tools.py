@@ -10,11 +10,10 @@ themselves: those routes have no service layer, and calling the handler keeps
 the result byte-for-byte what REST returns instead of a second copy of the query.
 
 ⚠ The three period-based tools resolve the period READ-ONLY before calling the
-service and always pass it explicitly. ``list_budgets`` reaches
-``get_current_period`` when handed no period, and that AUTO-CREATES and COMMITS
-a ``BillingPeriod``: a read tool must never write. ``compute_forecast`` and
-``compute_spending_by_category`` silently answer for the current period when
-handed an unknown one.
+service and always pass it explicitly, so an org with no open period is refused
+(``no_open_period``) instead of answered for a period that does not exist.
+``compute_forecast`` and ``compute_spending_by_category`` silently answer for
+the current period when handed an unknown one.
 
 No module here may cause network egress (fenced by
 ``tests/agent/test_registry_fences.py``).
@@ -111,8 +110,7 @@ async def _resolve_period_start(
 
     The services look the period up again by this start. That second read is
     in the same transaction, so on MySQL's REPEATABLE READ it sees the same
-    snapshot and cannot miss the row this one found; a miss there is what
-    would reach the auto-create fallback.
+    snapshot and cannot miss the row this one found.
     """
     if requested is not None:
         if await billing_service._find_period_by_start(ctx.db, ctx.org_id, requested) is None:
