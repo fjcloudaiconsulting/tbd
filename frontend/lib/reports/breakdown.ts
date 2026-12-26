@@ -229,12 +229,11 @@ export function buildBreakdown(
     // Signed totals rank the fold, but opposite amounts in different bars still need drawing.
     .filter((s) => rows.some((r) => numeric(r, s.key) !== 0));
 
-  // ── 3. the CSV keeps every column with a value, unfolded, A to Z ────
-  // Over ALL primaries, and by cell rather than by grand total: a net measure
-  // can cancel out to zero across rows that each carry a real amount.
+  // ── 3. the CSV keeps every column that came back, unfolded, A to Z ──
+  // Never filtered by value: a returned pair can net to exactly zero, and
+  // without its column its row would not name the secondary it belongs to.
   const csv = pivot.secondaryValues
     .map((label, i) => ({ label, key: pivot.seriesKeys[i] }))
-    .filter((s) => ordered.some((r) => numeric(r, s.key) !== 0))
     .sort((a, b) => a.label.localeCompare(b.label));
 
   // ── 4. fold, only when the palette actually runs out ───────────────

@@ -494,4 +494,29 @@ describe("a capped break-down admits the drop (TBD-487)", () => {
       ["B", "-7", "40"],
     ]);
   });
+
+  // KILLS: choosing CSV columns by any non-zero CELL. A returned pair can net
+  // to exactly zero, and without its column the omitted month names no account.
+  it("keeps the CSV column of a returned pair that nets to zero", async () => {
+    serve([
+      { month: "2026-02", account: "Checking", value: 32 },
+      { month: "2026-01", account: "Savings", value: 0 },
+    ]);
+    renderWithSWR(
+      <BarWidget
+        widget={makeBar({
+          dimensions: ["month", "account"],
+          measure: { agg: "sum", field: "net_amount" },
+          limit: 1,
+        })}
+      />,
+    );
+
+    expect(await labels()).toEqual(["2026-02"]);
+    expect(await exportedCsv()).toEqual([
+      ["Month", "Checking", "Savings"],
+      ["2026-01", "0", "0"],
+      ["2026-02", "32", "0"],
+    ]);
+  });
 });
