@@ -43,17 +43,17 @@ async def compute_forecast(
     ``today`` is keyword-only and injectable because the period window floors
     at the wall clock. It is resolved ONCE here and consumed at exactly ONE
     site: the ``spending_service.resolve_spend_window`` call below, which takes
-    it as a REQUIRED keyword and itself spends it at exactly three places —
-    the two ``get_current_period`` calls that may auto-create the period this
-    function then computes over (TBD-297), and the ``period_spend_window_end``
-    call that derives ``window_end``.
+    it as a REQUIRED keyword and itself spends it at exactly two places — the
+    ``resolve_period_for_read`` call that picks the current cycle when no
+    period is open, and the ``period_spend_window_end`` call that derives
+    ``window_end``.
 
     ⚠ That count was "exactly ONE site" until TBD-297, then "THREE" until
     TBD-221 moved the derivation into ``spending_service``; the number has
     always been the wrong thing to memorise. What is invariant is the RULE:
     the clock is read once per computation and travels as an argument
     thereafter. Deleting a ``today=`` anywhere on that path is not removing a
-    redundancy — without them an org with no open row gets its first period
+    redundancy — without them an org with no open row gets its window
     anchored by a second, independent clock. Everything downstream, including
     the whole recurring projection, is bound to ``window_end`` and never
     re-reads the clock: two independent clock reads inside one computation is
@@ -78,10 +78,8 @@ async def compute_forecast(
         executed_net: executed_income - executed_expense
         categories: per-category breakdown with executed + forecast
     """
-    # Clock first (TBD-297): `get_current_period` auto-creates when the org has
-    # no open row, and resolving `today` AFTER that call left the injected clock
-    # governing every part of this computation except the anchor of the period
-    # it computes over.
+    # Clock first (TBD-297): with no open row `today` also picks the cycle this
+    # computes over, so it has to be resolved before the window.
     today = today if today is not None else datetime.date.today()
 
     # ── The period's ONE window (TBD-243), derived ONCE by the shared helper ─

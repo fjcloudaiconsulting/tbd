@@ -1536,6 +1536,41 @@ async def test_resolve_open_period_looks_up_open_and_explicit_periods(session_fa
             await billing_service.resolve_open_period(db, 1, other_org_start)
 
 
+async def test_resolve_period_for_read_stands_in_the_period_auto_create_would_make(
+    session_factory,
+):
+    """FENCE. Wrong implementations: the wall clock instead of ``today``, the
+    org's cycle day ignored, another org's open row returned, or a write."""
+    await _seed_org_without_any_period(session_factory, cycle_day=15)
+    await _seed_org_with_open_period(session_factory, org_id=2)
+
+    async with session_factory() as db:
+        period = await billing_service.resolve_period_for_read(db, 1, None, today=INJECTED)
+        await db.commit()  # the stand-in is not pending in the session
+
+    assert (period.id, period.start_date, period.end_date) == (
+        None, datetime.date(2099, 3, 15), None,
+    )
+    assert await _periods(session_factory, 1) == []
+
+
+async def test_resolve_period_for_read_reuses_a_closed_row_at_the_cycle_start(session_factory):
+    """FENCE. With no open row, ``get_current_period`` re-reads a closed row
+    already at the cycle start; a stand-in there would reopen a closed period."""
+    await _seed_org_without_any_period(session_factory, cycle_day=15)
+    start, end = datetime.date(2099, 3, 15), datetime.date(2099, 3, 16)
+    async with session_factory() as db:
+        db.add(BillingPeriod(org_id=1, start_date=start, end_date=end))
+        await db.commit()
+
+    async with session_factory() as db:
+        period = await billing_service.resolve_period_for_read(db, 1, None, today=INJECTED)
+        assert (period.start_date, period.end_date) == (start, end)
+        assert period.id == (
+            await billing_service.get_current_period(db, 1, today=INJECTED)
+        ).id
+
+
 async def test_get_current_period_auto_creates_from_the_injected_clock(session_factory):
     """FENCE — TBD-297.
 
@@ -1639,8 +1674,8 @@ async def test_resolve_period_threads_its_clock_into_the_auto_create(session_fac
     """FENCE — TBD-297, the `resolve_period` pass-through.
 
     `resolve_period` is the intermediary that hides `get_current_period`'s
-    auto-create from its callers (`account_balance_forecast_service`,
-    `budget_service`, `forecast_plan_service`, `budget_draft_service`). A caller
+    auto-create from its callers (`budget_service`, `forecast_plan_service`,
+    `budget_draft_service`). A caller
     that resolved a clock and called it looked clock-safe while still anchoring
     a new period to a second clock.
 

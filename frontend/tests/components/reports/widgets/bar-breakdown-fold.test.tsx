@@ -120,6 +120,29 @@ describe("'Other' fold and stable colour assignment (TBD-382 R4b/R5)", () => {
     downloadMock.mockReset();
   });
 
+  it("draws offsetting net amounts but omits a category that is zero in every bar", async () => {
+    const rows = [
+      { month: "2026-01", category: "Pay", value: 50 },
+      { month: "2026-02", category: "Pay", value: 40 },
+      { month: "2026-01", category: "Loan", value: 7 },
+      { month: "2026-02", category: "Loan", value: -7 },
+      { month: "2026-01", category: "Idle", value: 0 },
+    ];
+    runQueryMock.mockResolvedValueOnce({
+      rows,
+      meta: { row_count: rows.length, truncated: false, query_ms: 1 },
+    });
+    const widget = makeWidget({ measures: [{ measure: { agg: "sum", field: "net_amount" } }] });
+    renderWithSWR(<BarWidget widget={widget} />);
+
+    const el = await stub();
+    expect(Object.keys(legendColorMap())).toEqual(["Loan", "Pay"]);
+    const keys = attr<string[]>(el, "data-series-keys");
+    const bars = attr<Record<string, number | string>[]>(el, "data-rows");
+    expect(bars.map((bar) => keys.reduce((sum, key) => sum + Number(bar[key]), 0)))
+      .toEqual([57, 33]);
+  });
+
   // ── F16 ───────────────────────────────────────────────────────────────
   it.each([9, 11])(
     "F16: %i distinct secondaries fold to 7 + a neutral 'Other' pinned last, and the bar total stays exact",
