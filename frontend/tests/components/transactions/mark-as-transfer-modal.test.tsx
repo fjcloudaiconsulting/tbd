@@ -78,6 +78,15 @@ const accounts: Account[] = [
 describe("MarkAsTransferModal", () => {
   const apiFetchMock = vi.mocked(apiFetch);
 
+  // The convert POST only: an unrelated POST sent after it must not shift the
+  // assertion.
+  const convertPosts = () =>
+    apiFetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === CONVERT &&
+        (init as { method?: string } | undefined)?.method === "POST",
+    );
+
   beforeEach(() => {
     apiFetchMock.mockReset();
   });
@@ -314,13 +323,15 @@ describe("MarkAsTransferModal", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Pair as transfer/i }));
     await waitFor(() => expect(onConverted).toHaveBeenCalled());
-    expect(apiFetchMock).toHaveBeenLastCalledWith(
+    const calls = convertPosts();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual([
       CONVERT,
       expect.objectContaining({
         method: "POST",
         body: expect.stringContaining('"pair_with_transaction_id":99'),
-      })
-    );
+      }),
+    ]);
   });
 
   it("candidate rows show each candidate's settled date (and — when null)", async () => {

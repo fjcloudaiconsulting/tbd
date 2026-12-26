@@ -34,6 +34,15 @@ describe("AcceptInviteBody", () => {
   const useAuthMock = vi.mocked(useAuth);
   const refreshMeMock = vi.fn();
 
+  // The accept POST only: an unrelated POST from an effect on `submitting`
+  // must not shift the body assertion.
+  const acceptPosts = () =>
+    apiFetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === ACCEPT &&
+        (init as { method?: string } | undefined)?.method === "POST",
+    );
+
   beforeEach(() => {
     apiFetchMock.mockReset();
     setAccessTokenMock.mockReset();
@@ -78,7 +87,9 @@ describe("AcceptInviteBody", () => {
     fireEvent.click(screen.getByRole("button", { name: /Accept/i }));
 
     await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenLastCalledWith(
+      const calls = acceptPosts();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual([
         ACCEPT,
         expect.objectContaining({
           method: "POST",
@@ -88,7 +99,7 @@ describe("AcceptInviteBody", () => {
             password: "strong-pw-1234",
           }),
         }),
-      );
+      ]);
     });
     await waitFor(() => {
       expect(setAccessTokenMock).toHaveBeenCalledWith("fresh-jwt");
@@ -176,16 +187,19 @@ describe("AcceptInviteBody", () => {
     fireEvent.click(screen.getByRole("button", { name: /Rejoin/i }));
 
     await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenLastCalledWith(
+      const calls = acceptPosts();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual([
         ACCEPT,
         expect.objectContaining({
+          method: "POST",
           body: JSON.stringify({
             token: "valid-token",
             username: "rejoiner",
             password: "brand-new-pw-1234",
           }),
         }),
-      );
+      ]);
     });
   });
 });

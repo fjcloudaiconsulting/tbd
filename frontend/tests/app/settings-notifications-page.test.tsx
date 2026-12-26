@@ -120,12 +120,7 @@ describe("Notification preferences settings page", () => {
     serve([{ path: "/api/v1/notifications/preferences", body: makePrefs() }]);
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
     const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     expect(sent.email_security).toBe(true);
@@ -153,12 +148,7 @@ describe("Notification preferences settings page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
     const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // In-app channel fields ride along untouched; only the email side changed.
@@ -220,12 +210,7 @@ describe("Notification preferences settings page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    await waitFor(() =>
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        "/api/v1/notifications/preferences",
-        expect.objectContaining({ method: "PUT" }),
-      ),
-    );
+    await waitFor(() => expect(prefsPuts()).toHaveLength(1));
     const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // Only the toggled in-app field changed; the full eight-field shape is
