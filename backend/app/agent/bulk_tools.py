@@ -33,7 +33,6 @@ from app.agent.route_tool import _disclose, _session_factory, refusals
 from app.agent.sensitive_tools import (
     CONFIRM,
     MONEY,
-    RULE,
     SETTLED,
     _add,
     _add_edit,
@@ -59,7 +58,8 @@ from app.services.exceptions import ConflictError, ValidationError
 from app.services.transaction_filters import is_reportable_transaction
 
 _COLUMNS = Transaction.__table__.c
-SHOWN = 5  # descriptions the confirm card names the rows by
+SHOWN = 20  # descriptions the confirm card names the rows by
+RULES = "Also updates the organization's categorization rules for these descriptions."
 
 
 def _refuse(reasons: dict[str, list[int]], noun: str) -> None:
@@ -135,7 +135,7 @@ async def _batch_preview(ctx: ToolContext, args: BatchCreateArgs) -> Preview:
     return Preview(
         summary=f"Create {len(args.rows)} transactions",
         changes=changes + money + rules,
-        warnings=([MONEY] if money else []) + ([RULE] if rules else []),
+        warnings=([MONEY] if money else []) + ([RULES] if rules else []),
     )
 
 
@@ -180,6 +180,12 @@ class _Row:
     tags: list[str] | None  # the row's whole tag set after the merge, or None: untouched
     linked: set[str]  # the tag names it has now
 
+    def changed(self) -> bool:
+        """Read before the update runs: ``tx`` is the live row."""
+        return any(getattr(self.tx, f) != v for f, v in self.after.items()) or (
+            self.tags is not None and set(self.tags) != self.linked
+        )
+
 
 async def _linked_tags(ctx: ToolContext, ids: list[int]) -> dict[int, list[str]]:
     """Each row's tag names. A locking read: a plain one answers from the
@@ -199,6 +205,7 @@ async def _linked_tags(ctx: ToolContext, ids: list[int]) -> dict[int, list[str]]
 async def _bulk_rows(ctx: ToolContext, args: BulkUpdateRequest) -> list[_Row]:
     """Lock the rows and resolve what each becomes, or refuse the call. Run by
     the preview and again by execute, under the same locks."""
+    names = tag_service.replacement_tag_names(args.tags or [])
     ids = sorted(set(args.ids))
     txs = await _lock_rows(ctx, set(ids))
     if missing := [i for i in ids if i not in txs]:
@@ -208,20 +215,22 @@ async def _bulk_rows(ctx: ToolContext, args: BulkUpdateRequest) -> list[_Row]:
     await _lock_accounts(ctx, {t.account_id for t in txs.values()} | ({args.account_id} - {None}))
     if args.account_id is not None:
         await transaction_service.validate_account(ctx.db, args.account_id, ctx.org_id)
-    linked = await _linked_tags(ctx, ids) if args.tags else {}
+    linked = await _linked_tags(ctx, ids) if names else {}
 
     rows: list[_Row] = []
     reasons: dict[str, list[int]] = defaultdict(list)
     for i in ids:
         try:
-            rows.append(await _bulk_row(ctx, txs[i], args, linked.get(i, [])))
+            rows.append(await _bulk_row(ctx, txs[i], args, names, linked.get(i, [])))
         except (ValidationError, ConflictError) as exc:
             reasons[exc.detail].append(i)
     _refuse(reasons, "transactions")
     return rows
 
 
-async def _bulk_row(ctx: ToolContext, tx: Transaction, args: BulkUpdateRequest, linked: list[str]) -> _Row:
+async def _bulk_row(
+    ctx: ToolContext, tx: Transaction, args: BulkUpdateRequest, names: list[str], linked: list[str],
+) -> _Row:
     if tx.is_manual_adjustment:
         raise ValidationError("Manual balance adjustments cannot be edited")
     if tx.linked_transaction_id is not None:
@@ -250,7 +259,7 @@ async def _bulk_row(ctx: ToolContext, tx: Transaction, args: BulkUpdateRequest, 
         }
         if settled is not None and settled < after["date"]:
             raise ValidationError("settled_date must be on or after date")
-    tags = tag_service.replacement_tag_names([*linked, *args.tags]) if args.tags else None
+    tags = tag_service.replacement_tag_names([*linked, *names]) if names else None
     return _Row(tx, body, after, tags, set(linked))
 
 
@@ -261,10 +270,11 @@ async def _tag_changes(ctx: ToolContext, args: BulkUpdateRequest, rows: list[_Ro
     if not names:
         return []
     existing = await _tags_by_name(ctx, names)
-    new = {n: f"new:tag:{k}" for k, n in enumerate((n for n in names if n not in existing), 1)}
+    # Tags and links share one numbering, so every reference is unique.
+    new = {n: f"new:{k}" for k, n in enumerate((n for n in names if n not in existing), 1)}
     await _ensure_local(ctx, adding=set(new))
     changes = [c for name, ref in new.items() for c in _tag_insert(ctx, ref, name, name)]
-    count = 0
+    count = len(new)
     for row in rows:
         for name in names:
             if name in row.linked:
@@ -274,9 +284,8 @@ async def _tag_changes(ctx: ToolContext, args: BulkUpdateRequest, rows: list[_Ro
                 changes.append(Change("transaction_tags", [row.tx.id, tag_id], "tag_id", None, tag_id))
                 continue
             count += 1
-            link = f"new:attachment:{count}"
-            changes += [Change("transaction_tags", link, "transaction_id", None, row.tx.id),
-                        Change("transaction_tags", link, "tag_id", None, new[name])]
+            changes += [Change("transaction_tags", f"new:{count}", "transaction_id", None, row.tx.id),
+                        Change("transaction_tags", f"new:{count}", "tag_id", None, new[name])]
     return changes
 
 
@@ -288,7 +297,13 @@ def _described(rows: list[Transaction]) -> str:
 
 
 async def _bulk_preview(ctx: ToolContext, args: BulkUpdateRequest) -> Preview:
-    rows = await _bulk_rows(ctx, args)
+    asked = await _bulk_rows(ctx, args)
+    rows = [r for r in asked if r.changed()]
+    if not rows:
+        raise ToolError("no_change", "the transactions already have these values")
+    # A row whose category changes leads: the card names the categories of the
+    # first change only.
+    rows.sort(key=lambda r: r.after.get("category_id", r.tx.category_id) == r.tx.category_id)
     fields: list[Change] = []
     deltas: dict[int, Decimal] = {}
     learned: list[tuple[str, int]] = []
@@ -304,31 +319,28 @@ async def _bulk_preview(ctx: ToolContext, args: BulkUpdateRequest) -> Preview:
         if row.after["category_id"] != tx.category_id and is_reportable_transaction(tx):
             learned.append((tx.description, row.after["category_id"]))
     tags = await _tag_changes(ctx, args, rows)
-    if not fields and not tags:
-        raise ToolError("no_change", "the transactions already have these values")
-
-    changed = {c.id for c in fields} | {r.tx.id for r in rows if r.tags is not None and set(r.tags) != r.linked}
     money = await _balance_changes(ctx, deltas)
     rules = await _rule_changes(ctx, learned)
-    asked = [label for f, label in _FIELDS.items() if getattr(args, f)]
-    warnings = ([MONEY] if money else []) + ([RULE] if rules else [])
-    if same := len(rows) - len(changed):
-        warnings.append(f"{same} of the {len(rows)} transactions already have these values and stay as they are.")
-    context: dict = {"description": _described([r.tx for r in rows if r.tx.id in changed])}
+    warnings = ([MONEY] if money else []) + ([RULES] if rules else [])
+    if same := len(asked) - len(rows):
+        warnings.append(f"{same} of the {len(asked)} transactions already have these values and stay as they are.")
+    context: dict = {"description": _described([r.tx for r in rows])}
     if fields and fields[0].field == "category_id":
         names = dict((await ctx.db.execute(select(Category.id, Category.name).where(
             Category.org_id == ctx.org_id, Category.id.in_([fields[0].before, fields[0].after]),
         ))).all())
         context["from"] = {"category_name": names.get(fields[0].before)}
         context["to"] = {"category_name": names.get(fields[0].after)}
+    labels = ", ".join(label for f, label in _FIELDS.items() if getattr(args, f))
     return Preview(
-        summary=f"Change the {', '.join(asked)} of {len(changed)} transactions",
+        summary=f"Change the {labels} of {len(rows)} transaction{'s' if len(rows) > 1 else ''}",
         changes=fields + tags + money + rules, warnings=warnings, context=context,
     )
 
 
 async def _bulk_execute(ctx: ToolContext, args: BulkUpdateRequest) -> dict:
-    rows = await _bulk_rows(ctx, args)
+    asked = await _bulk_rows(ctx, args)
+    rows = [r for r in asked if r.changed()]  # decided before the first write
     with refusals():
         for row in rows:
             if row.body is not None:
@@ -340,7 +352,7 @@ async def _bulk_execute(ctx: ToolContext, args: BulkUpdateRequest) -> dict:
                 )
     await ctx.db.commit()
     return BulkUpdateResponse(
-        requested_count=len(rows), updated_count=len(rows), skipped=[],
+        requested_count=len(asked), updated_count=len(rows), skipped=[],
     ).model_dump(mode="json")
 
 

@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import event, func, select, update
 
 from app.agent import bulk_tools
+from app.agent.sensitive_tools import MONEY
 from app.models import Account
 from app.models.audit_event import AuditEvent
 from app.models.category_rule import CategoryRule
@@ -85,15 +86,18 @@ BULK_REFUSALS = {
 @pytest.mark.parametrize("case", BULK_REFUSALS)
 async def test_bulk_update_refuses_the_call_when_one_row_cannot_take_it(factory, w, case):  # noqa: F811
     """FENCE, one per refusal. Wrong implementations: staging a preview that
-    leaves the row out silently, or one that only fails at confirm. The good
-    row comes first, so refusing row by row would let it through."""
+    leaves the row out silently, or one that only fails at confirm. Good rows
+    sit on both sides of the bad one where it is not ``tx``, the oldest row
+    (the tool goes in id order), so accepting one does not excuse the next."""
     a = w["A"]
     setup, bad, fields, reason = BULK_REFUSALS[case]
-    await setup(factory, a)
     # Takes every field of every case: pending, dated early, untagged, no series.
-    [a["good"]] = await _ids(factory, _tx_row(
-        a, date=P_START - 5 * DAY, settled_date=None, status=TransactionStatus.PENDING))
-    tool, args = _bulk("@good", bad, **fields)(a)
+    good = {"date": P_START - 5 * DAY, "settled_date": None, "status": TransactionStatus.PENDING}
+    [a["good"]] = await _ids(factory, _tx_row(a, **good))
+    await setup(factory, a)
+    [a["good2"]] = await _ids(factory, _tx_row(a, **good))
+    assert bad == "@tx" or a["good"] < a[bad[1:]] < a["good2"]
+    tool, args = _bulk("@good", bad, "@good2", **fields)(a)
     before = await _tables(factory)
     err = await _refused(_invoke(factory, a["member"], tool, args))
     assert err.code == "invalid_arguments"
@@ -101,8 +105,8 @@ async def test_bulk_update_refuses_the_call_when_one_row_cannot_take_it(factory,
     assert reason in refused["reason"] and refused["ids"] == [a[bad[1:]]]
     assert str(a[bad[1:]]) in err.detail
     assert await _tables(factory) == before
-    # The good row alone is accepted, so the refusal above is about the bad one.
-    assert (await _invoke(factory, a["member"], tool, {**args, "ids": [a["good"]]}))["changes"]
+    # The good rows alone are accepted, so the refusal above is about the bad one.
+    assert (await _invoke(factory, a["member"], tool, {**args, "ids": [a["good"], a["good2"]]}))["changes"]
 
 
 async def test_bulk_update_names_every_refused_row_by_reason(factory, w):  # noqa: F811
@@ -158,8 +162,10 @@ async def test_nothing_to_change_is_refused_and_an_unchanged_row_is_said(factory
     tool, args = _bulk("@food_tx", tags=["food"])(a)
     assert (await _refused(_invoke(factory, a["member"], tool, args))).code == "no_change"
     out = await _invoke(factory, a["member"], *_bulk("@food_tx", "@plain_tx", tags=["food"])(a))
-    assert out["summary"] == "Change the tags of 1 transactions"
+    assert out["summary"] == "Change the tags of 1 transaction"
     assert "1 of the 2 transactions already have these values and stay as they are." in out["warnings"]
+    done = await _confirm(factory, a["member"], out["action_id"])
+    assert (done["result"]["requested_count"], done["result"]["updated_count"]) == (2, 1)
 
 
 # ── what the person reads ─────────────────────────────────────────────────
@@ -178,7 +184,7 @@ async def test_bulk_preview_says_which_transaction_gets_a_new_tag(factory, w):  
         if c["entity"] == "transaction_tags":
             assert c["before"] is None
             links.setdefault(str(c["id"]), {})[c["field"]] = c["after"]
-    to_new = [v["transaction_id"] for v in links.values() if v["tag_id"] == "new:tag:1"]
+    to_new = [v["transaction_id"] for v in links.values() if v["tag_id"] == "new:1"]
     assert to_new == [a["tx"], a["food_tx"], a["plain_tx"]]
     assert len(links) == 5  # and Food onto the two rows without it
     assert out["context"]["description"] == {"untrusted": "SPOTIFY PREMIUM, LUNCH, RENT"}
@@ -186,12 +192,17 @@ async def test_bulk_preview_says_which_transaction_gets_a_new_tag(factory, w):  
 
 async def test_bulk_preview_names_categories_and_caps_the_descriptions(factory, w):  # noqa: F811
     a = w["A"]
-    ids = await _ids(factory, *(_tx_row(a, description=f"SHOP {k}") for k in range(7)))
-    out = await _invoke(factory, a["member"], BULK, {"ids": ids, "category_id": a["c2"]})
+    # The oldest row already has the category: the names come from one that changes.
+    ids = await _ids(factory, _tx_row(a, description="FIRST", category_id=a["c2"], status=TransactionStatus.PENDING),
+                     *(_tx_row(a, description=f"SHOP {k}") for k in range(21)))
+    out = await _invoke(factory, a["member"], BULK, {"ids": ids, "category_id": a["c2"], "status": "settled"})
+    shown = ", ".join(f"SHOP {k}" for k in range(20))
     assert out["context"] == {
-        "description": {"untrusted": "SHOP 0, SHOP 1, SHOP 2, SHOP 3, SHOP 4 and 2 more"},
+        "description": {"untrusted": f"{shown} and 2 more"},
         "from": {"category_name": {"untrusted": "Food A"}}, "to": {"category_name": {"untrusted": "Fun A"}},
     }
+    # FIRST settles, so money moves, and the others teach rules.
+    assert out["warnings"][:2] == [MONEY, bulk_tools.RULES]
 
 
 async def test_a_large_recategorization_is_summarised_with_the_rules_it_teaches(
@@ -216,11 +227,12 @@ async def test_a_dozen_settled_rows_fit_one_batch(factory, w):  # noqa: F811
     _, args = _batch_rows({**a, "savings": a["acct"], "salary": a["c1"]})
     row = args["rows"][0]["transaction"]
     rows = [{"row_number": k, "transaction": {**row, "description": f"{chr(65 + k)} supermarket purchase in town"}}
-            for k in range(1, 13)]
-    out = await _invoke(factory, a["member"], BATCH, {"rows": rows})
+            for k in range(1, 21)]
+    out = await _invoke(factory, a["member"], BATCH, {"rows": rows[:12]})
     assert "summaries" not in out and sum(c["field"] == "amount" for c in out["changes"]) == 12
-    rows = [{**r, "row_number": 12 * n + r["row_number"]} for n in range(3) for r in rows]
-    assert (await _refused(_invoke(factory, a["member"], BATCH, {"rows": rows}))).code == "payload_too_large"
+    err = await _refused(_invoke(factory, a["member"], BATCH, {"rows": rows}))
+    # New rows are never summarised, so the preview is what is too large.
+    assert (err.code, err.detail) == ("payload_too_large", "preview exceeds the size limit")
 
 
 # ── one transaction per confirm ───────────────────────────────────────────

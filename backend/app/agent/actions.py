@@ -22,8 +22,9 @@ Every write bucket fails CLOSED: no store connection, or any store error, is
 ``limits_unavailable`` (503), never an unmetered write.
 
 Known ceiling: services commit internally, so the re-preview and the execute
-are two transactions. The window is milliseconds and the REST routes these
-tools mirror are already last-write-wins.
+are two transactions (one for the multi-row tools, TBD-671). The window is
+milliseconds and the REST routes these tools mirror are already
+last-write-wins.
 """
 from __future__ import annotations
 

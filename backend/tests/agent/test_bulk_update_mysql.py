@@ -4,11 +4,13 @@ Run with BULK_UPDATE_MYSQL_URL=mysql+aiomysql://... pointing at a disposable
 database already at ``alembic upgrade head``. Under REPEATABLE READ a plain
 read answers from the snapshot the confirm's first query took, while its row
 locks and writes see the latest data. SQLite has neither, so only this shows
-that a tag another session adds in between survives the merge. The fixture
-deletes the rows it writes.
+that a tag another session adds in between survives the merge, and that two
+confirms do not deadlock on their accounts. The fixture deletes the rows it
+writes.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from decimal import Decimal
@@ -25,6 +27,7 @@ from app.models.feature_override import OrgFeatureOverride
 from app.models.tag import Tag, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Role, User
+from app.services import transaction_service
 from tests.agent.test_actions import P_START, _confirm, _invoke
 
 URL = os.environ.get("BULK_UPDATE_MYSQL_URL")
@@ -67,16 +70,43 @@ async def _seed(factory) -> dict:
         db.add_all([user, kind, c1, c2, other,
                     OrgFeatureOverride(org_id=org.id, feature_key="ai.agent", value=True)])
         await db.flush()
-        acct = Account(org_id=org.id, name="Main", account_type_id=kind.id, balance=Decimal("100.00"), currency="EUR")
-        db.add(acct)
+        accts = [Account(org_id=org.id, name=n, account_type_id=kind.id, balance=Decimal("100.00"), currency="EUR")
+                 for n in ("Main", "Second")]
+        db.add_all(accts)
         await db.flush()
-        txs = [Transaction(org_id=org.id, account_id=acct.id, category_id=c1.id, description=d,
+        # Rows 1 and 2 on accounts A, B; rows 3 and 4 on B, A.
+        txs = [Transaction(org_id=org.id, account_id=accts[k].id, category_id=c1.id, description=d,
                            amount=Decimal("5.00"), type=TransactionType.EXPENSE,
                            status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START)
-               for d in ("SHOP ONE", "SHOP TWO")]
-        db.add_all(txs)
+               for k, d in ((0, "SHOP ONE"), (1, "SHOP TWO"), (1, "SHOP THREE"), (0, "SHOP FOUR"))]
+        for tx in txs:  # one flush each: the ids follow this order
+            db.add(tx)
+            await db.flush()
         await db.commit()
-        return {"user": user.id, "c2": c2.id, "other": other.id, "txs": [t.id for t in txs]}
+        return {"user": user.id, "c2": c2.id, "other": other.id, "accts": [x.id for x in accts],
+                "txs": [t.id for t in txs[:2]], "crossed": [t.id for t in txs[2:]]}
+
+
+async def test_two_confirms_crossing_accounts_do_not_deadlock(factory, monkeypatch):
+    """FENCE. Wrong implementation: locking each account only when its row is
+    updated. One confirm then holds A and waits for B while the other holds B
+    and waits for A, and MySQL kills one of them."""
+    s = await _seed(factory)
+    staged = [await _invoke(factory, s["user"], "transactions_bulk_update", {"ids": ids, "status": "pending"})
+              for ids in (s["txs"], s["crossed"])]
+    real = transaction_service.update_transaction
+
+    async def slow(*args, **kw):
+        out = await real(*args, **kw)
+        await asyncio.sleep(1)  # the other confirm reaches its first row
+        return out
+
+    monkeypatch.setattr(transaction_service, "update_transaction", slow)
+    done = await asyncio.gather(*(_confirm(factory, s["user"], x["action_id"]) for x in staged))
+    assert [d["status"] for d in done] == ["done", "done"]
+    async with factory() as db:
+        balances = (await db.scalars(select(Account.balance).where(Account.id.in_(s["accts"])))).all()
+    assert balances == [Decimal("110.00")] * 2
 
 
 async def test_a_tag_added_after_the_confirms_snapshot_survives(factory, monkeypatch):

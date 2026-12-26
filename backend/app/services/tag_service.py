@@ -95,8 +95,9 @@ _TAG_CREATE_KEY = "tag_create:org:{org_id}"
 class TagCreationLimited(ValidationError):
     """The org has created ``TAG_CREATE_LIMIT`` tags in this window (BE-18).
 
-    A ``ValidationError`` so the bulk update skips the row with this reason;
-    the tag routes answer 429 with ``Retry-After``.
+    A ``ValidationError`` so the bulk update skips the row with this reason
+    (an agent's bulk update fails whole); the tag routes answer 429 with
+    ``Retry-After``.
     """
 
     def __init__(self, retry_after: int):

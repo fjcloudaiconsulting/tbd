@@ -288,6 +288,7 @@ const ROW_NOUN: Record<string, string> = {
 // kind (the two legs of a transfer, the accounts whose balances move).
 export function rowLabel(c: ActionChange): string {
   if (c.entity === "transaction_tags" && Array.isArray(c.id)) return `Transaction #${text(c.id[0])}`;
+  if (c.entity === "category_rules") return text(c.id); // named by the description it matches
   const noun = ROW_NOUN[c.entity] ?? c.entity;
   return isNew(c.id) ? `New ${noun.toLowerCase()} ${text(c.id).slice(4)}` : `${noun} #${text(c.id)}`;
 }
@@ -354,7 +355,11 @@ export function changeValue(
   if (c.field === "linked_transaction_id") return isNew(v) ? "the other new transaction" : `transaction #${text(v)}`;
   if (c.field === "account_id") return `account #${text(v)}`;
   if (c.field === "recurring_id") return `recurring transaction #${text(v)}`;
-  if (c.field === "tag_id") return `tag #${text(v)}`;
+  if (c.field === "tag_id") {
+    if (!isNew(v)) return `tag #${text(v)}`;
+    const n = /\d+$/.exec(text(v)); // numbered when the change creates several tags
+    return n ? `new tag ${n[0]}` : "the new tag";
+  }
   if (c.field === "plan_id") return isNew(v) ? "the new forecast plan" : `forecast plan #${text(v)}`;
   if (c.field === "parent_id") return isNew(v) ? `new category ${text(v).slice(4)}` : `category #${text(v)}`;
   if (c.field === "category_id") {
