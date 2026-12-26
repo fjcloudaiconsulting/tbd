@@ -92,7 +92,7 @@ describe("present (TBD-664)", () => {
   it("a multi-row change names its rules by description and its new tags by number (TBD-671)", () => {
     expect(rowLabel(c({ entity: "category_rules", id: { untrusted: "COFFEE BAR" }, field: "category_id" })))
       .toBe("COFFEE BAR");
-    const link = (after: unknown) => changeValue(
+    const link = (after: ActionChange["after"]) => changeValue(
       c({ entity: "transaction_tags", id: "new:3", field: "tag_id", before: null, after }), "after", undefined, {});
     expect([link("new:2"), link("new:tag:1"), link("new:tag"), link(4)])
       .toEqual(["new tag 2", "new tag 1", "the new tag", "tag #4"]);
