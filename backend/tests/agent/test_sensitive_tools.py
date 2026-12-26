@@ -15,7 +15,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.models import Account
+from app.models import Account, AccountType
 from app.models.agent_pending_action import AgentPendingAction
 from app.models.category import Category, CategoryType
 from app.models.recurring import Frequency, RecurringTransaction
@@ -221,6 +221,25 @@ async def test_transfer_refuses_what_the_service_would_refuse_or_invent(factory,
                                  {**base, "to_account_id": eur}))
     assert (err.code, err.data["reason"]) == ("unsupported_in_v1", "no_transfer_category")
     await _apply(factory, a, "transactions_transfer", {**base, "to_account_id": eur, "category_id": both})
+
+
+async def test_settling_a_card_purchase_previews_the_date_the_service_writes(factory, w):
+    """TBD-858. Wrong implementation: a preview that promises today while the
+    service keeps a card purchase on its own date."""
+    a = w["A"]
+    [card] = await _add(factory, AccountType(
+        org_id=a["org"], name="Card", slug="credit_card", is_system=True))
+    await _set(factory, Account, a["acct"], account_type_id=card)
+    bought = datetime.date.today() - datetime.timedelta(days=20)
+    await _set(factory, Transaction, a["tx"],
+               status=TransactionStatus.PENDING, date=bought, settled_date=None)
+
+    out, _ = await _apply(factory, a, "transactions_update_money",
+                          {"transaction_id": a["tx"], "status": "settled"})
+
+    [stated] = [c["after"] for c in out["changes"] if c["field"] == "settled_date"]
+    assert stated == bought.isoformat()
+    assert (await _tx(factory, a["tx"])).settled_date == bought
 
 
 async def _account_type(f, a) -> int:

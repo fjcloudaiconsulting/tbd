@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account, AccountType
@@ -178,7 +178,19 @@ async def baseline(
             Transaction.is_manual_adjustment.is_(False),
             # TBD-272: a skipped (or rejected) PENDING row will never land.
             non_reverted_transaction_filter(),
-            and_(eff_date >= window_start, eff_date <= horizon_end),
+            eff_date <= horizon_end,
+            # TBD-858: a card's older pending purchases are still owed, and its
+            # synthesized payment already bills them. Transfer legs stay out:
+            # the other leg's account does not count its older row either.
+            or_(
+                eff_date >= window_start,
+                and_(
+                    Transaction.linked_transaction_id.is_(None),
+                    Transaction.account_id.in_(
+                        [a.id for a, slug in rows if slug == "credit_card"]
+                    ),
+                ),
+            ),
             *([not_pending_of_series_filter(excluded)] if excluded else []),
         )
         .group_by(Transaction.account_id, Transaction.type, eff_date)

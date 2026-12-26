@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from app.models.account import Account
+from app.models.account import Account, AccountType
 from app.models.category import Category, CategoryType
 from app.models.recurring import Frequency, RecurringTransaction
 from app.models.tag import Tag, TransactionTag
@@ -898,6 +898,37 @@ def _field_value(tx: Transaction, name: str):
     return v.value if isinstance(v, enum.Enum) else v
 
 
+async def default_settled_date(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    date: datetime.date,
+    expected: datetime.date | None,
+    linked: bool,
+) -> datetime.date:
+    """The day a pending row settles on when the caller names none.
+
+    Today, except on a card purchase (TBD-858): settling one only confirms it
+    is on the bill, often weeks later, and stamping that day moved the spending
+    to another budget month and statement. It keeps its expected date once that
+    has arrived, else its purchase date.
+    """
+    today = datetime.date.today()
+    # A future purchase keeps today, so the settled_date >= date check refuses it.
+    if linked or date > today:
+        return today
+    # The caller may hold a half-updated row that must not be flushed yet.
+    with db.no_autoflush:
+        slug = await db.scalar(
+            select(AccountType.slug)
+            .join(Account, Account.account_type_id == AccountType.id)
+            .where(Account.id == account_id)
+        )
+    if slug != "credit_card":
+        return today
+    return expected if expected is not None and date <= expected <= today else date
+
+
 async def update_transaction(
     db: AsyncSession, org_id: int, transaction_id: int, body: TransactionUpdate,
     *, learn: bool = True,
@@ -1226,8 +1257,8 @@ async def update_transaction(
             tx.status = new_status
         # settled_date semantics:
         # - SETTLED rows: settled_date is required (model + DB invariant).
-        #   Use body.settled_date if provided, else stamp today on transition,
-        #   else leave existing value alone.
+        #   Use body.settled_date if provided, else default_settled_date on
+        #   transition, else leave existing value alone.
         # - PENDING rows: settled_date is an "expected settlement date" for
         #   forecast/period bucketing. The caller can SET it (non-null), CLEAR
         #   it (explicit null), or LEAVE it alone (key omitted from body). We
@@ -1238,11 +1269,17 @@ async def update_transaction(
         settled_date_supplied = "settled_date" in body.model_fields_set
         if new_status == TransactionStatus.SETTLED:
             # SETTLED rows must have a settled_date (clearing is illegal).
-            # An explicit null on transition gets the today fallback below.
+            # An explicit null on transition gets the default below.
             if body.settled_date is not None:
                 tx.settled_date = body.settled_date
             elif old_status != TransactionStatus.SETTLED:
-                tx.settled_date = datetime.date.today()
+                tx.settled_date = await default_settled_date(
+                    db,
+                    account_id=tx.account_id,
+                    date=tx.date,
+                    expected=None if settled_date_supplied else tx.settled_date,
+                    linked=tx.linked_transaction_id is not None,
+                )
         else:
             # Pending after this update. Honor explicit null (clear) and
             # explicit value (set); leave alone when the key is omitted.
@@ -2340,7 +2377,7 @@ async def bulk_update_transactions(
       batch sets settled_date too: it is never auto-shifted, that would move
       its cash period silently.
     - ``settled_date`` applies to rows that are SETTLED, or are being
-      settled in this batch (they settle on that date instead of today), and
+      settled in this batch (they settle on that date instead of the default), and
       (TBD-791) to rows that stay PENDING, as their expected settlement; the
       row stays pending and no balance moves. Not to a row being set to
       pending. A transfer leg takes it only while both legs are pending
@@ -2348,7 +2385,8 @@ async def bulk_update_transactions(
       its date (the skips above) a settled_date before that date is dropped
       with a note, so the row's other fields still land.
     - A row settled in this batch onto a date after today without a
-      settled_date is skipped with that reason (settling stamps today).
+      settled_date is skipped with that reason (``default_settled_date`` never
+      settles after today).
 
     Returns (updated_count, skipped, notes): skipped is a list of (id, reason)
     for rows where nothing applied; notes is a list of (id, note) for rows
@@ -2498,7 +2536,7 @@ async def bulk_update_transactions(
                 update_kwargs["settled_date"] = settled_date
         if "date" in update_kwargs and "settled_date" not in update_kwargs:
             if settles and row.status != TransactionStatus.SETTLED:
-                # Being settled here stamps today (update_transaction); a new
+                # Being settled here stamps today at the latest; a new
                 # date after today would fail the ordering check with a reason
                 # naming neither field the user touched. Skip with this one.
                 if date > datetime.date.today():
