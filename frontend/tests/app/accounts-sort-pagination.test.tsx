@@ -99,6 +99,7 @@ const ACCOUNTS = [
 
 function mockApi(accounts: unknown[] = ACCOUNTS) {
   vi.mocked(apiFetch).mockImplementation(((url: string) => {
+    if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
     if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
     if (url === "/api/v1/accounts") return Promise.resolve(accounts);
     if (url.startsWith("/api/v1/transactions?status=pending")) return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });
@@ -197,6 +198,7 @@ describe("AccountsPage — page clamping when row count shrinks", { timeout: 15_
     // First round: return 30 accounts.
     vi.mocked(apiFetch).mockImplementation(((url: string, opts?: RequestInit) => {
       const method = opts?.method?.toUpperCase() ?? "GET";
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts" && method === "GET") return Promise.resolve(initialAccounts);
       if (url.startsWith("/api/v1/transactions?status=pending")) return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });
@@ -217,6 +219,7 @@ describe("AccountsPage — page clamping when row count shrinks", { timeout: 15_
     // Reconfigure mock: next accounts GET returns 24, DELETE succeeds.
     vi.mocked(apiFetch).mockImplementation(((url: string, opts?: RequestInit) => {
       const method = opts?.method?.toUpperCase() ?? "GET";
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts" && method === "GET") return Promise.resolve(afterDeleteAccounts);
       if (url.startsWith("/api/v1/transactions?status=pending")) return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });
@@ -338,6 +341,7 @@ describe("AccountsPage — nulls-last stable sort", () => {
 
   beforeEach(() => {
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS_WITH_EMPTY_TYPE);
       if (url.startsWith("/api/v1/transactions?status=pending")) return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });

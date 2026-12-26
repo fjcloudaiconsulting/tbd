@@ -59,6 +59,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { donutSlices } from "@/lib/dashboard/donut-slices";
 import { useAccounts } from "@/lib/hooks/use-accounts";
+import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import { useBillingPeriods } from "@/lib/hooks/use-billing-periods";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
 import {
@@ -1132,15 +1133,8 @@ export function DashboardDataProvider({
   );
 
   const pendingByAccount = useMemo(
-    () =>
-      pendingTransactions.reduce<Record<number, number>>((acc, tx) => {
-        // TBD-272: a skipped/rejected pending row will never land.
-        if (tx.is_reverted) return acc;
-        const sign = tx.type === "income" ? 1 : -1;
-        acc[tx.account_id] = (acc[tx.account_id] ?? 0) + Number(tx.amount) * sign;
-        return acc;
-      }, {}),
-    [pendingTransactions],
+    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay),
+    [pendingTransactions, periods, billingCycleDay],
   );
 
   // ── Chart memos (copied verbatim from LegacyDashboard) ──────────────────────

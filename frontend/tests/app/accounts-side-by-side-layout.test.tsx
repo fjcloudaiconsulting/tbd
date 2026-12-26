@@ -72,6 +72,7 @@ const ACCOUNTS = [
 
 function mockApi() {
   vi.mocked(apiFetch).mockImplementation(((url: string) => {
+    if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
     if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
     if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
     if (url.startsWith("/api/v1/transactions?status=pending")) return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });

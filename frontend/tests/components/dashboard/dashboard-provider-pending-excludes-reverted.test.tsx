@@ -5,6 +5,7 @@
  *
  * FENCE. Kills a reduce that sums every pending row: -50 + -70 = -120 instead
  * of -50. Amounts are asymmetric on purpose.
+ * TBD-864: a row planned for a later month is left out too.
  */
 import { screen, waitFor } from "@testing-library/react";
 
@@ -48,7 +49,7 @@ function Consumer() {
 }
 
 describe("DashboardDataProvider — pendingByAccount ignores reverted rows (TBD-272)", () => {
-  it("totals only the non-reverted pending rows", async () => {
+  it("leaves out reverted rows and rows planned for a later month", async () => {
     window.localStorage.clear();
     vi.mocked(useAuth).mockReturnValue({ user: { billing_cycle_day: 1 }, loading: false } as never);
     vi.mocked(apiFetch).mockImplementation((async (url: string) => {
@@ -69,6 +70,7 @@ describe("DashboardDataProvider — pendingByAccount ignores reverted rows (TBD-
     vi.mocked(pagination.fetchAll).mockResolvedValue([
       { id: 10, account_id: 1, type: "expense", amount: "50", status: "pending", is_reverted: false },
       { id: 11, account_id: 1, type: "expense", amount: "70", status: "pending", is_reverted: true },
+      { id: 12, account_id: 1, type: "expense", amount: "900", status: "pending", is_reverted: false, date: "2099-01-10" },
     ] as never);
 
     renderWithSWR(

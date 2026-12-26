@@ -18,6 +18,7 @@ import { fetchAll } from "@/lib/pagination";
 import { formatLocalDate, maskMoneyText, projectedPeriodEnd, todayISO } from "@/lib/format";
 import { useMoney } from "@/lib/hooks/use-org-currency";
 import { periodStatus, selectCurrentPeriodIndex } from "@/lib/billingPeriodStatus";
+import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import { btnSecondary, card, cardHeader, cardTitle, pageTitle, error as errorCls } from "@/lib/styles";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
 
@@ -717,17 +718,10 @@ function LegacyDashboard() {
   // Pending totals per account, computed from the all-time pending fetch
   // (NOT from the period-filtered transaction page). Pending CC charges
   // must remain visible regardless of which billing period the user is
-  // viewing — pending is a status, not a date.
+  // viewing. Rows planned for after the CURRENT period are left out (TBD-864).
   const pendingByAccount = useMemo(
-    () =>
-      pendingTransactions.reduce<Record<number, number>>((acc, tx) => {
-        // TBD-272: a skipped/rejected pending row will never land.
-        if (tx.is_reverted) return acc;
-        const sign = tx.type === "income" ? 1 : -1;
-        acc[tx.account_id] = (acc[tx.account_id] || 0) + Number(tx.amount) * sign;
-        return acc;
-      }, {}),
-    [pendingTransactions],
+    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay),
+    [pendingTransactions, periods, billingCycleDay],
   );
 
   // ── Spending by category: the SERVER rollup (TBD-221) ─────────────────────
