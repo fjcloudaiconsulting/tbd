@@ -474,6 +474,40 @@ async def test_excluded_series_drops_its_pending_card_charge(db_session):
     assert await may_payment(exclude_recurring_ids=[gym.id]) == [(P_START, Decimal("100.00"))]
 
 
+async def test_a_card_purchase_pending_since_an_earlier_period_is_owed_and_paid(db_session):
+    """TBD-858: the synthesized payment bills every pending purchase, so the
+    card must owe the ones from before the window too, or it ends in credit.
+    An older pending transfer into the card stays out, as its bank leg does."""
+    org, cat, source = await _org_with_source(db_session)
+    cc = await _card(db_session, org, source, owed=Decimal("0.00"))
+    purchase = _tx(org.id, cc, cat, "100.00", datetime.date(2026, 4, 10))
+    # Older than the window, on a bank account: still not projected.
+    old_bank_row = _tx(org.id, source, cat, "30.00", datetime.date(2026, 4, 10))
+    db_session.add_all([purchase, old_bank_row])
+    await db_session.commit()
+
+    async def month_end():
+        kb = await projection_kernel.baseline(
+            db_session, org.id, today=P_START, horizon_end=P_END)
+        rows = {a.account.id: a for a in kb.accounts}
+        return (rows[cc.id].cc_payments, _at(rows[cc.id].points, P_END),
+                _at(rows[source.id].points, P_END))
+
+    paid = [(P_START, Decimal("100.00"))]
+    assert await month_end() == (paid, Decimal("0.00"), Decimal("49900.00"))
+
+    out = _tx(org.id, source, cat, "40.00", datetime.date(2026, 4, 12))
+    into = _tx(org.id, cc, cat, "40.00", datetime.date(2026, 4, 12),
+               kind=TransactionType.INCOME)
+    db_session.add_all([out, into])
+    await db_session.flush()
+    out.linked_transaction_id, into.linked_transaction_id = into.id, out.id
+    await db_session.commit()
+    payments, card, bank = await month_end()
+    # Neither leg is projected, so the two accounts still sum to the debt.
+    assert card + bank == Decimal("49900.00")
+
+
 async def test_default_window_keeps_overdue_obligations_on_day_zero(db_session):
     """With no ``window_start`` the kernel uses the current billing period, as
     the dashboard does: a pending row and an un-materialised occurrence dated

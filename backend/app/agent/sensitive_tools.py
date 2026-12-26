@@ -111,7 +111,7 @@ RULE = "Also updates the organization's categorization rule for this description
 # an account move inside a recurring series (it moves the template and every
 # pending sibling).
 
-def _money_after(tx: Transaction, args) -> tuple:
+async def _money_after(ctx: ToolContext, tx: Transaction, args) -> tuple:
     """(status, type, amount, account_id, settled_date) once the update runs,
     resolved as ``update_transaction`` resolves them."""
     sent = args.model_fields_set
@@ -122,8 +122,16 @@ def _money_after(tx: Transaction, args) -> tuple:
     if status == SETTLED:
         if args.settled_date is not None:
             settled = args.settled_date
+        elif tx.status == SETTLED:
+            settled = tx.settled_date
         else:
-            settled = tx.settled_date if tx.status == SETTLED else datetime.date.today()
+            settled = await transaction_service.default_settled_date(
+                ctx.db,
+                account_id=account_id,
+                date=tx.date,
+                expected=None if "settled_date" in sent else tx.settled_date,
+                linked=tx.linked_transaction_id is not None,
+            )
     elif "settled_date" in sent:
         settled = args.settled_date
     else:
@@ -141,7 +149,7 @@ async def _money_check(ctx: ToolContext, tx: Transaction, args) -> None:
             "changed here",
             data={"reason": "linked_transaction"},
         )
-    status, tx_type, amount, account_id, settled = _money_after(tx, args)
+    status, tx_type, amount, account_id, settled = await _money_after(ctx, tx, args)
     if "settled_date" in args.model_fields_set and args.settled_date is None and status == SETTLED:
         raise ValidationError("A settled transaction keeps its settlement date")
     if account_id != tx.account_id:
@@ -159,10 +167,10 @@ async def _money_check(ctx: ToolContext, tx: Transaction, args) -> None:
 
 
 async def _money_present(ctx: ToolContext, tx: Transaction, args, changes: list[Change]) -> Preview:
-    status, tx_type, amount, account_id, settled = _money_after(tx, args)
+    status, tx_type, amount, account_id, settled = await _money_after(ctx, tx, args)
     cur = await _currencies(ctx, {tx.account_id, account_id})
     # The settlement date the service resolves, not the one sent (a
-    # settled transition stamps today when none is sent).
+    # settled transition gets a default when none is sent).
     changes = _priced([c for c in changes if c.field != "settled_date"], {tx.id: cur.get(account_id)})
     sent_date = "settled_date" in args.model_fields_set and settled != tx.settled_date
     fields = [c.field for c in changes] + (["settled_date"] if sent_date else [])
