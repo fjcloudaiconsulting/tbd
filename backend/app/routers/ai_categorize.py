@@ -67,8 +67,9 @@ async def categorize_transaction(
     - 403: feature gate closed for the org (``require_feature``).
     - 404: transaction not found / cross-org.
     - 409: org has no categories of the right type (``CategoryCatalogEmpty``).
-    - 412: routing not configured, native not available, or
-           the routed credential lacks ``structured_output``.
+    - 412: routing not configured, the routed provider retired,
+           native not available, or the routed credential lacks
+           ``structured_output``.
     - 402: hard cap exceeded for the period.
     - 502: provider error or structured-output retry budget exhausted.
     """
@@ -95,10 +96,12 @@ async def categorize_transaction(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "category_catalog_empty"},
         )
-    except NoRoutingConfigured:
+    except NoRoutingConfigured as exc:
+        # ``RoutedProviderNotSupported`` is a subclass: keep its own
+        # ``ai_provider_not_supported`` code, not the generic one.
         raise HTTPException(
             status_code=status.HTTP_412_PRECONDITION_FAILED,
-            detail={"code": "ai_routing_not_configured"},
+            detail={"code": exc.code},
         )
     except AICapabilityNotSupported as exc:
         raise HTTPException(

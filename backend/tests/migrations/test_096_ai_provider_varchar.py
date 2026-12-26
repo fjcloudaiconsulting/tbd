@@ -131,3 +131,48 @@ def test_upgrade_deletes_before_the_type_change(conn, monkeypatch):
     m096.upgrade()
     assert seen == [0]
     assert _state(conn) == _AFTER
+
+
+class _DowngradeOp:
+    def __init__(self, conn):
+        self.conn = conn
+        self.altered = []
+
+    def get_bind(self):
+        return self.conn
+
+    def alter_column(self, table, column, **kw):
+        self.altered.append((table, column, kw))
+
+
+def test_downgrade_refuses_when_a_provider_is_outside_the_old_enum(conn, monkeypatch):
+    """FENCE. A provider the old ENUM cannot hold refuses the downgrade
+    before any DDL: RuntimeError, alter_column never called, rows unchanged.
+    Kills a downgrade that runs the type change before/without the check or
+    tests against the wrong value set (e.g. accepts every VARCHAR value)."""
+    _seed(conn)
+    conn.execute(text(
+        "INSERT INTO org_ai_credentials (id, org_id, provider, encrypted_api_key, "
+        "encrypted_bearer_token) VALUES (4, 3, 'mistral', 'key', NULL)"
+    ))
+    before = _state(conn)
+    op = _DowngradeOp(conn)
+    monkeypatch.setattr(m096, "op", op)
+    with pytest.raises(RuntimeError):
+        m096.downgrade()
+    assert op.altered == []
+    assert _state(conn) == before
+
+
+def test_downgrade_proceeds_when_every_provider_fits_the_old_enum(conn, monkeypatch):
+    """Guard against a downgrade that refuses unconditionally: with only
+    ENUM-known providers it calls alter_column once, VARCHAR -> ENUM."""
+    _seed(conn)
+    before = _state(conn)
+    op = _DowngradeOp(conn)
+    monkeypatch.setattr(m096, "op", op)
+    m096.downgrade()
+    assert [a[:2] for a in op.altered] == [("org_ai_credentials", "provider")]
+    assert op.altered[0][2]["existing_type"].length == 32
+    assert tuple(op.altered[0][2]["type_"].enums) == m096._ENUM_VALUES
+    assert _state(conn) == before

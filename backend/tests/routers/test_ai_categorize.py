@@ -414,6 +414,37 @@ async def test_no_routing_returns_412(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_retired_provider_returns_412_provider_not_supported(session_factory):
+    """FENCE TBD-768: routing points at a credential whose provider left the
+    registry -> 412 ``ai_provider_not_supported``, not the generic
+    ``ai_routing_not_configured``. Kills the router's hardcoded code on the
+    ``NoRoutingConfigured`` handler (``RoutedProviderNotSupported`` is a
+    subclass of it). Drives the real dispatch path, no adapter built."""
+    from sqlalchemy import text
+
+    seeded = await _seed(session_factory)
+    # Store it the way an older release could: past the ORM validator.
+    async with session_factory() as db:
+        await db.execute(text("UPDATE org_ai_credentials SET provider = 'ollama'"))
+        await db.commit()
+
+    async def resolver(_factory):
+        return await _get_user(session_factory, seeded["owner_id"])
+
+    client = TestClient(_make_app(session_factory, resolver))
+    adapter = _adapter_returning('{"category_slug": "groceries"}')
+    with patch("app.services.ai_dispatch.get_adapter", return_value=adapter):
+        resp = client.post(
+            "/api/v1/ai/categorize",
+            json={"transaction_id": seeded["tx_id"]},
+        )
+    assert resp.status_code == 412, resp.text
+    assert resp.json()["detail"]["code"] == "ai_provider_not_supported"
+    adapter.chat_structured.assert_not_awaited()
+    await _assert_no_audit_rows(session_factory)
+
+
+@pytest.mark.asyncio
 async def test_unknown_slug_returns_502(session_factory):
     """Service-layer defense-in-depth: an unknown slug returns 502."""
     seeded = await _seed(session_factory)
