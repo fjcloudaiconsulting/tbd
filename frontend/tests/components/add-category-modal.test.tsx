@@ -2,12 +2,17 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import AddCategoryModal from "@/components/ui/AddCategoryModal";
 import { apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import type { Category } from "@/lib/types";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, apiFetch: vi.fn() };
 });
+
+function serveCreate(body: Category | Promise<Category> | Error) {
+  serve([{ path: "/api/v1/categories", method: "POST", body }]);
+}
 
 const masterCategories: Category[] = [
   {
@@ -91,11 +96,10 @@ describe("AddCategoryModal", () => {
 
   it("disables Add category while submitting", async () => {
     let resolveFetch: (value: Category) => void = () => {};
-    apiFetchMock.mockImplementationOnce(
-      () =>
-        new Promise<Category>((resolve) => {
-          resolveFetch = resolve;
-        }) as never
+    serveCreate(
+      new Promise<Category>((resolve) => {
+        resolveFetch = resolve;
+      }),
     );
 
     render(
@@ -139,7 +143,7 @@ describe("AddCategoryModal", () => {
       is_system: false,
       transaction_count: 0,
     };
-    apiFetchMock.mockResolvedValueOnce(created as never);
+    serveCreate(created);
     const onCreated = vi.fn();
 
     render(
@@ -176,7 +180,7 @@ describe("AddCategoryModal", () => {
       is_system: false,
       transaction_count: 0,
     };
-    apiFetchMock.mockResolvedValueOnce(created as never);
+    serveCreate(created);
     const onCreated = vi.fn();
 
     render(
@@ -212,7 +216,7 @@ describe("AddCategoryModal", () => {
   });
 
   it("shows API error message via extractErrorMessage", async () => {
-    apiFetchMock.mockRejectedValueOnce(new Error("Category already exists"));
+    serveCreate(new Error("Category already exists"));
 
     render(
       <AddCategoryModal
@@ -395,7 +399,7 @@ describe("AddCategoryModal", () => {
         is_system: false,
         transaction_count: 0,
       };
-      apiFetchMock.mockResolvedValueOnce(created as never);
+      serveCreate(created);
       const onCreated = vi.fn();
 
       render(
@@ -477,7 +481,7 @@ describe("AddCategoryModal", () => {
         is_system: false,
         transaction_count: 0,
       };
-      apiFetchMock.mockResolvedValueOnce(newCategory);
+      serveCreate(newCategory);
 
       const parentSubmit = vi.fn((e: React.FormEvent<HTMLFormElement>) => {
         // Mirror the real Add Transaction form's onSubmit: prevent

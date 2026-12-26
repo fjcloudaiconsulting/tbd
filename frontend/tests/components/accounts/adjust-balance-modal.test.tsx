@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import AdjustBalanceModal from "@/components/accounts/AdjustBalanceModal";
 import { apiFetch, ApiResponseError } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import type { Account } from "@/lib/types";
 
 vi.mock("@/lib/api", async () => {
@@ -30,13 +31,17 @@ describe("AdjustBalanceModal", () => {
   it("posts a negative-delta adjustment and calls onAdjusted on success", async () => {
     const onClose = vi.fn();
     const onAdjusted = vi.fn();
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      account_id: 10,
-      old_balance: 100,
-      new_balance: 70,
-      delta: -30,
-      transaction_id: 555,
-    });
+    serve([{
+      path: "/api/v1/accounts/10/adjust-balance",
+      method: "POST",
+      body: {
+        account_id: 10,
+        old_balance: 100,
+        new_balance: 70,
+        delta: -30,
+        transaction_id: 555,
+      },
+    }]);
 
     render(
       <AdjustBalanceModal
@@ -68,9 +73,11 @@ describe("AdjustBalanceModal", () => {
   it("surfaces a 409 'No change to apply' error inline without calling onAdjusted", async () => {
     const onClose = vi.fn();
     const onAdjusted = vi.fn();
-    vi.mocked(apiFetch).mockRejectedValueOnce(
-      new ApiResponseError(409, "No change to apply", undefined, { detail: "No change to apply" })
-    );
+    serve([{
+      path: "/api/v1/accounts/10/adjust-balance",
+      method: "POST",
+      body: new ApiResponseError(409, "No change to apply", undefined, { detail: "No change to apply" }),
+    }]);
 
     render(
       <AdjustBalanceModal

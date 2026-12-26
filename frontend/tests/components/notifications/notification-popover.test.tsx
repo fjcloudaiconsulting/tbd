@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import NotificationPopover from "@/components/notifications/NotificationPopover";
 import { apiFetch } from "@/lib/api";
+import { serve } from "@/tests/utils/serve-api";
 import type { Notification } from "@/lib/types";
 
 vi.mock("@/lib/api", async () => {
@@ -148,7 +149,11 @@ describe("NotificationPopover", () => {
   });
 
   it("marks a row read and navigates on click", async () => {
-    mockedApiFetch.mockResolvedValueOnce(mkNotification(1, { read_at: "2026-05-22T17:05:00" }));
+    serve([{
+      path: "/api/v1/notifications/1",
+      method: "PATCH",
+      body: mkNotification(1, { read_at: "2026-05-22T17:05:00" }),
+    }]);
 
     const onAfterReadChange = vi.fn();
     const onClose = vi.fn();
@@ -181,7 +186,11 @@ describe("NotificationPopover", () => {
   });
 
   it("does not crash when a row has no link_url", async () => {
-    mockedApiFetch.mockResolvedValueOnce(mkNotification(2));
+    serve([{
+      path: "/api/v1/notifications/2",
+      method: "PATCH",
+      body: mkNotification(2),
+    }]);
 
     const onClose = vi.fn();
     render(

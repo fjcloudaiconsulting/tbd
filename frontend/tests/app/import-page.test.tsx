@@ -1,10 +1,11 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { renderWithSWR } from "../utils/render-with-swr";
+import { serve, type ServeRoute } from "../utils/serve-api";
 
 import ImportPage from "@/app/import/page";
 import { apiFetch } from "@/lib/api";
-import type { ImportPreviewResponse, ImportPreviewRow, OccurrenceCandidate } from "@/lib/types";
+import type { ImportConfirmResponse, ImportPreviewResponse, ImportPreviewRow, OccurrenceCandidate } from "@/lib/types";
 
 // Mock Next.js navigation hooks. The page uses both useRouter and
 // useSearchParams; the latter must implement .get().
@@ -23,6 +24,11 @@ vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, apiFetch: vi.fn() };
 });
+
+function serveConfirm(body: ImportConfirmResponse) {
+  const route: ServeRoute = { path: "/api/v1/import/confirm", method: "POST", body };
+  serve([route]);
+}
 
 const ACCOUNT = {
   id: 1,
@@ -435,14 +441,15 @@ describe("ImportPage transfer pill column", () => {
 
     // Stub the confirm response so the click resolves cleanly.
     const apiFetchMock = vi.mocked(apiFetch);
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 2,
       paired_count: 0,
       dropped_duplicate_count: 0,
       skipped_count: 1,
       error_count: 0,
       errors: [],
-    } as never);
+      import_id: 9,
+    });
 
     const confirmBtn = screen.getByRole("button", { name: /import 3 transactions/i });
     fireEvent.click(confirmBtn);
@@ -646,14 +653,15 @@ describe("ImportPage transfer pill column", () => {
     const defaultCatSelect = selects[selects.length - 1] as HTMLSelectElement;
     fireEvent.change(defaultCatSelect, { target: { value: "5" } });
 
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 1,
       paired_count: 1,
       dropped_duplicate_count: 0,
       skipped_count: 0,
       error_count: 0,
       errors: [],
-    } as never);
+      import_id: 9,
+    });
 
     const confirmBtn = screen.getByRole("button", { name: /import 1 transaction/i });
     fireEvent.click(confirmBtn);
@@ -725,15 +733,15 @@ describe("ImportPage transfer pill column", () => {
     fireEvent.change(defaultCatSelect, { target: { value: "5" } });
 
     // Stub the confirm response with non-zero paired/dropped counters.
-    const apiFetchMock = vi.mocked(apiFetch);
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 3,
       paired_count: 2,
       dropped_duplicate_count: 1,
       skipped_count: 0,
       error_count: 0,
       errors: [],
-    } as never);
+      import_id: 9,
+    });
 
     const confirmBtn = screen.getByRole("button", { name: /import 1 transaction/i });
     fireEvent.click(confirmBtn);
@@ -953,14 +961,15 @@ describe("ImportPage transfer pill column", () => {
     fireEvent.change(defaultCatSelect, { target: { value: "5" } });
 
     // Stub the confirm response so the click resolves cleanly.
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 1,
       paired_count: 0,
       dropped_duplicate_count: 0,
       skipped_count: 0,
       error_count: 0,
       errors: [],
-    } as never);
+      import_id: 9,
+    });
 
     const confirmBtn = screen.getByRole("button", { name: /import 1 transaction/i });
     fireEvent.click(confirmBtn);
@@ -1099,14 +1108,15 @@ describe("ImportPage transfer pill column", () => {
 
     // Stub the confirm response so the click resolves cleanly.
     const apiFetchMock = vi.mocked(apiFetch);
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 1,
       paired_count: 0,
       dropped_duplicate_count: 0,
       skipped_count: 0,
       error_count: 0,
       errors: [],
-    } as never);
+      import_id: 9,
+    });
 
     const confirmBtn = screen.getByRole("button", { name: /import 1 transaction/i });
     fireEvent.click(confirmBtn);
@@ -1213,7 +1223,7 @@ describe("ImportPage recurring occurrence bind (TBD-755)", () => {
     expect(confirmBtn).toBeEnabled();
 
     const apiFetchMock = vi.mocked(apiFetch);
-    apiFetchMock.mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 2,
       paired_count: 0,
       dropped_duplicate_count: 0,
@@ -1223,7 +1233,7 @@ describe("ImportPage recurring occurrence bind (TBD-755)", () => {
       error_count: 0,
       errors: [],
       import_id: 9,
-    } as never);
+    });
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -1278,7 +1288,7 @@ describe("ImportPage recurring occurrence bind (TBD-755)", () => {
     const selects = document.querySelectorAll("select");
     fireEvent.change(selects[selects.length - 1], { target: { value: "5" } });
 
-    vi.mocked(apiFetch).mockResolvedValueOnce({
+    serveConfirm({
       imported_count: 1,
       paired_count: 0,
       dropped_duplicate_count: 0,
@@ -1293,7 +1303,7 @@ describe("ImportPage recurring occurrence bind (TBD-755)", () => {
       error_count: 0,
       errors: [],
       import_id: 9,
-    } as never);
+    });
     fireEvent.click(screen.getByRole("button", { name: /import 1 transaction/i }));
 
     await screen.findByText(/import complete/i);
