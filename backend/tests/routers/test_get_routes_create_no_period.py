@@ -1,4 +1,4 @@
-"""TBD-843: the Dashboard and forecast GETs never commit a ``BillingPeriod``.
+"""The Dashboard, forecast and budget GETs never commit a ``BillingPeriod``.
 
 Each route is called for an org with no period, then again after the period
 the auto-create would have made really exists. The row count catches the write
@@ -26,6 +26,7 @@ from app.models.billing import BillingPeriod
 from app.models.category import CategoryType
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Role, User
+from app.routers.budgets import router as budgets_router
 from app.routers.forecast import router as forecast_router
 from app.routers.forecast_plans import router as forecast_plans_router
 from app.routers.transactions import router as transactions_router
@@ -36,6 +37,7 @@ FORECAST = "/api/v1/forecast"
 ACCOUNT_BALANCES = "/api/v1/forecast/account-balances"
 CURRENT_PLAN = "/api/v1/forecast-plans/current"
 SPENDING = "/api/v1/transactions/spending-by-category"
+BUDGETS = "/api/v1/budgets"
 UNKNOWN = "?period_start=2019-03-07"
 
 
@@ -105,6 +107,7 @@ async def _period_count(factory, org_id: int) -> int:
     (CURRENT_PLAN, False),
     (SPENDING, True),
     (SPENDING + UNKNOWN, True),
+    (BUDGETS, False),
 ])
 async def test_get_commits_no_period_and_answers_as_if_one_were_open(
     session_factory, url, sums_expense,
@@ -117,7 +120,7 @@ async def test_get_commits_no_period_and_answers_as_if_one_were_open(
 
     app = make_test_app(
         session_factory,
-        routers=[forecast_router, forecast_plans_router, transactions_router],
+        routers=[budgets_router, forecast_router, forecast_plans_router, transactions_router],
         current_user=_user,
     )
     with TestClient(app) as client:

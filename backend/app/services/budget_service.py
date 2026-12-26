@@ -27,6 +27,7 @@ from app.services.billing_service import (
     ensure_future_periods,
     period_spend_window_end,
     resolve_period,
+    resolve_period_for_read,
 )
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.transaction_filters import (
@@ -139,15 +140,13 @@ async def list_budgets(
 
     ``today`` is injectable (TBD-240 D6) because the spend window floors at the
     wall clock; no production caller threads it, every consumer is
-    request-scoped.
-
-    Threaded into ``resolve_period`` (TBD-299): that call's fallback arm reaches
-    ``get_current_period``, which auto-creates. A caller that has resolved a
-    clock and drops it there anchors the org's very first ``BillingPeriod`` — a
-    money-row anchor — to a second, independent clock read.
+    request-scoped. Resolved once here: with no open period it also picks the
+    cycle to list, and that cycle and the floor must share one clock.
     """
+    today = today if today is not None else datetime.date.today()
     try:
-        period = await resolve_period(db, org_id, period_start, today=today)
+        # Read-only: listing budgets must not create a period.
+        period = await resolve_period_for_read(db, org_id, period_start, today=today)
     except ValidationError:
         return []
 
@@ -191,8 +190,10 @@ async def create_budget(
 ) -> BudgetResponse:
     """Create a budget for a period. Only master categories allowed.
 
-    ``today`` reaches ``resolve_period`` (TBD-299) for the same reason as in
-    :func:`list_budgets`: its fallback arm auto-creates.
+    ``today`` reaches ``resolve_period`` (TBD-299): that call's fallback arm
+    reaches ``get_current_period``, which auto-creates. A caller that has
+    resolved a clock and drops it there anchors the org's very first
+    ``BillingPeriod``, a money-row anchor, to a second, independent clock read.
     """
     cat_result = await db.execute(
         select(Category).where(Category.id == body.category_id, Category.org_id == org_id)
