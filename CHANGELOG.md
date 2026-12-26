@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.315.5](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.4...v0.315.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **accounts:** leave later months out of the pending total (TBD-864) ([#1245](https://github.com/fjcloudaiconsulting/tbd/issues/1245)) ([50abf84](https://github.com/fjcloudaiconsulting/tbd/commit/50abf84e898c65342663ef2f6e1effff7a45b091))
+* **brand:** serve a legacy favicon on both hosts (TBD-200) ([#1247](https://github.com/fjcloudaiconsulting/tbd/issues/1247)) ([0c0a40d](https://github.com/fjcloudaiconsulting/tbd/commit/0c0a40dcb44f249edf370a24f30df0df5fea192f))
+* **budgets:** stop listing budgets from creating a billing period (TBD-844) ([#1246](https://github.com/fjcloudaiconsulting/tbd/issues/1246)) ([a1cc7db](https://github.com/fjcloudaiconsulting/tbd/commit/a1cc7dbafaaf0c4b185d3aba98529d531cff450d))
+* **forecast:** stop dashboard and forecast reads from creating a billing period (TBD-843) ([#1227](https://github.com/fjcloudaiconsulting/tbd/issues/1227)) ([1bf3ae2](https://github.com/fjcloudaiconsulting/tbd/commit/1bf3ae2d323d593d4a50202c2572340b76b0ffa8))
+* **reports:** keep offsetting net amounts in bar charts (TBD-857) ([#1239](https://github.com/fjcloudaiconsulting/tbd/issues/1239)) ([28edd72](https://github.com/fjcloudaiconsulting/tbd/commit/28edd729ebcf6a5c2b1c47be175d2d2f01e498c7))
+* **reports:** say when a bar break-down leaves groups out (TBD-487) ([#1238](https://github.com/fjcloudaiconsulting/tbd/issues/1238)) ([c5f1d13](https://github.com/fjcloudaiconsulting/tbd/commit/c5f1d13599163308986e0de6e01b745db1eb2ad3))
+* **transactions:** settle card purchases on their own date (TBD-858) ([#1242](https://github.com/fjcloudaiconsulting/tbd/issues/1242)) ([774201e](https://github.com/fjcloudaiconsulting/tbd/commit/774201eb746e0ebd0b9d948fe26a30065939e626))
+
 ## [0.315.4](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.3...v0.315.4) (2026-12-23)
 
 
