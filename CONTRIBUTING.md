@@ -119,6 +119,8 @@ docker compose -p team-<unique-name> exec backend pytest tests/...
 
 A single command that omits `-p team-<name>` falls back to the default project (`tbd` in the main checkout) and contaminates the user's stack. `./tbd migrate` has no `-p` flag and always targets the default project, so agents must not invoke it either.
 
+Agents never run commands against production. When the owner has to run one, put it on the single Confluence page for staging commands (linked from TBD-862), not on a new page. The owner pastes the output there, and the page holds its own rules.
+
 ## Seeding mock data
 
 ```bash
