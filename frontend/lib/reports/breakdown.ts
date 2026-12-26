@@ -194,7 +194,8 @@ export function buildBreakdown(
       key: pivot.seriesKeys[i],
       total: rows.reduce((sum, r) => sum + numeric(r, pivot.seriesKeys[i]), 0),
     }))
-    .filter((s) => s.total !== 0);
+    // Signed totals rank the fold, but opposite amounts in different bars still need drawing.
+    .filter((s) => rows.some((r) => numeric(r, s.key) !== 0));
 
   // ── 3. the CSV keeps every live column, unfolded, alphabetically ───
   const csv = [...live].sort((a, b) => a.label.localeCompare(b.label));
