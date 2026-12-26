@@ -6,65 +6,65 @@
       "ActCanary": 1
     },
     "tests/app/accounts-edit-type.test.tsx": {
-      "AccountsPage": 8
+      "AccountsPage": 0
     },
     "tests/app/accounts-payment-day.test.tsx": {
-      "AccountsPage": 12
+      "AccountsPage": 0
     },
     "tests/app/accounts-payment-source.test.tsx": {
-      "AccountsPage": 8
+      "AccountsPage": 0
     },
     "tests/app/custom-dashboard.test.tsx": {
-      "CustomDashboard": 2
+      "CustomDashboard": 0
     },
     "tests/app/forecast-plans-page.test.tsx": {
-      "ForecastPlansClient": 1
+      "ForecastPlansClient": 0
     },
     "tests/app/recurring-demotion-notice.test.tsx": {
-      "RecurringPage": 7
+      "RecurringPage": 0
     },
     "tests/app/reports-editor-page.test.tsx": {
-      "TagFilter": 1
+      "TagFilter": 0
     },
     "tests/components/dashboard/dashboard-data-provider.test.tsx": {
       "DashboardDataProvider": 0
     },
     "tests/components/login-page-returnto.test.tsx": {
-      "LoginPageBody": 3
+      "LoginPageBody": 0
     },
     "tests/components/reports/WidgetEditorPopover.test.tsx": {
-      "AccountFilter": 2,
-      "CategoryPicker": 2,
-      "DataTab": 10,
-      "FilterEditor": 2,
-      "TagFilter": 2
+      "AccountFilter": 0,
+      "CategoryPicker": 0,
+      "DataTab": 0,
+      "FilterEditor": 0,
+      "TagFilter": 0
     },
     "tests/components/reports/config/data-tab-sankey.test.tsx": {
-      "DataTab": 9
+      "DataTab": 0
     },
     "tests/components/reports/config/data-tab-secondary-dimension.test.tsx": {
-      "DataTab": 18
+      "DataTab": 0
     },
     "tests/components/reports/config/data-tab-tooltips.test.tsx": {
-      "DataTab": 2
+      "DataTab": 0
     },
     "tests/components/reports/config/filter-editor-catalog.test.tsx": {
-      "AccountFilter": 1,
-      "CategoryPicker": 1,
-      "FilterEditor": 1,
-      "TagFilter": 1
+      "AccountFilter": 0,
+      "CategoryPicker": 0,
+      "FilterEditor": 0,
+      "TagFilter": 0
     },
     "tests/components/reports/config/measures-add-series.test.tsx": {
-      "DataTab": 1
+      "DataTab": 0
     },
     "tests/components/reports/config/tabs.test.tsx": {
-      "DataTab": 4
+      "DataTab": 0
     },
     "tests/components/reports/widget-editor-popover-requested-tab.test.tsx": {
-      "AccountFilter": 1,
-      "CategoryPicker": 1,
-      "FilterEditor": 1,
-      "TagFilter": 1
+      "AccountFilter": 0,
+      "CategoryPicker": 0,
+      "FilterEditor": 0,
+      "TagFilter": 0
     }
   }
 }

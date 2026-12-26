@@ -373,7 +373,7 @@ describe("ReportEditorPage", () => {
       updated_at: "2026-05-22T10:00:00",
     });
 
-    renderWithSWR(<ReportEditorPage />);
+    const { settled } = renderWithSWR(<ReportEditorPage />);
 
     // Report has widgets → opens in view mode. Enter edit mode so the
     // editor popover can mount on widget selection.
@@ -394,6 +394,7 @@ describe("ReportEditorPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: /filters/i }));
     // Override pill appears on the overridden date field.
     expect(screen.getByTestId("override-pill")).toBeInTheDocument();
+    await settled();
   });
 
   it("deletes the report via confirm and navigates back to /reports", async () => {

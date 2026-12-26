@@ -166,23 +166,23 @@ const HIDDEN_CASES: Array<{ name: string; widget: Widget }> = [
 
 describe("DataTab — secondary dimension picker visibility", () => {
   for (const { name, widget } of HIDDEN_CASES) {
-    it(`does NOT render the secondary dimension picker for ${name}`, () => {
-      renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />);
+    it(`does NOT render the secondary dimension picker for ${name}`, async () => {
+      await renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />).settled();
       expect(
         screen.queryByLabelText("Secondary dimension"),
       ).not.toBeInTheDocument();
     });
   }
 
-  it("DOES render the secondary dimension picker for table", () => {
-    renderWithSWR(<DataTab widget={makeTable()} onUpdate={() => {}} />);
+  it("DOES render the secondary dimension picker for table", async () => {
+    await renderWithSWR(<DataTab widget={makeTable()} onUpdate={() => {}} />).settled();
     expect(
       screen.getByLabelText("Secondary dimension"),
     ).toBeInTheDocument();
   });
 
-  it("DOES render the 'Break down by' picker for bar", () => {
-    renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />);
+  it("DOES render the 'Break down by' picker for bar", async () => {
+    await renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />).settled();
     expect(screen.getByLabelText("Break down by")).toBeInTheDocument();
     // The bar picker is NOT labeled "Secondary dimension" (table-only).
     expect(
@@ -190,12 +190,13 @@ describe("DataTab — secondary dimension picker visibility", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets dimensions[1] when a bar break-down is chosen, and clears it on None", () => {
+  it("sets dimensions[1] when a bar break-down is chosen, and clears it on None", async () => {
     const updates: Widget[] = [];
     const bar = makeBar();
-    const { rerender } = renderWithSWR(
+    const { rerender, settled } = renderWithSWR(
       <DataTab widget={bar} onUpdate={(w) => updates.push(w)} />,
     );
+    await settled();
 
     fireEvent.change(screen.getByLabelText("Break down by"), {
       target: { value: "account" },
@@ -213,20 +214,21 @@ describe("DataTab — secondary dimension picker visibility", () => {
   });
 
   // ── F10 ─────────────────────────────────────────────────────────────
-  it("F10: DOES render the 'Break down by' picker for stacked_bar", () => {
-    renderWithSWR(<DataTab widget={makeStacked()} onUpdate={() => {}} />);
+  it("F10: DOES render the 'Break down by' picker for stacked_bar", async () => {
+    await renderWithSWR(<DataTab widget={makeStacked()} onUpdate={() => {}} />).settled();
     expect(screen.getByLabelText("Break down by")).toBeInTheDocument();
     expect(
       screen.queryByLabelText("Secondary dimension"),
     ).not.toBeInTheDocument();
   });
 
-  it("F10: sets dimensions[1] on a stacked_bar break-down, and clears it on None", () => {
+  it("F10: sets dimensions[1] on a stacked_bar break-down, and clears it on None", async () => {
     const updates: Widget[] = [];
     const stacked = makeStacked();
-    const { rerender } = renderWithSWR(
+    const { rerender, settled } = renderWithSWR(
       <DataTab widget={stacked} onUpdate={(w) => updates.push(w)} />,
     );
+    await settled();
 
     fireEvent.change(screen.getByLabelText("Break down by"), {
       target: { value: "category" },
@@ -246,8 +248,8 @@ describe("DataTab — secondary dimension picker visibility", () => {
 
 // ── F11 ───────────────────────────────────────────────────────────────
 describe("F11: stacked_bar is a SINGLE-measure widget that still persists `measures`", () => {
-  it("renders one measure editor and no add-series control", () => {
-    renderWithSWR(<DataTab widget={makeStacked()} onUpdate={() => {}} />);
+  it("renders one measure editor and no add-series control", async () => {
+    await renderWithSWR(<DataTab widget={makeStacked()} onUpdate={() => {}} />).settled();
     expect(screen.getByLabelText("Measure")).toBeInTheDocument();
     expect(screen.queryByTestId("measure-add")).not.toBeInTheDocument();
   });
@@ -295,20 +297,20 @@ describe("DataTab — measure editor + dimension by widget type", () => {
   ];
 
   for (const { name, widget } of MULTI) {
-    it(`renders the multi-series MeasuresEditor for ${name}`, () => {
-      renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />);
+    it(`renders the multi-series MeasuresEditor for ${name}`, async () => {
+      await renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />).settled();
       expect(screen.getByTestId("measure-add")).toBeInTheDocument();
     });
   }
 
-  it("renders a single measure editor (no add button) for bar", () => {
-    renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />);
+  it("renders a single measure editor (no add button) for bar", async () => {
+    await renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />).settled();
     expect(screen.getByLabelText("Measure")).toBeInTheDocument();
     expect(screen.queryByTestId("measure-add")).not.toBeInTheDocument();
   });
 
-  it("renders no dimension control for kpi", () => {
-    renderWithSWR(<DataTab widget={makeKpi()} onUpdate={() => {}} />);
+  it("renders no dimension control for kpi", async () => {
+    await renderWithSWR(<DataTab widget={makeKpi()} onUpdate={() => {}} />).settled();
     expect(
       screen.queryByLabelText("Primary dimension"),
     ).not.toBeInTheDocument();
@@ -322,8 +324,8 @@ describe("DataTab — measure editor + dimension by widget type", () => {
     { name: "pie", widget: makePie() },
     { name: "sparkline", widget: makeSparkline() },
   ]) {
-    it(`renders only a single (primary) dimension for ${name}`, () => {
-      renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />);
+    it(`renders only a single (primary) dimension for ${name}`, async () => {
+      await renderWithSWR(<DataTab widget={widget} onUpdate={() => {}} />).settled();
       expect(screen.getByLabelText("Primary dimension")).toBeInTheDocument();
       expect(
         screen.queryByLabelText("Secondary dimension"),

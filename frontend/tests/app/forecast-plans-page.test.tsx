@@ -1616,8 +1616,9 @@ describe("ForecastPlansClient — dropdown + refresh", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
-    // Settle the save so the test cleanly resolves.
+    // Once the save settles, the form accepts items again.
     resolveSettings();
+    await waitFor(() => expect(addBtn).toBeEnabled());
   });
 });
 

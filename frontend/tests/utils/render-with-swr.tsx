@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import {
+  act,
   render,
   renderHook,
   type RenderHookOptions,
@@ -7,7 +8,7 @@ import {
   type RenderOptions,
   type RenderResult,
 } from "@testing-library/react";
-import { SWRConfig } from "swr";
+import { SWRConfig, type Cache } from "swr";
 
 /**
  * Renders `ui` inside a fresh-cache `<SWRConfig>` so each test gets an
@@ -29,21 +30,34 @@ import { SWRConfig } from "swr";
  *
  * `options` are forwarded to Testing Library's `render` (e.g. `wrapper`,
  * `container`), so call sites that need extra render config keep working.
+ *
+ * `await settled()` waits, inside act(), until no request in this cache is in
+ * flight. A synchronous test body needs it: otherwise the response lands after
+ * the test ends, outside act(). Call it right after rendering to test the loaded
+ * state, or last when the test is about the state before the data arrives. It
+ * fails when a request stays pending for a second.
  */
 export function renderWithSWR(
   ui: ReactElement,
   options?: RenderOptions,
-): RenderResult {
-  const cache = new Map();
+): RenderResult & { settled: () => Promise<void> } {
+  const cache = new Map<string, { isValidating?: boolean }>();
   const withSWR = (node: ReactNode) => (
-    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
+    <SWRConfig value={{ provider: () => cache as Cache, dedupingInterval: 0 }}>
       {node}
     </SWRConfig>
   );
+  const inFlight = () => [...cache].filter(([, s]) => s.isValidating).map(([key]) => key);
   const result = render(withSWR(ui), options);
   return {
     ...result,
     rerender: (node: ReactNode) => result.rerender(withSWR(node)),
+    // A loop: the render a response causes can start the next request.
+    settled: async () => {
+      do {
+        await act(() => vi.waitFor(() => expect(inFlight()).toEqual([]), { interval: 1 }));
+      } while (inFlight().length > 0);
+    },
   };
 }
 

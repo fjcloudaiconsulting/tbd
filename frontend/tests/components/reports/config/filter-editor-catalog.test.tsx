@@ -111,7 +111,7 @@ describe("the empty-catalog bias is load-bearing", () => {
     // "publish nothing", a cold SWR cache would strip every control from every
     // widget and silently render unfiltered totals -- a worse failure than the
     // one this ticket fixes, and one no user would report as a filter bug.
-    renderWithSWR(
+    const { settled } = renderWithSWR(
       <FilterEditor
         filters={{}}
         canvasFilters={{}}
@@ -127,5 +127,10 @@ describe("the empty-catalog bias is load-bearing", () => {
     //   `if (!sources.length) return field === "date";`
     expect(screen.getByText("Transaction type")).toBeInTheDocument();
     expect(screen.getByLabelText("Widget amount min")).toBeInTheDocument();
+
+    // Once loaded, networth's catalog takes them away.
+    await settled();
+    expect(screen.queryByText("Transaction type")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Widget amount min")).not.toBeInTheDocument();
   });
 });
