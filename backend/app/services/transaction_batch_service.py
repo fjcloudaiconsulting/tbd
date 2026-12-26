@@ -73,8 +73,14 @@ async def create_batch(
     db: AsyncSession,
     org_id: int,
     body: BatchTransactionsRequest,
+    *,
+    all_or_nothing: bool = False,
 ) -> BatchTransactionsResponse:
     """Process a manual batch entry request.
+
+    ``all_or_nothing`` (the agent's confirm, TBD-671): the first failing row,
+    or a rule that cannot be learned, raises instead of being reported, and
+    the caller rolls back. What follows is the default.
 
     Per-row contract:
       * Each row gets its own ``db.begin_nested()`` savepoint.
@@ -111,6 +117,8 @@ async def create_batch(
                 BatchRowResult(row_number=row.row_number, transaction_id=tx.id)
             )
         except (ValidationError, ConflictError, NotFoundError) as exc:
+            if all_or_nothing:
+                raise
             errors.append(
                 BatchRowError(
                     row_number=row.row_number,
@@ -118,6 +126,8 @@ async def create_batch(
                 )
             )
         except Exception as exc:  # noqa: BLE001 — defensive: log + continue.
+            if all_or_nothing:
+                raise
             logger.error(
                 "transactions.batch.row_unexpected_error",
                 extra={
@@ -154,6 +164,8 @@ async def create_batch(
                     source="user_edit",
                 )
         except Exception as exc:  # noqa: BLE001 — best effort.
+            if all_or_nothing:
+                raise
             logger.warning(
                 "transactions.batch.learn_failed",
                 extra={

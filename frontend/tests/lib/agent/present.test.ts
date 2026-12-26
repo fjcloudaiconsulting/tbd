@@ -89,7 +89,9 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_transfer", "s", [])).toBe("Move money between accounts");
   });
 
-  it("the pair and unpair tools have headlines", () => {
+  it("the multi-row, pair and unpair tools have headlines", () => {
+    expect(actionHeadline("transactions_batch_create", "s", [])).toBe("Add several transactions");
+    expect(actionHeadline("transactions_bulk_update", "s", [])).toBe("Edit several transactions");
     expect(actionHeadline("transactions_pair", "s", [])).toBe("Pair two transactions as a transfer");
     expect(actionHeadline("transactions_unpair", "s", [])).toBe("Unpair two transfer transactions");
   });

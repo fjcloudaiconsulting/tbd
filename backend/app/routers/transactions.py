@@ -453,24 +453,39 @@ async def batch_create_transactions(
     # One audit event per batch invocation. Carries counters + the
     # length of the input list so a future regression in the request
     # parser (e.g. silent row truncation) is visible in the audit log.
+    await record_batch_audit(
+        session_factory, current_user, row_count=len(body.rows), response=response,
+        ip_address=get_client_ip(request),
+    )
+
+    return response
+
+
+async def record_batch_audit(
+    session_factory: async_sessionmaker[AsyncSession],
+    user: User,
+    *,
+    row_count: int,
+    response: BatchTransactionsResponse,
+    ip_address: str | None,
+) -> None:
+    """The audit row of a batch create, REST's and the agent's (TBD-671)."""
     await audit_service.record_audit_event(
         session_factory,
         event_type="transactions.batch_create",
-        actor_user_id=current_user.id,
-        actor_email=current_user.email,
-        target_org_id=current_user.org_id,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        target_org_id=user.org_id,
         target_org_name=None,
         request_id=_request_id(),
-        ip_address=get_client_ip(request),
+        ip_address=ip_address,
         outcome="success" if response.error_count == 0 else "failure",
         detail={
-            "row_count": len(body.rows),
+            "row_count": row_count,
             "imported_count": response.imported_count,
             "error_count": response.error_count,
         },
     )
-
-    return response
 
 
 @router.get(

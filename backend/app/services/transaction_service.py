@@ -898,6 +898,24 @@ def _field_value(tx: Transaction, name: str):
     return v.value if isinstance(v, enum.Enum) else v
 
 
+def refuse_bound_money_change(tx: Transaction, body: TransactionUpdate) -> None:
+    """TBD-807: a bound pair's money (amount, dates, status, account, type) is
+    the bank's; changing it on either row, or flipping the occurrence back
+    to pending, would count or project the payment twice. Unbind first."""
+    if tx.bound_bank_tx_id is None and tx.bind_prev_status is None:
+        return
+    money_fields = ("amount", "date", "settled_date", "status", "account_id", "type")
+    if any(
+        getattr(body, f) is not None and getattr(body, f) != _field_value(tx, f)
+        for f in money_fields
+    ):
+        raise ConflictError(
+            "This transaction is bound to a bank row as a recurring payment. "
+            "Unbind it first to change its amount, dates, status, account or type.",
+            code="transaction_bound",
+        )
+
+
 async def default_settled_date(
     db: AsyncSession,
     *,
@@ -931,7 +949,7 @@ async def default_settled_date(
 
 async def update_transaction(
     db: AsyncSession, org_id: int, transaction_id: int, body: TransactionUpdate,
-    *, learn: bool = True,
+    *, learn: bool = True, commit: bool = True,
 ) -> Transaction:
     """F2 policy: per-leg edits on linked rows under invariant guards. Amount
     mirrors atomically. Type and linked_transaction_id immutable on linked rows.
@@ -939,6 +957,12 @@ async def update_transaction(
 
     ``learn=False`` skips the category-rule upsert: an agent in auto mode must
     not write a derived row it cannot undo (TBD-580).
+
+    ``commit=False`` leaves the transaction to the caller, who commits several
+    updates as one (TBD-671). The rule is then part of it, not best effort: a
+    failed learn raises, because swallowing a deadlock there would lose the
+    earlier updates (InnoDB rolls the whole transaction back) and let the
+    caller commit the rest.
     """
     # 1. Pre-read to discover partner (unlocked) and lock both in sorted ID order
     preview = await db.scalar(
@@ -975,20 +999,7 @@ async def update_transaction(
     if tx.is_manual_adjustment:
         raise ValidationError("Manual balance adjustments cannot be edited")
 
-    # TBD-807: a bound pair's money (amount, dates, status, account, type) is
-    # the bank's; changing it on either row, or flipping the occurrence back
-    # to pending, would count or project the payment twice. Unbind first.
-    if tx.bound_bank_tx_id is not None or tx.bind_prev_status is not None:
-        _money_fields = ("amount", "date", "settled_date", "status", "account_id", "type")
-        if any(
-            getattr(body, f) is not None and getattr(body, f) != _field_value(tx, f)
-            for f in _money_fields
-        ):
-            raise ConflictError(
-                "This transaction is bound to a bank row as a recurring payment. "
-                "Unbind it first to change its amount, dates, status, account or type.",
-                code="transaction_bound",
-            )
+    refuse_bound_money_change(tx, body)
 
     # TBD-272: moving a skipped RECURRING row onto another date would make that
     # date's real occurrence look materialised (the (recurring_id, date) probe
@@ -1402,7 +1413,8 @@ async def update_transaction(
                 date_move=series_date_move,
             )
 
-    await db.commit()
+    if commit:
+        await db.commit()
 
     # Category-learning gate: only learn from reportable rows (not transfer legs).
     # Wrapped in is_reportable_transaction(tx) — flips from previous "transfers
@@ -1421,8 +1433,11 @@ async def update_transaction(
                 category_id=body.category_id,
                 source="user_edit",
             )
-            await db.commit()
+            if commit:
+                await db.commit()
         except Exception as exc:
+            if not commit:
+                raise
             await db.rollback()
             logger.warning(
                 "smart_rules.learn_failed",
@@ -2340,6 +2355,145 @@ async def bulk_delete_transactions(
     return (len(delete_set), skipped_ids, demoted_ids, skipped_adjustments)
 
 
+@dataclass(frozen=True)
+class BulkRowPlan:
+    """What a bulk update sends to ``update_transaction`` for one row."""
+
+    update: dict
+    notes: list[str]  # requested fields this row does not take, and why
+    skip: str | None = None  # the row takes nothing
+
+
+def plan_bulk_row(
+    row: Transaction,
+    linked_row: Transaction | None,
+    *,
+    category_id: int | None,
+    status: str | None,
+    account_id: int | None,
+    date: datetime.date | None,
+    settled_date: datetime.date | None,
+    moved_with_partner: bool = False,
+) -> BulkRowPlan:
+    """Decide which requested fields ``row`` takes. Reads and writes nothing,
+    so the agent's preview (TBD-671) shares it with the update itself.
+
+    ``moved_with_partner``: the other leg, earlier in the batch, already moved
+    this leg's settlement date.
+    """
+    is_transfer = is_reciprocal_pair(row, linked_row)
+    update_kwargs: dict = {}
+    row_notes: list[str] = []
+    if category_id is not None:
+        update_kwargs["category_id"] = category_id
+    if status is not None:
+        if is_transfer:
+            row_notes.append("status not applied to transfers")
+        else:
+            update_kwargs["status"] = status
+    if account_id is not None:
+        if is_transfer:
+            row_notes.append("account not applied to transfers")
+        else:
+            update_kwargs["account_id"] = account_id
+    # TBD-763: the row's status once this update lands. Transfer legs
+    # never take ``status`` (above), so theirs stays what it is.
+    settles = (
+        TransactionStatus(update_kwargs["status"])
+        if "status" in update_kwargs
+        else row.status
+    ) == TransactionStatus.SETTLED
+    takes_settled_date = (
+        settled_date is not None and not is_transfer and settles
+    )
+    # The date is decided FIRST: whether this row keeps its date decides
+    # whether the batch's settled_date can still land on it.
+    if date is not None:
+        if is_transfer:
+            row_notes.append("date not applied to transfers")
+        elif row.recurring_id is not None:
+            row_notes.append("date not applied to recurring occurrences")
+        elif (
+            not takes_settled_date
+            and settles
+            and row.status == TransactionStatus.SETTLED
+            and row.settled_date is not None
+            and date > row.settled_date
+        ):
+            row_notes.append(
+                f"date not applied: settled on {row.settled_date.isoformat()}; "
+                "set the settlement date too"
+            )
+        else:
+            update_kwargs["date"] = date
+    if settled_date is not None:
+        # TBD-791: a row that stays pending takes it as its expected
+        # settlement. A transfer leg only while both legs are pending:
+        # update_transaction then moves the partner with it.
+        stays_pending = not settles and row.status == TransactionStatus.PENDING
+        if is_transfer and not stays_pending:
+            row_notes.append("settlement date not applied to transfers")
+        elif is_transfer and linked_row.status != TransactionStatus.PENDING:
+            row_notes.append(
+                "settlement date not applied: the other leg of this transfer "
+                "is settled"
+            )
+        elif not settles and not stays_pending:
+            row_notes.append(
+                "settlement date not applied to rows being set to pending"
+            )
+        elif is_transfer and moved_with_partner:
+            # Its leg earlier in this batch already moved it; not a second
+            # update.
+            row_notes.append(
+                "settlement date already moved with the other leg of this "
+                "transfer"
+            )
+        elif (
+            (date is not None or stays_pending)
+            and "date" not in update_kwargs
+            and settled_date < row.date
+        ):
+            # Before the date this row keeps (chosen for a new date it
+            # does not take, or a pending row's own date): it would fail
+            # the ordering check and take the rest of the row down with
+            # it. Drop it so category/status/... still land.
+            row_notes.append(
+                "settlement date not applied: before the unchanged date "
+                f"{row.date.isoformat()}"
+            )
+        elif is_transfer and settled_date < linked_row.date:
+            # TBD-791: update_transaction refuses it for the partner.
+            row_notes.append(
+                "settlement date not applied: before the other leg's date "
+                f"{linked_row.date.isoformat()}"
+            )
+        else:
+            update_kwargs["settled_date"] = settled_date
+    if "date" in update_kwargs and "settled_date" not in update_kwargs:
+        if settles and row.status != TransactionStatus.SETTLED:
+            # Being settled here stamps today at the latest; a new
+            # date after today would fail the ordering check with a reason
+            # naming neither field the user touched. Skip with this one.
+            if date > datetime.date.today():
+                return BulkRowPlan(
+                    update_kwargs, row_notes,
+                    skip="date is after today's settlement; set the settlement date too",
+                )
+        elif (
+            not settles
+            and row.status == TransactionStatus.PENDING
+            and row.settled_date is not None
+        ):
+            # A row that stays pending keeps its expected-settlement gap
+            # (the TBD-756 series rule); without it a date moved past the
+            # expectation fails the ordering check and the row is skipped.
+            update_kwargs["settled_date"] = row.settled_date + (
+                date - row.date
+            )
+    return BulkRowPlan(update_kwargs, row_notes)
+
+
 async def bulk_update_transactions(
     db: AsyncSession,
     org_id: int,
@@ -2444,119 +2598,16 @@ async def bulk_update_transactions(
         # transactional, which it is not.
         existing_tag_names = [t.name for t in row.tags]  # capture before commits
         applied = False
-        row_notes: list[str] = []
 
-        # 1) category / status / account through update_transaction
-        update_kwargs: dict = {}
-        if category_id is not None:
-            update_kwargs["category_id"] = category_id
-        if status is not None:
-            if is_transfer:
-                row_notes.append("status not applied to transfers")
-            else:
-                update_kwargs["status"] = status
-        if account_id is not None:
-            if is_transfer:
-                row_notes.append("account not applied to transfers")
-            else:
-                update_kwargs["account_id"] = account_id
-        # TBD-763: the row's status once this update lands. Transfer legs
-        # never take ``status`` (above), so theirs stays what it is.
-        settles = (
-            TransactionStatus(update_kwargs["status"])
-            if "status" in update_kwargs
-            else row.status
-        ) == TransactionStatus.SETTLED
-        takes_settled_date = (
-            settled_date is not None and not is_transfer and settles
+        # 1) category / status / account / dates through update_transaction
+        plan = plan_bulk_row(
+            row, linked_row, category_id=category_id, status=status, account_id=account_id,
+            date=date, settled_date=settled_date, moved_with_partner=tx_id in moved_with_partner,
         )
-        # The date is decided FIRST: whether this row keeps its date decides
-        # whether the batch's settled_date can still land on it.
-        if date is not None:
-            if is_transfer:
-                row_notes.append("date not applied to transfers")
-            elif row.recurring_id is not None:
-                row_notes.append("date not applied to recurring occurrences")
-            elif (
-                not takes_settled_date
-                and settles
-                and row.status == TransactionStatus.SETTLED
-                and row.settled_date is not None
-                and date > row.settled_date
-            ):
-                row_notes.append(
-                    f"date not applied: settled on {row.settled_date.isoformat()}; "
-                    "set the settlement date too"
-                )
-            else:
-                update_kwargs["date"] = date
-        if settled_date is not None:
-            # TBD-791: a row that stays pending takes it as its expected
-            # settlement. A transfer leg only while both legs are pending:
-            # update_transaction then moves the partner with it.
-            stays_pending = not settles and row.status == TransactionStatus.PENDING
-            if is_transfer and not stays_pending:
-                row_notes.append("settlement date not applied to transfers")
-            elif is_transfer and linked_row.status != TransactionStatus.PENDING:
-                row_notes.append(
-                    "settlement date not applied: the other leg of this transfer "
-                    "is settled"
-                )
-            elif not settles and not stays_pending:
-                row_notes.append(
-                    "settlement date not applied to rows being set to pending"
-                )
-            elif is_transfer and tx_id in moved_with_partner:
-                # Its leg earlier in this batch already moved it; not a second
-                # update.
-                row_notes.append(
-                    "settlement date already moved with the other leg of this "
-                    "transfer"
-                )
-            elif (
-                (date is not None or stays_pending)
-                and "date" not in update_kwargs
-                and settled_date < row.date
-            ):
-                # Before the date this row keeps (chosen for a new date it
-                # does not take, or a pending row's own date): it would fail
-                # the ordering check and take the rest of the row down with
-                # it. Drop it so category/status/... still land.
-                row_notes.append(
-                    "settlement date not applied: before the unchanged date "
-                    f"{row.date.isoformat()}"
-                )
-            elif is_transfer and settled_date < linked_row.date:
-                # TBD-791: update_transaction refuses it for the partner.
-                row_notes.append(
-                    "settlement date not applied: before the other leg's date "
-                    f"{linked_row.date.isoformat()}"
-                )
-            else:
-                update_kwargs["settled_date"] = settled_date
-        if "date" in update_kwargs and "settled_date" not in update_kwargs:
-            if settles and row.status != TransactionStatus.SETTLED:
-                # Being settled here stamps today at the latest; a new
-                # date after today would fail the ordering check with a reason
-                # naming neither field the user touched. Skip with this one.
-                if date > datetime.date.today():
-                    skipped.append((tx_id, "; ".join([
-                        "date is after today's settlement; set the settlement "
-                        "date too",
-                        *row_notes,
-                    ])))
-                    continue
-            elif (
-                not settles
-                and row.status == TransactionStatus.PENDING
-                and row.settled_date is not None
-            ):
-                # A row that stays pending keeps its expected-settlement gap
-                # (the TBD-756 series rule); without it a date moved past the
-                # expectation fails the ordering check and the row is skipped.
-                update_kwargs["settled_date"] = row.settled_date + (
-                    date - row.date
-                )
+        update_kwargs, row_notes = plan.update, plan.notes
+        if plan.skip is not None:
+            skipped.append((tx_id, "; ".join([plan.skip, *row_notes])))
+            continue
         if update_kwargs:
             try:
                 await update_transaction(

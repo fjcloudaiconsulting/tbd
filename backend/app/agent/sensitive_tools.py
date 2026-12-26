@@ -56,6 +56,19 @@ def _add(deltas: dict[int, Decimal], account_id: int, amount: Decimal) -> None:
     deltas[account_id] = deltas.get(account_id, Decimal("0")) + amount
 
 
+def _add_edit(
+    deltas: dict[int, Decimal], tx: Transaction, status: TransactionStatus,
+    tx_type: TransactionType, amount: Decimal, account_id: int,
+) -> None:
+    """What editing the UNLINKED row ``tx`` to these values moves."""
+    if not contributes_to_cached_balance(tx, None):
+        return
+    if tx.status == SETTLED:
+        _add(deltas, tx.account_id, -_signed(tx.amount, tx.type))
+    if status == SETTLED:
+        _add(deltas, account_id, _signed(amount, tx_type))
+
+
 async def _currencies(ctx: ToolContext, account_ids) -> dict[int, str]:
     rows = await ctx.db.execute(
         select(Account.id, Account.currency)
@@ -119,6 +132,7 @@ async def _money_after(ctx: ToolContext, tx: Transaction, args) -> tuple:
     tx_type = TransactionType(args.type) if "type" in sent else tx.type
     amount = args.amount if "amount" in sent else tx.amount
     account_id = args.account_id if "account_id" in sent else tx.account_id
+    date = args.date if "date" in sent else tx.date
     if status == SETTLED:
         if args.settled_date is not None:
             settled = args.settled_date
@@ -128,7 +142,7 @@ async def _money_after(ctx: ToolContext, tx: Transaction, args) -> tuple:
             settled = await transaction_service.default_settled_date(
                 ctx.db,
                 account_id=account_id,
-                date=tx.date,
+                date=date,
                 expected=None if "settled_date" in sent else tx.settled_date,
                 linked=tx.linked_transaction_id is not None,
             )
@@ -177,13 +191,9 @@ async def _money_present(ctx: ToolContext, tx: Transaction, args, changes: list[
     if settled != tx.settled_date:
         changes.append(Change("transactions", tx.id, "settled_date", _iso(tx.settled_date), _iso(settled)))
     deltas: dict[int, Decimal] = {}
-    # Unlinked (checked above), so False only for a reverted import row,
+    # Unlinked (checked above), so nothing moves only for a reverted import row,
     # whose amount is outside the balance before and after.
-    if contributes_to_cached_balance(tx, None):
-        if tx.status == SETTLED:
-            _add(deltas, tx.account_id, -_signed(tx.amount, tx.type))
-        if status == SETTLED:
-            _add(deltas, account_id, _signed(amount, tx_type))
+    _add_edit(deltas, tx, status, tx_type, amount, account_id)
     money = await _balance_changes(ctx, deltas)
     return Preview(
         summary=f"Change the {', '.join(fields)} of transaction {tx.id}",
@@ -483,7 +493,7 @@ register(route_tool(
 ))
 
 
-async def _lock_pair_rows(ctx: ToolContext, ids: set[int]) -> dict[int, Transaction]:
+async def _lock_rows(ctx: ToolContext, ids: set[int]) -> dict[int, Transaction]:
     rows = await ctx.db.scalars(
         select(Transaction)
         .where(Transaction.org_id == ctx.org_id, Transaction.id.in_(ids))
@@ -544,7 +554,7 @@ async def _pair_preview(ctx: ToolContext, args) -> Preview:
     body = TransactionPairRequest.model_validate(args.model_dump(exclude_unset=True))
     if body.expense_id == body.income_id:
         raise ValidationError("Expense and income IDs must differ")
-    legs = await _lock_pair_rows(ctx, {body.expense_id, body.income_id})
+    legs = await _lock_rows(ctx, {body.expense_id, body.income_id})
     if len(legs) != 2:
         raise NotFoundError("Transaction")
     expense, income = legs[body.expense_id], legs[body.income_id]
@@ -598,7 +608,7 @@ async def _unpair_preview(ctx: ToolContext, args) -> Preview:
     partner_id = subject.linked_transaction_id
     if partner_id is None:
         raise ValidationError("Transaction is not part of a transfer pair")
-    legs = await _lock_pair_rows(ctx, {args.transaction_id, partner_id})
+    legs = await _lock_rows(ctx, {args.transaction_id, partner_id})
     transaction, partner = legs.get(args.transaction_id), legs.get(partner_id)
     if transaction is None:
         raise NotFoundError("Transaction")
