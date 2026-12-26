@@ -128,13 +128,21 @@ describe("apex build target — scripts/build-apex.sh", () => {
     }
   });
 
-  it("ships a legacy ICO alongside the SVG favicon", () => {
+  it("preserves transparent corners in each legacy favicon size", () => {
     const icon = readFileSync(path.join(frontendDir, "public/favicon.ico"));
-    expect(icon.readUInt16LE(0)).toBe(0); // reserved
-    expect(icon.readUInt16LE(2)).toBe(1); // icon, not cursor
-    const count = icon.readUInt16LE(4);
-    const sizes = Array.from({ length: count }, (_, i) => icon[6 + i * 16]);
-    expect(sizes).toEqual(expect.arrayContaining([16, 32, 48]));
+    expect(icon.subarray(0, 6)).toEqual(Buffer.from([0, 0, 1, 0, 3, 0])); // ICO, three images
+    for (const [i, size] of [16, 32, 48].entries()) {
+      const entry = 6 + i * 16;
+      expect([icon[entry], icon[entry + 1]]).toEqual([size, size]);
+      const start = icon.readUInt32LE(entry + 12);
+      const end = start + icon.readUInt32LE(entry + 8);
+      // Older readers use the one-bit mask after the 40-byte header and BGRA pixels.
+      const mask = icon.subarray(start + 40 + size * size * 4, end);
+      const stride = Math.ceil(size / 32) * 4;
+      expect(mask).toHaveLength(size * stride);
+      expect(mask[0] & 0x80).toBe(0x80); // transparent corner
+      expect(mask[(size / 2) * stride + size / 16] & 0x80).toBe(0); // opaque center
+    }
   });
 
   it("welcomes the major AI crawlers in the apex robots.txt", () => {

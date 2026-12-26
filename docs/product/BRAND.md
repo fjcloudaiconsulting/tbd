@@ -178,7 +178,8 @@ the brand would compete with the surrounding content.
 
 Next.js generates the `apple-icon` and `opengraph-image` PNGs at build
 time via `next/og`. When the mark changes, re-export all three sizes of
-`favicon.ico` from `icon.svg` and commit the updated file.
+`favicon.ico` from `icon.svg`. Preserve the one-bit transparency mask in
+each size for older readers and commit the updated file.
 
 ## Imports for downstream teams
 
