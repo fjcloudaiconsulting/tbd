@@ -7,6 +7,7 @@
  *
  * FENCE. Kills a reduce that sums every pending row: the tile would read
  * 100.00 (30 + 70) instead of 30.00. Amounts are asymmetric on purpose.
+ * TBD-864: a row planned for a later month is left out too.
  */
 import { render, screen, waitFor } from "@testing-library/react";
 
@@ -66,10 +67,11 @@ describe("DashboardPage — pending strip ignores reverted rows (TBD-272)", () =
     } as never);
   });
 
-  it("totals only the non-reverted pending rows", async () => {
+  it("leaves out reverted rows and rows planned for a later month", async () => {
     const pendingItems = [
       { ...PENDING, id: 1, description: "Rent", amount: "30.00", is_reverted: false },
       { ...PENDING, id: 2, description: "Skipped rent", amount: "70.00", is_reverted: true },
+      { ...PENDING, id: 3, description: "Planned", amount: "900.00", is_reverted: false, date: "2099-01-10" },
     ];
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
       if (url === "/api/v1/accounts") return Promise.resolve([ACCOUNT]);
@@ -87,7 +89,7 @@ describe("DashboardPage — pending strip ignores reverted rows (TBD-272)", () =
       if (url.startsWith("/api/v1/forecast/account-balances"))
         return Promise.resolve({ totals: [], accounts: [] });
       if (url.startsWith("/api/v1/transactions?status=pending"))
-        return Promise.resolve({ items: pendingItems, total: 2, limit: 200, offset: 0 });
+        return Promise.resolve({ items: pendingItems, total: 3, limit: 200, offset: 0 });
       if (url.startsWith("/api/v1/transactions?"))
         return Promise.resolve({ items: [], total: 0, limit: 10, offset: 0 });
       return Promise.resolve({});
@@ -98,7 +100,6 @@ describe("DashboardPage — pending strip ignores reverted rows (TBD-272)", () =
     const pending = await waitFor(() => screen.getByLabelText("Pending, not yet settled"), {
       timeout: 3000,
     });
-    expect(pending.textContent).toContain("30.00");
-    expect(pending.textContent).not.toContain("100.00");
+    expect(pending.textContent).toMatch(/Pending: \D*30\.00$/);
   });
 });

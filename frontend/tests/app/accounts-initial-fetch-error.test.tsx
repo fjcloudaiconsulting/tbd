@@ -66,6 +66,7 @@ const ACCOUNT = {
 function mockAccountsFailingTimes(failures: number, payload: unknown = [ACCOUNT]) {
   const calls = { accounts: 0 };
   vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+    if (url === "/api/v1/settings/billing-periods") return [] as never;
     if (url.startsWith("/api/v1/account-types")) return [ACCOUNT_TYPE] as never;
     if (url.startsWith("/api/v1/accounts")) {
       calls.accounts += 1;
@@ -166,6 +167,7 @@ describe("AccountsPage initial fetch error", () => {
     // button — a load failure masquerading as an empty org.
     let typesFail = true;
     vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/v1/settings/billing-periods") return [] as never;
       if (url.startsWith("/api/v1/account-types")) {
         if (typesFail) throw new Error("types down");
         return [ACCOUNT_TYPE] as never;

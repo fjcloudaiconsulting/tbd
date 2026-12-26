@@ -4,6 +4,7 @@
  * FENCE. Kills a reduce that sums every pending row: a skipped recurring
  * occurrence stays PENDING forever, so the line would read €200.00 (120 + 80)
  * instead of €120.00. Amounts are asymmetric on purpose.
+ * TBD-864: a row planned for a later month is left out too.
  */
 import { screen, waitFor } from "@testing-library/react";
 import { renderWithSWR } from "../utils/render-with-swr";
@@ -68,22 +69,30 @@ describe("AccountsPage — pending line ignores reverted rows (TBD-272)", () => 
     } as never);
   });
 
-  it("totals only the non-reverted pending rows", async () => {
+  it.each([
+    ["the periods are listed", () => Promise.resolve([{ id: 1, start_date: "2026-04-01", end_date: null }])],
+    ["there are no periods yet", () => Promise.resolve([])],
+    ["the periods are still loading", () => new Promise(() => {})],
+    ["the periods fail to load", () => Promise.reject(new Error("down"))],
+  ])("leaves out reverted rows and rows planned for a later month when %s", async (_name, periods) => {
     const pending = [
       { ...ROW, id: 1, description: "Rent", amount: "120.00", is_reverted: false },
       { ...ROW, id: 2, description: "Skipped rent", amount: "80.00", is_reverted: true },
+      { ...ROW, id: 3, description: "Planned", amount: "900.00", is_reverted: false, date: "2099-01-10" },
     ];
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url === "/api/v1/settings/billing-periods")
+        return periods();
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
       if (url.startsWith("/api/v1/transactions?status=pending"))
-        return Promise.resolve({ items: pending, total: 2, limit: 200, offset: 0 });
+        return Promise.resolve({ items: pending, total: 3, limit: 200, offset: 0 });
       return Promise.resolve({});
     }) as never);
 
     renderWithSWR(<AccountsPage />);
     await waitFor(() => expect(screen.getAllByText(/^Pending:/).length).toBeGreaterThan(0));
-    expect(screen.getByText(/^Pending: €120\.00$/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/^Pending: €120\.00$/)).toBeInTheDocument());
     expect(screen.queryByText(/€200\.00/)).not.toBeInTheDocument();
   });
 });

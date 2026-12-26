@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (url: string) => {
     if (url.startsWith("/api/v1/accounts")) return [] as never;
+    if (url === "/api/v1/settings/billing-periods") return [] as never;
     if (url.startsWith("/api/v1/account-types")) return [] as never;
     return null as never;
   });
@@ -89,6 +90,7 @@ describe("AccountsPage spinner waits for both loads", () => {
     const accountsInFlight = new Promise((res) => { resolveAccounts = res; });
     vi.mocked(apiFetch).mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v1/accounts")) return accountsInFlight as never;
+      if (url === "/api/v1/settings/billing-periods") return [] as never;
       if (url.startsWith("/api/v1/account-types")) return [] as never;
       return null as never;
     });

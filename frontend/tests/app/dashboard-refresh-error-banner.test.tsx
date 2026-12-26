@@ -211,8 +211,8 @@ describe("Dashboard refresh-error banner", () => {
       if (url.startsWith("/api/v1/accounts")) return [ACCT] as never;
       if (url.startsWith("/api/v1/categories")) return [] as never;
       if (url.startsWith("/api/v1/budgets")) return [] as never;
-      if (url.startsWith("/api/v1/settings/billing-period")) return PERIOD as never;
       if (url.startsWith("/api/v1/settings/billing-periods")) return [PERIOD] as never;
+      if (url.startsWith("/api/v1/settings/billing-period")) return PERIOD as never;
       if (url.startsWith("/api/v1/settings/billing-cycle")) return { billing_cycle_day: 1 } as never;
       if (url.startsWith("/api/v1/forecast-plans/current")) return null as never;
       if (url.startsWith("/api/v1/forecast/account-balances")) return null as never;

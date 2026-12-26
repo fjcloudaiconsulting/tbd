@@ -188,6 +188,7 @@ describe("Accounts page subscribes to pfv:transaction-added", () => {
   it("calls reload after the event fires", async () => {
     vi.mocked(apiFetch).mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v1/account-types")) return [] as never;
+      if (url.startsWith("/api/v1/settings/billing-periods")) return [PERIOD_OPEN] as never;
       if (url.startsWith("/api/v1/accounts")) return [ACCT] as never;
       if (url.startsWith("/api/v1/transactions")) return [] as never;
       return null as never;
@@ -218,6 +219,7 @@ describe("Accounts page subscribes to pfv:transaction-added", () => {
     let acctCalls = 0;
     vi.mocked(apiFetch).mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v1/account-types")) return [] as never;
+      if (url.startsWith("/api/v1/settings/billing-periods")) return [PERIOD_OPEN] as never;
       if (url.startsWith("/api/v1/accounts")) {
         acctCalls += 1;
         if (acctCalls >= 2) throw new Error("nope");

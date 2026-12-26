@@ -26,6 +26,8 @@ import { input, label, btnPrimary, btnLink, card, cardHeader, cardTitle, error a
 import { COMMON_CURRENCIES, OTHER_CURRENCIES, currencyLabel } from "@/lib/currencies";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
 import { useAccounts, ACCOUNTS_KEY } from "@/lib/hooks/use-accounts";
+import { useBillingPeriods } from "@/lib/hooks/use-billing-periods";
+import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import type { Account, AccountType, Transaction, UpcomingCyclePayment } from "@/lib/types";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import OverflowMenu, { type OverflowMenuItem } from "@/components/ui/OverflowMenu";
@@ -98,7 +100,9 @@ export default function AccountsPage() {
   // All-time pending transactions for the per-account "Pending: €X.XX"
   // row. Pending is a status, not a period concept; a CC charge sitting
   // in pending must be visible whether it was made this month or last.
+  // Only rows planned for a later month are left out (TBD-864).
   const [pendingTransactions, setPendingTransactions] = useState<Transaction[]>([]);
+  const { data: periods } = useBillingPeriods(refsEnabled);
   // Account types + pending are still fetched imperatively via reload(); this
   // flag tracks that first load. The spinner waits for BOTH it and the SWR
   // accounts request so the list never flashes empty before accounts arrive.
@@ -717,13 +721,9 @@ export default function AccountsPage() {
   // negatively (so for a CC, pending is normally negative — money owed).
   // The display below renders Math.abs() and the "Pending:" label, so
   // sign is just used to compute the magnitude correctly.
-  const pendingByAccount = pendingTransactions.reduce<Record<number, number>>((acc, tx) => {
-    // TBD-272: a skipped/rejected pending row will never land.
-    if (tx.is_reverted) return acc;
-    const sign = tx.type === "income" ? 1 : -1;
-    acc[tx.account_id] = (acc[tx.account_id] || 0) + Number(tx.amount) * sign;
-    return acc;
-  }, {});
+  const pendingByAccount = sumPendingByAccount(
+    pendingTransactions, periods, user?.billing_cycle_day ?? 1,
+  );
 
   // Sort + pagination state, persisted under the existing accounts key.
   // Default sort is name ascending. A differing stored shape (e.g. from the
@@ -1570,7 +1570,7 @@ export default function AccountsPage() {
                         <span className="inline-flex items-center gap-1 text-xs tabular-nums text-text-muted">
                           <span>Pending: {formatMoney(Math.abs(pendingByAccount[a.id]), a.currency)}</span>
                           <Tooltip
-                            content="Sum of transactions still marked Pending on this account. They do not move the balance yet, but they shape the end of month forecast."
+                            content="Sum of transactions still marked Pending on this account. They do not move the balance yet, but they shape the end of month forecast. Entries planned for later months are left out until that month starts."
                             learnMoreSection="accounts"
                             triggerLabel="What does Pending mean for this account?"
                           />

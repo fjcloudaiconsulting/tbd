@@ -96,6 +96,7 @@ describe("AccountsPage — pending visibility (L3.4)", () => {
 
   function mockAccountsAPI(pending: unknown[]) {
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
       // fetchAll<T> appends &limit=200&offset=N; match the prefix.
@@ -146,6 +147,7 @@ describe("AccountsPage — pending visibility (L3.4)", () => {
     // accounts succeed; pending throws. Page must still render the
     // accounts list and clear the spinner.
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
       if (url.startsWith("/api/v1/transactions?status=pending"))
@@ -173,6 +175,7 @@ describe("AccountsPage — pending visibility (L3.4)", () => {
     //    account net to zero and the right and wrong answers agree.
     const urls: string[] = [];
     vi.mocked(apiFetch).mockImplementation(((url: string) => {
+      if (url === "/api/v1/settings/billing-periods") return Promise.resolve([]);
       if (url === "/api/v1/account-types") return Promise.resolve(ACCOUNT_TYPES);
       if (url === "/api/v1/accounts") return Promise.resolve(ACCOUNTS);
       if (url.startsWith("/api/v1/transactions?status=pending")) {
