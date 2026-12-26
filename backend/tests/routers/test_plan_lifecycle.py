@@ -44,8 +44,6 @@ from app.services import billing_service, plan_lifecycle_service, recurring_serv
 from app.services.scheduler.jobs.billing_close import BillingCloseJob
 from tests.routers.test_plan_drafts import _client
 
-pytestmark = pytest.mark.asyncio
-
 TODAY = datetime.date.today()
 PERIOD_START = billing_service.current_cycle_window(1, TODAY)[0]
 

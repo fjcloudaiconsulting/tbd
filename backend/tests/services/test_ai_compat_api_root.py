@@ -410,3 +410,4 @@ def test_migration_083_leaves_existing_rows_legacy():
             m083.downgrade()
         cols = [c["name"] for c in sa.inspect(conn).get_columns("org_ai_credentials")]
         assert "base_url_is_api_root" not in cols
+    engine.dispose()

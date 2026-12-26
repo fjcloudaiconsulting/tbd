@@ -58,6 +58,7 @@ def test_non_mysql_connection_is_left_alone():
     with engine.connect() as conn:
         acquire_migration_lock(conn)
         assert conn.execute(text("SELECT 1")).scalar() == 1
+    engine.dispose()
 
 
 def test_env_py_locks_before_alembic_runs():

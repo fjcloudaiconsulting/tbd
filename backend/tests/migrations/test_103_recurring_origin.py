@@ -27,6 +27,7 @@ def conn():
             "linked_transaction_id INTEGER, recurring_origin_id INTEGER)"
         ))
         yield c
+    engine.dispose()
 
 
 def test_backfill_copies_the_template_onto_linked_recurring_legs_only(conn, monkeypatch):

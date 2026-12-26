@@ -5080,7 +5080,7 @@ async def sso_stepup_initiate(
 
     if body.action not in STEPUP_ACTIONS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Unknown step-up action",
         )
 

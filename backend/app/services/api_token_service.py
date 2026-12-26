@@ -428,7 +428,7 @@ async def list_agent_for_org(db: AsyncSession, org_id: int) -> list[tuple[ApiTok
         .where(User.org_id == org_id, ApiToken.scope.in_(AGENT_SCOPE_RANK), NOT_PLACEHOLDER)
         .order_by(ApiToken.created_at.desc(), ApiToken.id.desc())
     )
-    return list(result.tuples())
+    return list(result.all())
 
 
 async def get_org_agent(
@@ -444,7 +444,7 @@ async def get_org_agent(
             ApiToken.scope.in_(AGENT_SCOPE_RANK),
         )
     )
-    return result.tuples().first()
+    return result.first()
 
 
 async def revoke_all_agent(db: AsyncSession, user: User) -> int:

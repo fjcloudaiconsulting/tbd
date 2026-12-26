@@ -51,3 +51,4 @@ def test_downgrade_refuses_a_value_the_enum_cannot_hold(column, value):
         with Operations.context(ctx), pytest.raises(RuntimeError, match=f"plan_goals.{column}"):
             m104.downgrade()
         assert conn.execute(text(f"SELECT {column} FROM plan_goals")).scalar() == value
+    engine.dispose()

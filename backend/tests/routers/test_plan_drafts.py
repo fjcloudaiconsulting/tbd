@@ -44,8 +44,6 @@ from app.services import feature_service
 from app.services.feature_service import get_entitlements as real_get_entitlements
 from app.services.plan_draft_service import NO_CURRENCY_SCOPE
 
-pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture(autouse=True)
 def _enable_plans(monkeypatch, plans_entitled):

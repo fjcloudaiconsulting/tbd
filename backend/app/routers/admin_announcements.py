@@ -232,7 +232,7 @@ async def update_announcement(
     merged_end = patch.get("end_at", row.end_at)
     if merged_start is not None and merged_end is not None and merged_end <= merged_start:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="end_at must be strictly after start_at",
         )
 

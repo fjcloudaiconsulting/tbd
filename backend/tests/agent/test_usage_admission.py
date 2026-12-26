@@ -64,7 +64,7 @@ async def w(factory):
         token = ApiToken(
             token_hash=secrets.token_hex(32), token_prefix="pat_1", name="t", scope="agent:write",
             created_by_user_id=user.id, created_by_email="m@x.example",
-            expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=30),
+            expires_at=utcnow_naive() + datetime.timedelta(days=30),
         )
         db.add_all([
             BillingPeriod(org_id=org.id, start_date=P_START), budget, token,

@@ -46,6 +46,7 @@ dev = [
     "pytest-xdist==3.9.0",
     "pytest-cov==7.1.0",
     "aiosqlite==0.22.1",
+    "httpx2==2.18.1",
 ]
 # MCP server component (backend/Dockerfile.mcp): a subset of `app`, SAME pins.
 # Excluded on purpose: alembic, ofxtools, pyotp, qrcode, python-multipart.

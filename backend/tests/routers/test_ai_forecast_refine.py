@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import StaticPool
 
 from tests.factories.ai import ai_on_rows
+from app._time import utcnow_naive
 from app.config import settings as app_settings
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
@@ -978,7 +979,7 @@ async def _seed_byok_routing_no_consent(factory, org_id: int) -> None:
     async with factory() as db:
         from app.models.org_ai_consent import OrgAIConsent
 
-        db.add(OrgAIConsent(org_id=org_id, revoked_at=datetime.datetime.utcnow(),
+        db.add(OrgAIConsent(org_id=org_id, revoked_at=utcnow_naive(),
                             consent_version=app_settings.ai_native_current_consent_version))
         cred = OrgAICredential(
             org_id=org_id, provider=AiProvider.OPENAI, encrypted_api_key=encrypt("sk-test-12345"),

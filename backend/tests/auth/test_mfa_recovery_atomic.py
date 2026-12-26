@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator
+from contextlib import closing
 
 import pytest
 import pytest_asyncio
@@ -44,7 +45,7 @@ async def file_db(tmp_path) -> AsyncIterator[tuple[async_sessionmaker[AsyncSessi
 
 
 def _stored_codes(path: str, user_id: int) -> str | None:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         return conn.execute("SELECT recovery_codes FROM users WHERE id = ?", (user_id,)).fetchone()[0]
 
 
@@ -61,7 +62,7 @@ async def test_a_concurrent_spend_of_the_same_code_loses(file_db, monkeypatch) -
     def verify_then_lose_the_race(code, hashed_codes):
         # Another request spent the same code and committed between this
         # request's read of the row and its write.
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn, conn:  # the inner one commits
             conn.execute("UPDATE users SET recovery_codes = ? WHERE id = ?", (winner_list, user_id))
         return real_verify(code, hashed_codes)
 
