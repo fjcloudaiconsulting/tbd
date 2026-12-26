@@ -116,6 +116,7 @@ describe("apex build target — scripts/build-apex.sh", () => {
       "docs",
       "_next",
       "_meta.json",
+      "favicon.ico",
       // Static social-share image copied from public/og.png. Must be on
       // the output allowlist or the post-build guard rejects it.
       "og.png",
@@ -125,6 +126,15 @@ describe("apex build target — scripts/build-apex.sh", () => {
     ]) {
       expect(script).toContain(`"${allowed}"`);
     }
+  });
+
+  it("ships a legacy ICO alongside the SVG favicon", () => {
+    const icon = readFileSync(path.join(frontendDir, "public/favicon.ico"));
+    expect(icon.readUInt16LE(0)).toBe(0); // reserved
+    expect(icon.readUInt16LE(2)).toBe(1); // icon, not cursor
+    const count = icon.readUInt16LE(4);
+    const sizes = Array.from({ length: count }, (_, i) => icon[6 + i * 16]);
+    expect(sizes).toEqual(expect.arrayContaining([16, 32, 48]));
   });
 
   it("welcomes the major AI crawlers in the apex robots.txt", () => {
