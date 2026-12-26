@@ -126,6 +126,13 @@ describe("AuthProvider", () => {
   const setAccessTokenMock = vi.mocked(setAccessToken);
   const signInMock = vi.mocked(signInWithAccessToken);
 
+  // Auth-endpoint calls only: an unrelated request above the provider must
+  // not shift these sequence and count assertions.
+  const authCalls = () =>
+    apiFetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith("/api/v1/auth/"),
+    );
+
   beforeEach(() => {
     apiFetchMock.mockReset();
     setAccessTokenMock.mockReset();
@@ -162,7 +169,7 @@ describe("AuthProvider", () => {
     );
 
     expect(screen.getByTestId("needs-setup")).toHaveTextContent("true");
-    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(authCalls().map(([url]) => url)).toEqual(["/api/v1/auth/status"]);
     expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/auth/status");
   });
 
@@ -184,10 +191,16 @@ describe("AuthProvider", () => {
     );
 
     expect(setAccessTokenMock).toHaveBeenCalledWith("restored-token");
-    expect(apiFetchMock).toHaveBeenNthCalledWith(2, "/api/v1/auth/refresh", {
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/auth/refresh", {
       method: "POST",
     });
-    expect(apiFetchMock).toHaveBeenNthCalledWith(3, "/api/v1/auth/me");
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/auth/me");
+    expect(authCalls().map(([url]) => url)).toEqual([
+      "/api/v1/auth/status",
+      "/api/v1/auth/refresh",
+      "/api/v1/auth/me",
+      "/api/v1/auth/status",
+    ]);
   });
 
   it("logs in interactively and loads the current user", async () => {
@@ -215,7 +228,7 @@ describe("AuthProvider", () => {
     );
 
     expect(signInMock).toHaveBeenCalledWith("login-token");
-    expect(apiFetchMock).toHaveBeenNthCalledWith(3, "/api/v1/auth/login", {
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ login: "alice", password: "secret" }),
     });
@@ -268,7 +281,14 @@ describe("AuthProvider", () => {
       expect(screen.getByTestId("error")).toHaveTextContent("ApiTimeoutError:"),
     );
     // status + refresh + login + 3x /me: the full retry budget was spent.
-    expect(apiFetchMock).toHaveBeenCalledTimes(6);
+    expect(authCalls().map(([url]) => url)).toEqual([
+      "/api/v1/auth/status",
+      "/api/v1/auth/refresh",
+      "/api/v1/auth/login",
+      "/api/v1/auth/me",
+      "/api/v1/auth/me",
+      "/api/v1/auth/me",
+    ]);
     // User state remained null (initial state); accessToken stayed
     // SET at "login-token" — fetchMe must NOT have cleared either.
     expect(screen.getByTestId("user")).toHaveTextContent("none");
@@ -465,8 +485,11 @@ describe("AuthProvider", () => {
     );
 
     expect(screen.getByTestId("user")).toHaveTextContent("none");
-    // Exactly two apiFetch calls: status + one refresh. No retries.
-    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    // Exactly two auth calls: status + one refresh. No retries.
+    expect(authCalls().map(([url]) => url)).toEqual([
+      "/api/v1/auth/status",
+      "/api/v1/auth/refresh",
+    ]);
   });
 
   it("retries /auth/status on transient timeout", async () => {
@@ -521,25 +544,25 @@ describe("AuthProvider", () => {
       </AuthProvider>,
     );
     await elapseBackoff(0);
-    expect(apiFetchMock).toHaveBeenCalledTimes(2); // status + refresh attempt 1
+    expect(authCalls()).toHaveLength(2); // status + refresh attempt 1
     await elapseBackoff(249);
-    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    expect(authCalls()).toHaveLength(2);
     await elapseBackoff(1);
-    expect(apiFetchMock).toHaveBeenCalledTimes(3); // attempt 2 at 250ms
+    expect(authCalls()).toHaveLength(3); // attempt 2 at 250ms
     await elapseBackoff(499);
-    expect(apiFetchMock).toHaveBeenCalledTimes(3);
+    expect(authCalls()).toHaveLength(3);
     await elapseBackoff(1);
-    expect(apiFetchMock).toHaveBeenCalledTimes(4); // attempt 3 at 750ms
+    expect(authCalls()).toHaveLength(4); // attempt 3 at 750ms
 
     // Budget exhausted: the spinner stays and nothing retries for 1s...
     await elapseBackoff(999);
-    expect(apiFetchMock).toHaveBeenCalledTimes(4);
+    expect(authCalls()).toHaveLength(4);
     expect(screen.getByTestId("loading")).toHaveTextContent("true");
     expect(screen.getByTestId("user")).toHaveTextContent("none");
 
     // ...then (TBD-625) a fresh restore pass signs the user in, no reload.
     await elapseBackoff(1);
-    expect(apiFetchMock).toHaveBeenCalledTimes(8); // status, refresh, me, authed status
+    expect(authCalls()).toHaveLength(8); // status, refresh, me, authed status
     expect(screen.getByTestId("user")).toHaveTextContent(TEST_USER.email);
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
   });
@@ -746,8 +769,13 @@ describe("AuthProvider", () => {
     // unauthenticated global/env read (reports=false).
     expect(screen.getByTestId("features-reports")).toHaveTextContent("true");
     expect(screen.getByTestId("features-plans")).toHaveTextContent("false");
-    // Confirm the authenticated status call was the 4th apiFetch call.
-    expect(apiFetchMock).toHaveBeenNthCalledWith(4, "/api/v1/auth/status");
+    // Confirm the authenticated status call came after refresh + me.
+    expect(authCalls().map(([url]) => url)).toEqual([
+      "/api/v1/auth/status",
+      "/api/v1/auth/refresh",
+      "/api/v1/auth/me",
+      "/api/v1/auth/status",
+    ]);
   });
 
   it("login() updates features from authenticated /auth/status after fetchMe", async () => {
@@ -878,10 +906,10 @@ describe("AuthProvider", () => {
     await elapseBackoff(750);
 
     // Wait until all 5 calls completed (status + refresh + 3x /me).
-    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(authCalls()).toHaveLength(5));
     // Budget exhausted: nothing retries within the next pass's 1s delay.
     await elapseBackoff(900);
-    expect(apiFetchMock).toHaveBeenCalledTimes(5);
+    expect(authCalls()).toHaveLength(5);
 
     // accessToken set once with the restored token and NEVER cleared.
     expect(setAccessTokenMock).toHaveBeenCalledTimes(1);

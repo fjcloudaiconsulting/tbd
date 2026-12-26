@@ -36,13 +36,15 @@ const required = () =>
 const incorrect = () =>
   new ApiResponseError(400, "Enter your password to confirm this email address.", "password_incorrect");
 
-// Request bodies of the calls that carry one: an unrelated fetch without an
-// init in the page must not break these assertions.
+// Request bodies of the verify POSTs only: an unrelated request in the page
+// (of any method, or with its own body) must not shift these assertions.
 const bodies = () =>
   apiFetchMock.mock.calls
-    .map((c: unknown[]) => (c[1] as { body?: string } | undefined)?.body)
-    .filter((b: string | undefined): b is string => typeof b === "string")
-    .map((b: string) => JSON.parse(b));
+    .filter(
+      ([url, init]) =>
+        url === VERIFY && (init as { method?: string } | undefined)?.method === "POST",
+    )
+    .map(([, init]) => JSON.parse((init as { body: string }).body));
 
 beforeEach(() => {
   apiFetchMock.mockReset();

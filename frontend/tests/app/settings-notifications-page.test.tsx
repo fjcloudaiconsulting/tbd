@@ -62,6 +62,15 @@ function mockAuth() {
   } as never);
 }
 
+// The preference PUTs only: an unrelated request above the page must not
+// shift these assertions.
+const prefsPuts = () =>
+  vi.mocked(apiFetch).mock.calls.filter(
+    ([url, init]) =>
+      url === "/api/v1/notifications/preferences" &&
+      (init as { method?: string } | undefined)?.method === "PUT",
+  );
+
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
   mockAuth();
@@ -117,12 +126,12 @@ describe("Notification preferences settings page", () => {
         expect.objectContaining({ method: "PUT" }),
       ),
     );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     expect(sent.email_security).toBe(true);
 
-    // Belt and suspenders: no PUT call anywhere carried email_security: false.
-    for (const [, callOpts] of vi.mocked(apiFetch).mock.calls) {
+    // Belt and suspenders: no preference PUT anywhere carried email_security: false.
+    for (const [, callOpts] of prefsPuts()) {
       const body = (callOpts as { body?: string } | undefined)?.body;
       if (body) expect(JSON.parse(body).email_security).not.toBe(false);
     }
@@ -150,7 +159,7 @@ describe("Notification preferences settings page", () => {
         expect.objectContaining({ method: "PUT" }),
       ),
     );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // In-app channel fields ride along untouched; only the email side changed.
     expect(sent).toMatchObject({
@@ -217,7 +226,7 @@ describe("Notification preferences settings page", () => {
         expect.objectContaining({ method: "PUT" }),
       ),
     );
-    const [, opts] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    const [, opts] = prefsPuts().at(-1)!;
     const sent = JSON.parse((opts as { body: string }).body);
     // Only the toggled in-app field changed; the full eight-field shape is
     // otherwise identical to the loaded prefs.

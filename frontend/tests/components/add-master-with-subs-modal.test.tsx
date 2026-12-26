@@ -129,6 +129,13 @@ const newMaster: Category = {
 describe("AddMasterWithSubsModal", () => {
   const apiFetchMock = vi.mocked(apiFetch);
 
+  // Calls to the categories API only: an unrelated request above the modal
+  // must not shift these call-count and ordering assertions.
+  const categoryCalls = () =>
+    apiFetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith("/api/v1/categories"),
+    );
+
   beforeEach(() => {
     apiFetchMock.mockReset();
   });
@@ -257,7 +264,7 @@ describe("AddMasterWithSubsModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Create master$/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(newMaster));
-    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(categoryCalls()).toHaveLength(1);
     expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/v1/categories",
       expect.objectContaining({
@@ -297,7 +304,7 @@ describe("AddMasterWithSubsModal", () => {
     expect(
       screen.getByText(/Affected transactions and forecast items/i),
     ).toBeInTheDocument();
-    expect(apiFetchMock).not.toHaveBeenCalled();
+    expect(categoryCalls()).toHaveLength(0);
   });
 
   it("on confirm Yes: POSTs master then a single atomic batch-move call", async () => {
@@ -371,7 +378,7 @@ describe("AddMasterWithSubsModal", () => {
 
     // Exactly two calls: POST master + POST batch-move (NO per-row
     // PATCH loop, NO preview loop).
-    const calls = apiFetchMock.mock.calls;
+    const calls = categoryCalls();
     expect(calls).toHaveLength(2);
     expect(calls[0][0]).toBe("/api/v1/categories");
     expect(calls[0][1]).toMatchObject({ method: "POST" });
@@ -530,7 +537,7 @@ describe("AddMasterWithSubsModal", () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(newMaster));
 
     // 3 calls total: POST master, batch-move (failed), batch-move (ok).
-    const calls = apiFetchMock.mock.calls;
+    const calls = categoryCalls();
     expect(calls).toHaveLength(3);
     expect(calls[2][0]).toBe("/api/v1/categories/batch-move");
     expect(calls[2][1]).toMatchObject({
@@ -570,7 +577,7 @@ describe("AddMasterWithSubsModal", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
     );
     // Only the POST happened; no batch-move.
-    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(categoryCalls()).toHaveLength(1);
   });
 
   it("Escape closes the modal when not submitting and no master created yet", async () => {

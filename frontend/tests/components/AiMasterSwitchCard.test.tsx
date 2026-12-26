@@ -21,6 +21,14 @@ import { serve } from "@/tests/utils/serve-api";
 const fetchMock = vi.mocked(apiFetch);
 const CONSENT = "/api/v1/settings/ai-providers/consent";
 const ESTIMATE = "/api/v1/ai/forecast/refine/estimate";
+
+// The consent POSTs only: an unrelated request above the card must not shift
+// these assertions.
+const consentPosts = () =>
+  fetchMock.mock.calls.filter(
+    ([url, init]) =>
+      url === CONSENT && (init as { method?: string } | undefined)?.method === "POST",
+  );
 const OFF =
   "AI is off for your organization. An admin can turn it on in Settings, AI providers.";
 
@@ -119,9 +127,8 @@ describe("AiMasterSwitchCard", () => {
     render(<AiMasterSwitchCard />);
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Turn AI on" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    const [url, init] = fetchMock.mock.calls[1] as [string, { method: string; body: string }];
-    expect(url).toBe(CONSENT);
+    await waitFor(() => expect(consentPosts()).toHaveLength(1));
+    const [, init] = consentPosts()[0] as [string, { method: string; body: string }];
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body)).toEqual({ consent_version: "v2" });
     expect(await screen.findByText("On")).toBeInTheDocument();
@@ -138,8 +145,8 @@ describe("AiMasterSwitchCard", () => {
     render(<AiMasterSwitchCard />);
     expect(await screen.findByText("On")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Turn AI off" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    const init = fetchMock.mock.calls[1][1] as { body: string };
+    await waitFor(() => expect(consentPosts()).toHaveLength(1));
+    const init = consentPosts()[0][1] as { body: string };
     expect(JSON.parse(init.body)).toEqual({ consent_version: "v2", revoked: true });
     expect(await screen.findByText("Off")).toBeInTheDocument();
   });
