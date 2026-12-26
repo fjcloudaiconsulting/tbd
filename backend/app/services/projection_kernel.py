@@ -26,25 +26,20 @@ import datetime
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
-from types import SimpleNamespace
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account, AccountType
-from app.models.user import Organization
 from app.models.cc_cycle_payment import CcCyclePayment
 from app.models.recurring import RecurringTransaction
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import cc_forecast_service, loan_forecast_service
 from app.services.billing_service import (
-    current_cycle_window,
-    find_open_period,
     period_spend_window_end,
-    resolve_period,
+    resolve_period_for_read,
 )
-from app.services.exceptions import ValidationError
 from app.services.cc_statement_service import load_cc_ledgers
 from app.services.currency_service import normalise_currency
 from app.services.date_utils import occurrences_in_window
@@ -595,20 +590,9 @@ async def current_window(
     db: AsyncSession, org_id: int, *, today: datetime.date,
 ) -> tuple[datetime.date, datetime.date]:
     """The current billing period's window, as the dashboard resolves it, but
-    READ-ONLY. With no open row ``get_current_period`` would create one
-    starting on the cycle start, or re-read a closed row already there; this
-    resolves the same row, or stands in an unsaved open one, and derives its
-    end exactly as the dashboard would."""
-    period = await find_open_period(db, org_id)
-    if period is None:
-        cycle_day = await db.scalar(
-            select(Organization.billing_cycle_day).where(Organization.id == org_id)
-        )
-        start, _ = current_cycle_window(cycle_day or 1, today)
-        try:
-            period = await resolve_period(db, org_id, start)
-        except ValidationError:
-            period = SimpleNamespace(id=None, start_date=start, end_date=None)
+    READ-ONLY."""
+    # Read-only: a projection needs the window, never a saved period.
+    period = await resolve_period_for_read(db, org_id, None, today=today)
     return period.start_date, await period_window_end(db, org_id, period, today=today)
 
 

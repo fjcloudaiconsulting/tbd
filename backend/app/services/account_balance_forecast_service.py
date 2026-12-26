@@ -51,7 +51,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import projection_kernel
-from app.services.billing_service import resolve_period
+from app.services.billing_service import resolve_period_for_read
 from app.services.currency_service import normalise_currency
 
 # ── Low-balance warning: the deny-list (TBD-198) ─────────────────────────────
@@ -109,12 +109,8 @@ async def compute_account_balance_forecast(
     """
     today = today if today is not None else datetime.date.today()
 
-    # Threaded (TBD-297): `resolve_period`'s fallback arm reaches
-    # `get_current_period`, which auto-creates. This is the sibling of the same
-    # fix in `forecast_service` — same router, same reachability — and leaving
-    # one of the two forecast surfaces unthreaded is how a ticket ends up
-    # fencing half a problem.
-    period = await resolve_period(db, org_id, period_start, today=today)
+    # Read-only: only GET /forecast/account-balances calls this.
+    period = await resolve_period_for_read(db, org_id, period_start, today=today)
 
     p_start = period.start_date
 
