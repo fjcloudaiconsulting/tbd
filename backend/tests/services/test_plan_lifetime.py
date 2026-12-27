@@ -231,13 +231,11 @@ async def test_card_instalments_end_in_the_pool(db_session):
     assert all(f == 0 for f in flows[24:120])
 
 
-@pytest.mark.parametrize("entered_month", [None, 12, 15, 23])
-async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session, entered_month):
-    books = await _books(db_session)
+async def _loan(db_session, books, first_month=0):
     loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
     db_session.add(loan_t)
     await db_session.flush()
-    first = datetime.date(2026, 5, 15)
+    first = datetime.date(2026, 5, 15) + relativedelta(months=first_month)
     loan = Account(
         org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-4000.00"),
         opening_balance=D("-4000.00"), currency="EUR", is_default=False,
@@ -246,7 +244,47 @@ async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session, entered_mon
         origination_date=first - relativedelta(months=1), first_payment_date=first,
     )
     db_session.add(loan)
+    await db_session.flush()
+    return loan
+
+
+@pytest.mark.parametrize("first_month", [24, 30])
+async def test_loan_starting_after_the_walk_is_repaid_from_its_first_due_month(db_session, first_month):
+    books = await _books(db_session)
+    await _loan(db_session, books, first_month)
     await db_session.commit()
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows == [D("-100") if first_month <= m < first_month + 40 else D("0") for m in range(480)]
+
+
+@pytest.mark.parametrize("payout_month, first_month", [(23, 24), (29, 30), (30, 30)])
+async def test_deferred_loan_repaid_after_pending_payout(db_session, payout_month, first_month):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books, first_month=first_month)
+    loan.balance = loan.opening_balance = D("0")
+    await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "loan", "main", "4000.00",
+                            on=TODAY + relativedelta(months=payout_month))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    expected = [D("0")] * 480
+    expected[first_month:first_month + 40] = [D("-100")] * 40
+    expected[payout_month] += D("4000")
+    assert flows == expected
+
+
+async def test_early_payment_reduces_a_deferred_loan_without_starting_its_schedule(db_session):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books, first_month=30)
+    await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", "400.00",
+                            on=TODAY + relativedelta(months=29))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows[24:29] == [D("0")] * 5
+    assert flows[29:] == [D("-400")] + [D("-100")] * 36 + [D("0")] * 414
+
+
+@pytest.mark.parametrize("entered_month", [None, 12, 15, 23])
+async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session, entered_month):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books)
     series = await _transfer(db_session, books["org_id"], books["main"], loan.id, next_due=TODAY)
     if entered_month is not None:
         await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", "100.00",
@@ -364,19 +402,7 @@ async def test_a_loan_payment_entered_by_hand_ends_with_the_loan(db_session, by_
     """It stands in for that month's scheduled payment, which comes back when
     the row is left out. Wrong implementation: that payment kept as a habit."""
     books = await _books(db_session)
-    loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
-    db_session.add(loan_t)
-    await db_session.flush()
-    first = datetime.date(2026, 5, 15)
-    loan = Account(
-        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-4000.00"),
-        opening_balance=D("-4000.00"), currency="EUR", is_default=False,
-        payment_source_account_id=books["main"], principal_amount=D("4000.00"),
-        interest_rate_apr=D("0.00"), term_months=40,
-        origination_date=first - relativedelta(months=1), first_payment_date=first,
-    )
-    db_session.add(loan)
-    await db_session.flush()
+    loan = await _loan(db_session, books)
     for m in by_hand:
         await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", amount,
                                 on=MONTH_15 + relativedelta(months=m - 15))

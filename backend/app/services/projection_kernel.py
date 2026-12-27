@@ -78,6 +78,8 @@ class AccountBaseline:
     points: list[Point]
     # A card's due cycles as the payment synthesis billed them (TBD-793).
     cc_cycles: list[cc_forecast_service.CycleBill] = field(default_factory=list)
+    # A validated schedule may start after the last daily point.
+    deferred_loan_payment: Point | None = None
 
     @property
     def end_balance(self) -> Decimal:
@@ -407,6 +409,7 @@ async def baseline(
     ]
     loan_payments_by_account: dict[int, list[Point]] = {}
     loan_interest_by_account: dict[int, list[Point]] = {}
+    deferred_loan_payments: dict[int, Point] = {}
 
     if loan_accounts:
         loan_ids = [a.id for a in loan_accounts]
@@ -452,6 +455,8 @@ async def baseline(
                 Decimal(str(loan.interest_rate_apr)),
                 int(loan.term_months),
             )
+            if loan.first_payment_date > horizon_end:
+                deferred_loan_payments[loan.id] = (loan.first_payment_date, pmt)
             rate = Decimal(str(loan.interest_rate_apr)) / Decimal("100") / Decimal("12")
             # Manual payment-in legs, each one the payment; recurring legs,
             # generated and projected, summed per period against the PMT.
@@ -574,6 +579,7 @@ async def baseline(
             cc_cycles=cc_cycles_by_account.get(account.id, []),
             loan_payments=loan_payments_by_account.get(account.id, []),
             loan_interest=loan_interest_by_account.get(account.id, []),
+            deferred_loan_payment=deferred_loan_payments.get(account.id),
             recurring_lines=recurring_lines_by_account.get(account.id, []),
             points=points,
         ))

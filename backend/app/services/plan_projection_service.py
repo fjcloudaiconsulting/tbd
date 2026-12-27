@@ -668,9 +668,12 @@ async def _late_payments(
 
 def _loan_payoff(
     owed: Decimal, payment: Decimal, apr: Decimal | None, months: int, entered: dict[int, Decimal],
+    first_due: int,
 ) -> list[Decimal]:
     """Payments, month by month, until ``owed`` is paid: interest first, the last one short."""
-    r, out = _monthly_rate(apr or _ZERO), []
+    r, out = _monthly_rate(apr or _ZERO), [_ZERO] * first_due
+    # An early payment reduces the principal before any interest is due.
+    owed -= sum((amount for k, amount in entered.items() if k < first_due), _ZERO)
     while owed > 0 and len(out) < months:
         owed += owed * r
         # A manual transfer has already debited its payer and replaces this instalment.
@@ -793,12 +796,18 @@ async def lifetime(
             end_flow(a.account.id, at(month), total - previous)
             previous = total
     last = months[-1] + relativedelta(months=1) - datetime.timedelta(days=1)
+    owed = {aid: -a.end_balance for aid, a in loans.items()}
     entered: dict[int, dict[int, Decimal]] = {}
     for aid, day, delta in await _late_payments(
         db, org_id, horizon + datetime.timedelta(days=1), last, cards, by_id,
     ):
         m = index[_month_of(day)]
-        if aid in loans and delta > 0:
+        if aid in loans and delta < 0:
+            # A pending payout can fund the loan after the walk, even in its first due month.
+            deferred = loans[aid].deferred_loan_payment
+            if deferred and day <= deferred[0]:
+                owed[aid] -= delta
+        elif aid in loans and delta > 0:
             payments = entered.setdefault(aid, {})
             k = m - DETAILED_MONTHS
             payments[k] = payments.get(k, _ZERO) + delta
@@ -844,13 +853,20 @@ async def lifetime(
         # shortcut: a transfer counts as monthly whatever its frequency; upgrade
         # when non-monthly loan transfers matter.
         payers = [(r.account_id, Decimal(str(r.amount))) for r in transfers]
+        first_due = 0
         if scheduled and source is not None:
             payers.append((source, max(p for _, p in scheduled)))
+        elif not transfers and a.deferred_loan_payment:
+            day, amount = a.deferred_loan_payment
+            if day > last:
+                continue
+            first_due = index[_month_of(day)] - DETAILED_MONTHS
+            payers.append((source, amount))
         payment = sum((p for _, p in payers), _ZERO)
         if payment <= 0:
             continue
-        payoff = _loan_payoff(-a.points[-1][1], payment, a.account.interest_rate_apr,
-                              n - DETAILED_MONTHS, entered.get(loan_id, {}))
+        payoff = _loan_payoff(owed[loan_id], payment, a.account.interest_rate_apr,
+                              n - DETAILED_MONTHS, entered.get(loan_id, {}), first_due)
         for k, pay in enumerate(payoff):
             for account_id, share in payers:
                 end_flow(account_id, DETAILED_MONTHS + k, -pay * share / payment)
