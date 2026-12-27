@@ -190,13 +190,15 @@ PUBLIC_ROUTES: tuple[tuple[str, str], ...] = (
         ("POST", "/api/v1/auth/mfa/email-verify"),
         # Browser redirect back from Google carrying ``code`` + ``state``. No
         # Authorization header exists on a top-level navigation; identity is
-        # bound by the state cookie and the provider's verified email.
+        # bound by the state cookie and Google's stable account id; the
+        # verified email only makes the first link.
         ("GET", "/api/v1/auth/google/callback"),
         # Step-up redirect arriving from Google with no Authorization header.
         # Identity is bound by the httpOnly ``oauth_state`` cookie issued at
         # ``/sso-stepup/initiate``, which DOES require authentication, and is
-        # re-checked against the Google account's verified email; the return
-        # target is an allowlisted key, never a caller-supplied URL.
+        # re-checked against the user's linked Google account id, or the
+        # verified email when none is stored; the return target is an
+        # allowlisted key, never a caller-supplied URL.
         ("GET", "/api/v1/auth/sso-stepup/callback"),
         # The invitee has no account yet, so there is no credential to
         # present. Gated by a signed, 7-day, email-bound invitation JWT;

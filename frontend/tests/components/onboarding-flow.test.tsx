@@ -311,6 +311,8 @@ describe("OnboardingPageBody", () => {
       expect(
         screen.getByText(/profile photo, if you have one/i),
       ).toBeInTheDocument();
+      expect(screen.getByText(/four pieces of information/i)).toBeInTheDocument();
+      expect(screen.getByText(/Your Google account ID/i)).toBeInTheDocument();
       // What we never see
       expect(
         screen.getByText(/We do not get your Google password\./i),

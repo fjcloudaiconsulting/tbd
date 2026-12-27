@@ -275,7 +275,7 @@ export default function OnboardingPageBody() {
               What Google shares with us
             </h2>
             <p className="mb-2 text-sm leading-relaxed text-text-secondary">
-              We ask Google for three pieces of information, using the
+              We ask Google for four pieces of information, using the
               standard scopes <span className="font-mono text-xs">openid</span>,
               {" "}<span className="font-mono text-xs">email</span>, and
               {" "}<span className="font-mono text-xs">profile</span>:
@@ -286,6 +286,10 @@ export default function OnboardingPageBody() {
                 Your email address and whether Google has verified it.
               </li>
               <li>Your profile photo, if you have one.</li>
+              <li>
+                Your Google account ID, so we recognize you the next time you
+                sign in.
+              </li>
             </ul>
             <p className="mb-5 text-sm leading-relaxed text-text-secondary">
               We use that information only to create your The Better
