@@ -111,7 +111,7 @@ export default async function PlansDocsPage() {
           <p className="mt-2 text-sm text-text-muted">
             A plan is a set of goals on a single page, projected over
             your real books so you can see what committing to them would
-            do — before anything is saved anywhere else.
+            do, before anything is saved anywhere else.
           </p>
           <nav
             aria-label="On this page"
@@ -140,17 +140,17 @@ export default async function PlansDocsPage() {
           <section data-testid="plans-docs-section-what">
             <h2 id="what-is-plans">What is a plan?</h2>
             <p>
-              A plan is a named set of goals — a holiday, a car fund, a
-              renovation, retirement — that you try on against your real
+              A plan is a named set of goals (a holiday, a car fund, a
+              renovation, retirement) that you try on against your real
               accounts, recurring items and budgets. Goals come in four
               kinds: a one-time expense, a monthly expense, a savings
               target, and retirement.
             </p>
             <h3>The three tiers</h3>
             <p>
-              Every goal sits in one of three tiers —{" "}
+              Every goal sits in one of three tiers:{" "}
               <strong>Essential</strong>, <strong>Want</strong> and{" "}
-              <strong>Dream</strong> — which group your goals by how
+              <strong>Dream</strong>. They group your goals by how
               much they matter to you. Each tier shows its total, so
               you can see at a glance what to keep or drop when a plan
               doesn&#39;t fit. The tiers organise the view; they do not
@@ -158,8 +158,8 @@ export default async function PlansDocsPage() {
             </p>
             <p>
               Each goal has a toggle. Switching a goal on or off only
-              changes the projection in front of you — nothing is saved
-              and nothing moves on your books — so you can try a goal on
+              changes the projection in front of you. Nothing is saved
+              and nothing moves on your books, so you can try a goal on
               and off freely while you decide.
             </p>
           </section>
@@ -172,11 +172,11 @@ export default async function PlansDocsPage() {
             </p>
             <ul>
               <li>
-                <strong>Actual</strong> — where your accounts head on
+                <strong>Actual</strong>: where your accounts head on
                 their own, given your recurring income and spending.
               </li>
               <li>
-                <strong>With plans</strong> — the same books with the
+                <strong>With plans</strong>: the same books with the
                 selected plan&#39;s goals funded on top.
               </li>
             </ul>
@@ -187,18 +187,18 @@ export default async function PlansDocsPage() {
             <h3>The yearly consequence</h3>
             <p>
               Below the chart, the reconciliation totals what your plans
-              do to the next 12 full months — the rest of the current,
-              partial month is left out. It compares the surplus your
+              do to the next 12 full months, leaving out the rest of
+              the current, partial month. It compares the surplus your
               books generate before plans with what the plans allocate
               (the plan&#39;s budget plus each goal&#39;s monthly amount;
-              one-time expenses are not counted there — the chart
+              one-time expenses are not counted there; the chart
               includes them). The result is stated in words, both
               directions: when the year ends ahead it is about so much a
               month <strong>left over</strong>, and a total over the
               next year; when a plan asks for more than the surplus
               provides, it <strong>goes over</strong> by about so much a
               month, and a total over the next year. A year that ends
-              ahead can still have lean months — those are named too,
+              ahead can still have lean months, and those are named too,
               with the first one they start in.
             </p>
           </section>
@@ -207,10 +207,10 @@ export default async function PlansDocsPage() {
             <h2 id="lifetime">The lifetime view</h2>
             <p>
               The lifetime tier stretches the same projection far past
-              24 months — through the year you turn 100 with a birth
+              24 months: through the year you turn 100 with a birth
               year, or across the next 40 years on a plain date axis
-              without one — so long goals like retirement read on their
-              own scale.
+              without one. Long goals like retirement read on their own
+              scale.
             </p>
             <ul>
               <li>
@@ -226,8 +226,8 @@ export default async function PlansDocsPage() {
               </li>
               <li>
                 <strong>Depletion</strong> is the first month the
-                projected balance of your everyday accounts — the free
-                pool, not the goal accounts — goes below zero. It is
+                projected balance of your everyday accounts (the free
+                pool, not the goal accounts) goes below zero. It is
                 shown as an age when a birth year is set, as a date
                 otherwise.
               </li>
@@ -255,7 +255,7 @@ export default async function PlansDocsPage() {
               &ldquo;With&rdquo; line per plan against the shared Actual
               line. The summary table names the end-of-horizon balance,
               its difference from Actual, and the yearly consequence for
-              each plan. Comparing is read-only — it changes nothing
+              each plan. Comparing is read-only and changes nothing
               about the plans or your data.
             </p>
           </section>
@@ -264,8 +264,8 @@ export default async function PlansDocsPage() {
             <h2 id="household">Sharing and currency</h2>
             <p>
               A plan is shared with the household: every member of your
-              organization can see it. Its creator — or an owner or
-              admin — is who changes it.
+              organization can see it. Its creator, or an owner or
+              admin, is who changes it.
             </p>
             <p>
               Plans run in one currency, the organization&#39;s. A plan&#39;s
@@ -279,7 +279,7 @@ export default async function PlansDocsPage() {
             <p>
               A plan starts as a <strong>draft</strong>: a playground
               with no side effects outside itself. Its lifecycle is
-              Start, run, Finish — with Delete available in any state.
+              Start, run, Finish, with Delete available in any state.
             </p>
             <h3>Start</h3>
             <p>
@@ -287,8 +287,8 @@ export default async function PlansDocsPage() {
             </p>
             <ul>
               <li>
-                the plan&#39;s category — a master category, or the one
-                you linked — with a subcategory per enabled goal;
+                the plan&#39;s category (a master category, or the one
+                you linked), with a subcategory per enabled goal;
               </li>
               <li>
                 a tag named after the plan;
@@ -304,14 +304,14 @@ export default async function PlansDocsPage() {
                 and every later period that already exists;
               </li>
               <li>
-                a frozen baseline projection — the plan as drafted, so
+                a frozen baseline projection: the plan as drafted, so
                 later months can be read against where it started.
               </li>
             </ul>
             <p>
               A started plan is <strong>Active</strong>. Editing it is
               discouraged and asks for a confirmation first, and only
-              some fields can still change — never a goal&#39;s account or
+              some fields can still change, never a goal&#39;s account or
               its funding series, and a started goal cannot be disabled.
             </p>
             <h3>Finish</h3>
@@ -325,8 +325,8 @@ export default async function PlansDocsPage() {
             <h3>Delete</h3>
             <p>
               Deleting works in any state. It removes the plan and its
-              goals. For a started plan it first does what Finish does —
-              stops the series and drops future Budgets — then removes
+              goals. For a started plan it first does what Finish does
+              (stops the series and drops future Budgets), then removes
               the plan itself. Past Budgets, transactions and accounts
               are kept, and the category and tag the plan made stay
               behind as ordinary ones you can reuse or remove.
