@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { PlanProjection } from "@/components/scenarios/PlanProjection";
 import { setBalancesHidden } from "@/lib/format";
@@ -10,7 +10,15 @@ vi.mock("recharts", async () => {
   return rechartsWithFixedSize();
 });
 renderChartsWithReducedMotion();
-afterEach(() => setBalancesHidden(false));
+afterEach(async () => {
+  // Let the 220ms mount animation finish inside act() while the chart
+  // is still mounted, so no recharts state update escapes the guard's
+  // tally; setBalancesHidden repaints subscribers, so it is in there too.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 300));
+    setBalancesHidden(false);
+  });
+});
 
 const month = (m: string, under_over: string) => ({
   month: m, free_pool_net: "0", surplus_ex_plans: "0", allocated: "0", under_over,
