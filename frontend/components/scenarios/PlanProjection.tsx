@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   CartesianGrid,
   Line,
@@ -65,6 +66,14 @@ export function PlanProjection({
           </button>
         ))}
       </div>
+      <p className="text-sm text-text-secondary" data-testid="plan-projection-scope">
+        This counts your recurring income and expenses and your pending payments.
+        Add your salary and regular bills in{" "}
+        <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
+          Recurring
+        </Link>{" "}
+        first, or they are missing here.
+      </p>
       <Balance projection={projection} withPlans={withPlans} money={money} />
       {withPlans && <Reconciliation projection={projection} goals={goals} money={money} />}
       {withPlans && projection.lifetime && (
@@ -324,7 +333,7 @@ function LongView({ lifetime, hasGoalAccounts, goals, money }: {
         </ul>
       )}
       <p className="text-xs text-text-muted">
-        A projection, not advice. It carries today&apos;s income and spending forward, with the
+        A projection, not advice. It carries your recurring income and expenses forward, with the
         return and inflation set in the plan.
       </p>
     </div>

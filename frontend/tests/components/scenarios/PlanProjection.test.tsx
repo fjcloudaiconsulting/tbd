@@ -67,6 +67,23 @@ describe("PlanProjection", () => {
     expect(onWithPlansChange).toHaveBeenCalledWith(false);
   });
 
+  it.each([false, true])("states what the projection counts (withPlans=%s)", (on) => {
+    show({}, { withPlans: on });
+    const note = screen.getByTestId("plan-projection-scope");
+    expect(note).toHaveTextContent(
+      "This counts your recurring income and expenses and your pending payments",
+    );
+    expect(note.querySelector("a")).toHaveAttribute("href", "/recurring");
+  });
+
+  it("says the long view carries recurring income and expenses, not the books", () => {
+    show({ lifetime: lifetime() });
+    expect(
+      screen.getByText(/A projection, not advice\. It carries your recurring income and expenses forward/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/today's income and spending/)).toBeNull();
+  });
+
   it("shows only the books on Actual", () => {
     const { container } = show({ lifetime: lifetime() }, { withPlans: false });
     expect(container.querySelectorAll(".recharts-line-curve")).toHaveLength(1);

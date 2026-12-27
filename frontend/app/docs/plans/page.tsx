@@ -181,6 +181,12 @@ export default async function PlansDocsPage() {
               </li>
             </ul>
             <p>
+              Both lines count only your recurring income and expenses and your
+              pending payments, not your past income or spending. Add your salary
+              and regular bills in Recurring first, or they are missing from the
+              projection.
+            </p>
+            <p>
               The gap between the two lines at any month is what the
               plan costs you there.
             </p>
