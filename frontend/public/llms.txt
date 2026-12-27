@@ -7,7 +7,7 @@ The Better Decision tracks accounts, transactions, budgets, and forecasts, all s
 ## Docs
 
 - [Docs (user manual)](https://thebetterdecision.com/docs/): Core concepts, common workflows, and admin tasks. Covers accounts, transactions, transfers, recurring templates, categories, budgets, and forecasts.
-- [Plans guide](https://thebetterdecision.com/docs/plans/): How the Plans simulation sandbox works. Model a trip, a purchase, retirement, or a custom life event without touching real transactions.
+- [Plans guide](https://thebetterdecision.com/docs/plans/): How Plans works. Previews and private simulations do not touch real transactions or budgets; starting a shared plan can add budgets and schedule recurring transactions.
 
 ## Pages
 
