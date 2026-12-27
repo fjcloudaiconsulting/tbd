@@ -57,6 +57,12 @@ describe("/docs/plans", () => {
     expect(section.textContent).toMatch(/left over/i);
     expect(section.textContent).toMatch(/goes over/i);
     expect(section.textContent).toMatch(/12 full months/i);
+    expect(section.textContent).toMatch(
+      /only your recurring income and expenses and your pending payments/i,
+    );
+    expect(section.textContent).toMatch(
+      /Add your salary and regular bills in Recurring first/i,
+    );
   });
 
   it("covers the lifetime view and calls it a projection, not advice", async () => {
