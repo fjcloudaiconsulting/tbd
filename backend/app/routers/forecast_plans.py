@@ -13,12 +13,13 @@ from app.schemas.forecast_plan import (
     ForecastPlanItemUpdate,
     ForecastPlanResponse,
 )
-from app.services import forecast_plan_service as svc
+from app.schemas.suggestion_base import ForecastSuggestionBase
+from app.services import forecast_plan_service as svc, suggestion_base_service
 from app.services.feature_gate import Feature
 from app.services.feature_gate import require_feature as require_product_area
 
 # Router-level product gate (TBD-197). An org that switched Forecast off in
-# Settings → Planning tools gets a hard 404 on all twelve handlers, not a 403:
+# Settings → Planning tools gets a hard 404 on every handler, not a 403:
 # the surface is meant to be invisible, and the frontend already hides the nav
 # entry and replaces the page with a one-line notice.
 #
@@ -52,6 +53,17 @@ async def get_current_plan(
     creates a draft as a side effect. The Dashboard uses this so loading
     it doesn't auto-spawn empty plans in the DB."""
     return await svc.get_plan_for_period(db, current_user.org_id, period_start=period_start)
+
+
+@router.get("/suggestion-base", response_model=ForecastSuggestionBase)
+async def get_forecast_suggestion_base(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    period_start: datetime.date | None = Query(default=None),
+):
+    """The items populate would add for the open or next period, and the plan's
+    own items. No AI, no writes."""
+    return await suggestion_base_service.forecast_base(db, current_user.org_id, period_start=period_start)
 
 
 @router.post("/populate", response_model=ForecastPlanResponse)

@@ -93,6 +93,8 @@ const TOOL_LABELS: Record<string, string> = {
   notification_preferences_get: "Read notification preferences",
   notification_preferences_update: "Change notification preferences",
   forecast_plan_get: "Read the forecast plan",
+  forecast_plan_suggestion_base: "Calculated forecast suggestions",
+  budgets_suggestion_base: "Calculated budget suggestions",
   forecast_plan_populate: "Fill the forecast plan from your history",
   forecast_plan_refresh: "Refresh the forecast plan",
   forecast_plan_copy: "Copy a forecast plan",

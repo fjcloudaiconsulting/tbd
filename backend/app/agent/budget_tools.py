@@ -19,14 +19,15 @@ import datetime
 
 from sqlalchemy import select
 
-from app.agent.registry import Change, Preview, ToolContext, ToolError, register
+from app.agent.registry import Change, Preview, ToolContext, ToolError, ToolSpec, register
 from app.agent.route_tool import CascadeDisclosure, route_tool
 from app.agent.sensitive_tools import CONFIRM
+from app.agent.tools import PeriodArgs
 from app.models import Budget, Category, Organization
 from app.models.billing import BillingPeriod
 from app.models.user import Role
 from app.routers import budgets as budgets_router
-from app.services import billing_service, budget_service, currency_service, feature_service
+from app.services import billing_service, budget_service, currency_service, feature_service, suggestion_base_service
 from app.services.exceptions import NotFoundError, ValidationError
 from app.services.feature_gate import Feature
 
@@ -243,6 +244,25 @@ register(route_tool(
         f"budget: create the ones the user accepts with budgets_create. {CONFIRM}"
     ),
     preview=_draft_preview,
+))
+
+
+# ── budgets_suggestion_base ───────────────────────────────────────────────
+
+async def _suggestion_base(ctx: ToolContext, args: PeriodArgs) -> dict:
+    out = await suggestion_base_service.budget_base(ctx.db, ctx.org_id, period_start=args.period_start)
+    return out.model_dump(mode="json")
+
+
+register(ToolSpec(
+    name="budgets_suggestion_base", risk="read", args=PeriodArgs, product_area=BUDGETS,
+    min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/budgets/suggestion-base"),
+    description=(
+        "Calculated amounts to base budget suggestions on, for the open billing period or the next "
+        "one: per expense category without a budget, its monthly average, what is planned for the "
+        "period, what it already has there and the highest of the three; plus the budgets already there."
+    ),
+    run=_suggestion_base, loads_with_domain=True,
 ))
 
 
