@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 
-from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,8 +26,7 @@ from app.schemas.suggestion_base import (
     ForecastSuggestionRow,
 )
 from app.services.billing_service import (
-    period_spend_window_end,
-    plan_future_periods,
+    planning_period_end,
     resolve_suggestion_period,
 )
 from app.services.budget_draft_service import _gather_draft_facts
@@ -50,20 +48,13 @@ async def _categories(db: AsyncSession, org_id: int) -> dict[int, tuple[str, int
 
 
 async def _committed(
-    db: AsyncSession, org_id: int, period: BillingPeriod, scope: dict, *, today: datetime.date,
+    db: AsyncSession, org_id: int, period: BillingPeriod, scope: dict, *,
+    planning_end: datetime.date, today: datetime.date,
 ) -> dict[tuple[int, str], Decimal]:
-    """What each (category, type) already has in the period, settled or pending.
-
-    Over the dates budgets and plans count as spent, so a period left open for
-    months counts until today, unlike in ``plan_populate``, which plans one month."""
+    """What each (category, type) already has in the period, settled or pending."""
+    # Only spending in a lapsed open period extends through today.
+    end = period.end_date or max(today, planning_end)
     on = effective_period_date_expr()
-    end = await period_spend_window_end(db, org_id, period, today=today)
-    if end is None:
-        # No later row yet: up to where ``ensure_future_periods`` would put it,
-        # which is not one month away after a change of cycle day.
-        following = await plan_future_periods(db, org_id, period.start_date, count=1)
-        next_start = following[0][0] if following else period.start_date + relativedelta(months=1)
-        end = max(today, next_start - datetime.timedelta(days=1))
     rows = await db.execute(
         select(Transaction.category_id, Transaction.type, func.sum(Transaction.amount))
         .where(
@@ -93,7 +84,8 @@ async def budget_base(
         return categories[category_id][1] or category_id
 
     # No items: the plan's own amounts must not hide a category from Budgets.
-    rows, scope = await plan_populate(db, org_id, period, [], today=today)
+    end = await planning_period_end(db, org_id, period)
+    rows, scope = await plan_populate(db, org_id, period, [], today=today, planning_end=end)
     planned: dict[int, Decimal] = {}
     recurring: set[int] = set()
     for category_id, item_type, amount, source in rows:
@@ -102,7 +94,8 @@ async def budget_base(
             if source == ItemSource.RECURRING:
                 recurring.add(master(category_id))
     committed: dict[int, Decimal] = {}
-    for (category_id, item_type), amount in (await _committed(db, org_id, period, scope, today=today)).items():
+    by_category = await _committed(db, org_id, period, scope, planning_end=end, today=today)
+    for (category_id, item_type), amount in by_category.items():
         if item_type == ForecastItemType.EXPENSE.value:
             committed[master(category_id)] = committed.get(master(category_id), ZERO) + amount
     facts, _ = await _gather_draft_facts(db, org_id, period.start_date, scope)
@@ -160,7 +153,8 @@ async def forecast_base(
         select(ForecastPlanItem).where(ForecastPlanItem.plan_id == plan.id, ForecastPlanItem.org_id == org_id)
         .order_by(ForecastPlanItem.id)
     )).all())
-    rows, scope = await plan_populate(db, org_id, period, items, today=today)
+    end = await planning_period_end(db, org_id, period)
+    rows, scope = await plan_populate(db, org_id, period, items, today=today, planning_end=end)
     if plan is not None and plan.status == PlanStatus.ACTIVE:
         rows = []
     categories = await _categories(db, org_id)
@@ -169,7 +163,8 @@ async def forecast_base(
     # mode cannot decide it, as a plan keeps its items across a mode switch.
     keys = {(i.category_id, i.type.value) for i in items} | {(c, t.value) for c, t, _, _ in rows}
     committed: dict[tuple[int, str], Decimal] = {}
-    for key, amount in (await _committed(db, org_id, period, scope, today=today)).items():
+    by_category = await _committed(db, org_id, period, scope, planning_end=end, today=today)
+    for key, amount in by_category.items():
         if key not in keys:
             key = (categories[key[0]][1] or key[0], key[1])
         committed[key] = committed.get(key, ZERO) + amount

@@ -36,6 +36,7 @@ from app.schemas.forecast_plan import (
 from app.services import currency_service, feature_service, spending_service
 from app.services.billing_service import (
     period_spend_window_end,
+    planning_period_end,
     resolve_period,
     resolve_period_for_read,
 )
@@ -956,6 +957,7 @@ async def compute_group_sources(
 async def plan_populate(
     db: AsyncSession, org_id: int, period: BillingPeriod, items: list[ForecastPlanItem],
     *, today: datetime.date | None = None,
+    planning_end: datetime.date | None = None,
     pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
 ) -> tuple[list[tuple[int, ForecastItemType, Decimal, ItemSource]], dict]:
     """The read-only decision half of :func:`populate_from_sources` (TBD-668):
@@ -967,7 +969,7 @@ async def plan_populate(
     existing_keys: set[tuple[int, str]] = {(i.category_id, i.type.value) for i in items}
 
     p_start = period.start_date
-    p_end = period.end_date or (p_start + relativedelta(months=1) - datetime.timedelta(days=1))
+    p_end = planning_end or await planning_period_end(db, org_id, period)
 
     # TBD-325 PR 2: resolved ONCE for this entry point and threaded into ALL
     # FOUR sources of ``compute_group_sources`` (history, recurring templates,
