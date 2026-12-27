@@ -119,7 +119,7 @@ export const HELP_TOOLTIPS = {
   // Plans
   "plans.sandbox": {
     content:
-      "Plans is a sandbox. Whatever you do here, including big life events and salary changes, never modifies your real transactions or budgets.",
+      "Previews and private simulations never change your real transactions or budgets. Starting a shared plan can add budgets and schedule recurring transactions.",
     learnMoreSection: "plans",
     triggerLabel: "Does Plans change my real data?",
   },
