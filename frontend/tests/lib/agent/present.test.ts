@@ -155,6 +155,8 @@ describe("present (TBD-664)", () => {
   it("TBD-668: forecast plan and Plans rows read by their kind, a new plan by name", () => {
     expect(actionHeadline("forecast_plan_populate", "s", [])).toBe("Fill the forecast plan from your history");
     expect(actionHeadline("scenarios_delete", "s", [])).toBe("Delete a plan");
+    expect(toolLabel("plan_goals_list")).toBe("Looked up plan goals");
+    expect(toolLabel("plans_progress")).toBe("Checked plan progress");
     expect(actionHeadline("plans_finish", "s", [])).toBe("Finish a plan");
     expect(actionHeadline("plans_start", "s", [])).toBe("Start a plan");
     expect(changeLabel(c({ entity: "scenarios", field: "status" }))).toBe("Plan status");

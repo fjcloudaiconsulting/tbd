@@ -110,6 +110,8 @@ const TOOL_LABELS: Record<string, string> = {
   scenarios_create: "Create a plan",
   scenarios_update: "Edit a plan",
   scenarios_delete: "Delete a plan",
+  plan_goals_list: "Looked up plan goals",
+  plans_progress: "Checked plan progress",
   plan_goal_create: "Add a plan goal",
   plan_goal_update: "Edit a plan goal",
   plan_goal_delete: "Delete a plan goal",
