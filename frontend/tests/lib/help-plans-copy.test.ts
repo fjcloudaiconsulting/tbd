@@ -13,6 +13,8 @@
  *     private simulations;
  *   - a copy that only says "previews are safe" decides nothing about starting
  *     a shared plan;
+ *   - dropping either "previews" or "private simulations" leaves one safe path
+ *     unnamed;
  *   - "Starting a shared plan creates a budget" implies every plan does, when
  *     a plan without a cap and without spend goals creates none.
  */
@@ -50,9 +52,11 @@ describe("Plans help copy distinguishes previews from starting a plan", () => {
   });
 
   for (const { key, text } of COPIES) {
-    it(`${key}: names previews or private simulations and starting a shared plan`, () => {
-      // Kills the pre-fix copy, which named neither.
-      expect(text, key).toMatch(/previews?|private simulations?/i);
+    it(`${key}: names previews and private simulations and starting a shared plan`, () => {
+      // Kills the pre-fix copy, which named neither, and a copy that drops
+      // either of the two safe paths.
+      expect(text, key).toMatch(/previews?/i);
+      expect(text, key).toMatch(/private simulations?/i);
       expect(text, key).toMatch(/\bstart(?:ing)?\b/i);
       expect(text, key).toMatch(/\bshared plan\b/i);
     });
@@ -78,17 +82,21 @@ describe("Plans help copy distinguishes previews from starting a plan", () => {
     });
 
     it(`${key}: scopes the no-real-effect claim to previews and private simulations`, () => {
-      // Kills the old unscoped claim: any sentence denying a real-data effect
-      // must itself be about a preview or a private simulation. A preview
-      // that moves money is the inverse defect.
+      // Kills the old unscoped claim: any sentence denying a transaction or
+      // budget effect must itself be about a preview and a private
+      // simulation, whether or not it says "real". A preview that moves money
+      // is the inverse defect.
       const negation = /\b(never|nothing|do not|does not|no)\b/i;
       const realEffect = sentences(text).filter(
-        (s) => negation.test(s) && /\breal\b/i.test(s),
+        (s) => negation.test(s) && /\b(transactions?|budgets?)\b/i.test(s),
       );
       expect(realEffect.length, key).toBeGreaterThan(0);
       for (const s of realEffect) {
-        expect(s, `${key}: "${s}" denies a real effect without naming a preview`).toMatch(
-          /previews?|private simulations?/i,
+        expect(s, `${key}: "${s}" denies a real effect without naming previews`).toMatch(
+          /previews?/i,
+        );
+        expect(s, `${key}: "${s}" denies a real effect without naming private simulations`).toMatch(
+          /private simulations?/i,
         );
       }
     });
