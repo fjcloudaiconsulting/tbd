@@ -138,30 +138,30 @@ function renderStyle(widget: Widget, onUpdate: (w: Widget) => void = () => {}) {
 }
 
 describe("DataTab", () => {
-  it("renders single measure + primary + secondary for bar", () => {
-    renderData(makeBar());
+  it("renders single measure + primary + secondary for bar", async () => {
+    await renderData(makeBar()).settled();
     expect(screen.getByLabelText("Data source")).toBeInTheDocument();
     expect(screen.getByLabelText("Measure")).toBeInTheDocument();
     expect(screen.getByLabelText("Primary dimension")).toBeInTheDocument();
     expect(screen.getByLabelText("Break down by")).toBeInTheDocument();
   });
 
-  it("hides dimensions entirely for kpi", () => {
-    renderData(makeKpi());
+  it("hides dimensions entirely for kpi", async () => {
+    await renderData(makeKpi()).settled();
     expect(screen.getByLabelText("Measure")).toBeInTheDocument();
     expect(screen.queryByLabelText("Primary dimension")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Break down by")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Secondary dimension")).not.toBeInTheDocument();
   });
 
-  it("shows primary but no secondary for pie", () => {
-    renderData(makePie());
+  it("shows primary but no secondary for pie", async () => {
+    await renderData(makePie()).settled();
     expect(screen.getByLabelText("Primary dimension")).toBeInTheDocument();
     expect(screen.queryByLabelText("Secondary dimension")).not.toBeInTheDocument();
   });
 
-  it("shows MeasuresEditor and a table secondary for table", () => {
-    renderData(makeTable());
+  it("shows MeasuresEditor and a table secondary for table", async () => {
+    await renderData(makeTable()).settled();
     expect(screen.getByTestId("measure-add")).toBeInTheDocument();
     expect(screen.getByLabelText("Secondary dimension")).toBeInTheDocument();
   });

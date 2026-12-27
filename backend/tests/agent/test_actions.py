@@ -22,6 +22,7 @@ from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app import rate_limit_db
+from app._time import utcnow_naive
 from app.agent import actions, registry
 from app.agent.registry import Change, Preview, ToolError, ToolSpec, invoke
 from app.models import Account, AccountType, Category, Organization
@@ -102,7 +103,7 @@ def _token(user_id, n):
     return ApiToken(
         token_hash=secrets.token_hex(32), token_prefix=f"pat_{n}", name=f"t{n}",
         scope="agent:write", created_by_user_id=user_id, created_by_email="m@x.example",
-        expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=30),
+        expires_at=utcnow_naive() + datetime.timedelta(days=30),
     )
 
 
@@ -261,7 +262,7 @@ async def _refused(coro) -> ToolError:
 
 
 def _seed_pending(org_id, user_id, n, *, channel="in_app", token=None):
-    now = datetime.datetime.utcnow()
+    now = utcnow_naive()
     return [
         AgentPendingAction(
             id=secrets.token_hex(16), org_id=org_id, user_id=user_id, channel=channel,
@@ -369,7 +370,7 @@ async def test_fp2_expired_owner_410_non_owner_404(factory, w):
     out = await _stage(factory, w)
     async with factory() as db:
         await db.execute(update(AgentPendingAction).values(
-            expires_at=datetime.datetime.utcnow() - datetime.timedelta(seconds=1)))
+            expires_at=utcnow_naive() - datetime.timedelta(seconds=1)))
         await db.commit()
     assert (await _refused(_confirm(factory, a["member"], out["action_id"]))).code == "action_expired"
     for uid in (a["other"], w["B"]["member"]):
@@ -564,7 +565,7 @@ async def test_fp12_expired_and_decided_rows_do_not_count(factory, w):
     async with factory() as db:
         rows = _seed_pending(a["org"], a["member"], 10)
         for r in rows[:5]:
-            r.expires_at = datetime.datetime.utcnow() - datetime.timedelta(minutes=1)
+            r.expires_at = utcnow_naive() - datetime.timedelta(minutes=1)
         for r in rows[5:]:
             r.status = "cancelled"
         db.add_all(rows)

@@ -13,7 +13,7 @@
 // Nothing fenced the recurring page's success copy at all, so this file is
 // the path fence, not just an item fence: it drives the real Stop and Delete
 // interactions rather than calling the helper directly.
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 
 import RecurringPage from "@/app/recurring/page";
 import { apiFetch } from "@/lib/api";
@@ -97,7 +97,10 @@ async function stopAndConfirm() {
   fireEvent.click(stop);
   const dialog = await screen.findByRole("dialog");
   const confirm = within(dialog).getByRole("button", { name: "Stop" });
-  fireEvent.click(confirm);
+  // The page reloads the list after it shows the notice; act() waits for that too.
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
 }
 
 /** Click the row's Delete button, then confirm inside the modal.
@@ -113,7 +116,10 @@ async function deleteAndConfirm() {
   fireEvent.click(del);
   const dialog = await screen.findByRole("dialog");
   const confirm = within(dialog).getByRole("button", { name: "Delete" });
-  fireEvent.click(confirm);
+  // The page reloads the list after it shows the notice; act() waits for that too.
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
 }
 
 describe("recurring page — irreversible demotion is reported (TBD-312)", () => {

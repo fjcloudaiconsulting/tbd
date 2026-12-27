@@ -168,7 +168,7 @@ async def create_broadcast(
         recipient_count = await count_segment(db, body.segment)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "unknown_segment", "message": str(exc)},
         ) from exc
 
@@ -520,14 +520,14 @@ async def send_broadcast(
     # (2) mandatory dry-run
     if row.dry_run_sent_at is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "dry_run_required"},
         )
 
     # (3) typed subject confirm
     if body.confirm_subject != row.subject:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "confirm_subject_mismatch"},
         )
 
@@ -536,14 +536,14 @@ async def send_broadcast(
     recomputed_count = await count_segment(db, row.segment)
     if body.confirm_recipient_count != recomputed_count:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "confirm_count_mismatch"},
         )
 
     # (5) hard backstop cap
     if recomputed_count > settings.broadcast_max_recipients:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "recipient_cap_exceeded"},
         )
 
@@ -559,7 +559,7 @@ async def send_broadcast(
         assert_only_known_tokens(row.subject)
     except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "invalid_template_token"},
         )
 

@@ -58,8 +58,8 @@ function makeLine(): LineWidget {
 }
 
 describe("Widget editor — help tooltips", () => {
-  it("renders the aggregation tooltip trigger for a single-measure widget", () => {
-    renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />);
+  it("renders the aggregation tooltip trigger for a single-measure widget", async () => {
+    await renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />).settled();
     // Bar defaults to Sum → the Sum explainer trigger is present.
     expect(
       screen.getByRole("button", {
@@ -95,8 +95,8 @@ describe("Widget editor — help tooltips", () => {
     expect(next.config.measure.agg).toBe("count");
   });
 
-  it("renders the master-category explainer next to the dimension label", () => {
-    renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />);
+  it("renders the master-category explainer next to the dimension label", async () => {
+    await renderWithSWR(<DataTab widget={makeBar()} onUpdate={() => {}} />).settled();
     // Bar exposes both the Primary dimension and the Break-down (optional)
     // labels, so the master-category explainer renders on each.
     expect(

@@ -5,6 +5,7 @@ Pure (no DB). T1/T2 tables are the contract: moving a row between them is a deli
 import json
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -239,5 +240,5 @@ def test_t8_scrub_messages():
 
 
 def test_module_is_stdlib_only():
-    src = open(ai_scrub.__file__).read()
+    src = Path(ai_scrub.__file__).read_text()
     assert set(re.findall(r"^(?:import|from) (\w+)", src, re.M)) <= {"re", "typing", "unicodedata"}

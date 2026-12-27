@@ -547,6 +547,11 @@ docker compose exec backend pytest tests/routers/test_auth.py::test_login_happy_
 
 Do not run `pytest` on the host. Dependencies live in the container.
 
+**A warning fails the test.** `backend/pytest.ini` turns every warning into an error, including the
+ones for a connection, file or socket nobody closed. Fix the cause: upgrade the package, or close the
+resource (`engine.dispose()`). Only when the fix is out of our hands, add an `ignore` line there for that
+one message and module, with the reason.
+
 **Why `-n 6 --dist loadfile`.** The suite is ~4,200 tests with a median of
 0.14s and no hot spot (the fifteen slowest account for 3.6% of the total), so
 the only lever is running them on more than one core. CI already shards across

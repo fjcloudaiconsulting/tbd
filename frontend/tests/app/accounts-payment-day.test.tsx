@@ -12,7 +12,7 @@
 // Every combination is reachable, incl. "1st of same month" (day blank +
 // same-month). Mirrors the mocking pattern in accounts-payment-source.test.tsx.
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithSWR } from "../utils/render-with-swr";
 
 import AccountsPage from "@/app/accounts/page";
@@ -118,7 +118,10 @@ beforeEach(() => {
 
 async function openEditRow(accountId: number) {
   const row = await screen.findByTestId(`account-row-${accountId}`);
-  fireEvent.click(within(row).getByRole("button", { name: /^Edit / }));
+  // On a credit card row this starts the cycle-payments request; act() waits for its answer.
+  await act(async () => {
+    fireEvent.click(within(row).getByRole("button", { name: /^Edit / }));
+  });
 }
 
 function findPutBody(accountId: number) {

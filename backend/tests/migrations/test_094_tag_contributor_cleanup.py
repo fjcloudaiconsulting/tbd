@@ -47,6 +47,7 @@ def conn():
         ):
             c.execute(text(ddl))
         yield c
+    engine.dispose()
 
 
 def _seed(c) -> None:

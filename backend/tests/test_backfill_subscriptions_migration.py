@@ -100,7 +100,8 @@ def sqlite_engine():
             )
             """
         ))
-    return engine
+    yield engine
+    engine.dispose()
 
 
 def _seed_plans(conn) -> None:

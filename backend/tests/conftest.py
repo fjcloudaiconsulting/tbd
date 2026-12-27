@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sys
+import threading
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,22 @@ from opentelemetry.sdk.trace import SpanProcessor  # noqa: E402
 from app import tracing as _tracing  # noqa: E402
 
 _tracing.configure("tbd-api")
+
+# logs.configure() (importing app.main runs it) sends errors nobody can catch to the app log. In a test
+# run pytest must keep them: it fails the test that left a connection open or let a thread crash.
+from app import logs as _logs  # noqa: E402
+
+_real_logs_configure = _logs.configure
+
+
+@functools.wraps(_real_logs_configure)
+def _configure_logs_keep_pytest_hooks() -> None:
+    hooks = sys.unraisablehook, threading.excepthook
+    _real_logs_configure()
+    sys.unraisablehook, threading.excepthook = hooks
+
+
+_logs.configure = _configure_logs_keep_pytest_hooks
 
 
 class _SpanRecorder(SpanProcessor):
@@ -383,14 +400,21 @@ def _state_engine(tmp_path_factory):
     """STATE_DB_TEST_URL=mysql+aiomysql://... runs every test on that MySQL
     instead (single process, ``-p no:xdist``; a disposable database)."""
     from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
 
     from app import rate_limit_db, state_db
+    from app.config import settings
+    from app.database import async_session
     from app.models import Base
 
     url = os.environ.get("STATE_DB_TEST_URL")
     if url:
         eng = rate_limit_db._build_engine(url)
         assert eng.dialect.name == "mysql", "STATE_DB_TEST_URL must be a MySQL URL"
+        # The app's own sessions (audit rows) reach this MySQL too. A pooled connection outlives the event
+        # loop of the test that opened it, and then nothing can close it: use one connection per session.
+        async_session.configure(bind=create_async_engine(settings.database_url, poolclass=NullPool))
     else:
         eng = rate_limit_db._build_engine(f"sqlite:///{tmp_path_factory.mktemp('state')}/state.db")
 

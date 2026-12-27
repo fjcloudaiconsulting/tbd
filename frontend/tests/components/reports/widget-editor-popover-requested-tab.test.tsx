@@ -9,7 +9,7 @@
  *  - honor-request effect keyed on [requestedTab] ONLY → honors a chip
  *    click, including a SECOND click on the already-selected widget.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, renderWithSWR, screen } from "../../utils/render-with-swr";
 
 import WidgetEditorPopover from "@/components/reports/WidgetEditorPopover";
 import type { TabKey } from "@/components/reports/WidgetEditorPopover";
@@ -69,8 +69,8 @@ function selected(tab: string): boolean {
 }
 
 describe("WidgetEditorPopover — requestedTab deep-link", () => {
-  it("opens on the Filters tab when requestedTab='filters'", () => {
-    render(
+  it("opens on the Filters tab when requestedTab='filters'", async () => {
+    const { settled } = renderWithSWR(
       <WidgetEditorPopover
         widget={bar()}
         canvasFilters={{}}
@@ -82,10 +82,11 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
       />,
     );
     expect(selected("Filters")).toBe(true);
+    await settled();
   });
 
-  it("defaults to Data when no requestedTab is passed", () => {
-    render(
+  it("defaults to Data when no requestedTab is passed", async () => {
+    const { settled } = renderWithSWR(
       <WidgetEditorPopover
         widget={bar()}
         canvasFilters={{}}
@@ -95,10 +96,11 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
       />,
     );
     expect(selected("Data")).toBe(true);
+    await settled();
   });
 
-  it("lands on Filters when a fresh widget id is passed with requestedTab", () => {
-    const { rerender } = render(
+  it("lands on Filters when a fresh widget id is passed with requestedTab", async () => {
+    const { rerender, settled } = renderWithSWR(
       <WidgetEditorPopover
         widget={bar("w_a")}
         canvasFilters={{}}
@@ -120,9 +122,10 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
       />,
     );
     expect(selected("Filters")).toBe(true);
+    await settled();
   });
 
-  it("re-opens Filters on a SECOND chip click on the same widget", () => {
+  it("re-opens Filters on a SECOND chip click on the same widget", async () => {
     // Model the page's consume-and-clear: onTabConsumed clears the prop.
     let requestedTab: TabKey | null = "filters";
     const onTabConsumed = vi.fn(() => {
@@ -139,7 +142,7 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
         onClose={() => {}}
       />
     );
-    const { rerender } = render(renderPopover());
+    const { rerender, settled } = renderWithSWR(renderPopover());
     // First chip click consumed → Filters, then prop cleared to null.
     expect(selected("Filters")).toBe(true);
     rerender(renderPopover());
@@ -153,10 +156,11 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
     requestedTab = "filters";
     rerender(renderPopover());
     expect(selected("Filters")).toBe(true);
+    await settled();
   });
 
-  it("does NOT clobber the tab back to Data when requestedTab clears (filters → null)", () => {
-    const { rerender } = render(
+  it("does NOT clobber the tab back to Data when requestedTab clears (filters → null)", async () => {
+    const { rerender, settled } = renderWithSWR(
       <WidgetEditorPopover
         widget={bar("w_stable")}
         canvasFilters={{}}
@@ -183,10 +187,11 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
     // Must STILL be on Filters — the reset effect is keyed on widget.id
     // only, so a requestedTab clear never re-fires it.
     expect(selected("Filters")).toBe(true);
+    await settled();
   });
 
-  it("resets a fresh widget to Data even after a prior Filters request", () => {
-    const { rerender } = render(
+  it("resets a fresh widget to Data even after a prior Filters request", async () => {
+    const { rerender, settled } = renderWithSWR(
       <WidgetEditorPopover
         widget={bar("w_one")}
         canvasFilters={{}}
@@ -209,5 +214,6 @@ describe("WidgetEditorPopover — requestedTab deep-link", () => {
       />,
     );
     expect(selected("Data")).toBe(true);
+    await settled();
   });
 });

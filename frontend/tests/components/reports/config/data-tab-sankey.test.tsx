@@ -48,11 +48,11 @@ function makeSankey(overrides: Partial<SankeyWidget["config"]> = {}): SankeyWidg
 }
 
 describe("DataTab — Sankey knobs", () => {
-  it("(a) changing spending_granularity to 'category_master' calls onUpdate with that value", () => {
+  it("(a) changing spending_granularity to 'category_master' calls onUpdate with that value", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey()} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.click(screen.getByLabelText("Master category"));
 
@@ -61,14 +61,14 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.spending_granularity).toBe("category_master");
   });
 
-  it("(a) changing spending_granularity back to 'category' calls onUpdate with 'category'", () => {
+  it("(a) changing spending_granularity back to 'category' calls onUpdate with 'category'", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab
         widget={makeSankey({ spending_granularity: "category_master" })}
         onUpdate={(w) => updates.push(w)}
       />,
-    );
+    ).settled();
 
     fireEvent.click(screen.getByLabelText("Category"));
 
@@ -77,11 +77,11 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.spending_granularity).toBe("category");
   });
 
-  it("(b) entering a valid top_n value (5) writes config.top_n === 5", () => {
+  it("(b) entering a valid top_n value (5) writes config.top_n === 5", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey()} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.change(screen.getByLabelText("Top N categories"), {
       target: { value: "5" },
@@ -92,11 +92,11 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.top_n).toBe(5);
   });
 
-  it("(c) entering '-3' (< 2) clamps to undefined", () => {
+  it("(c) entering '-3' (< 2) clamps to undefined", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey()} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.change(screen.getByLabelText("Top N categories"), {
       target: { value: "-3" },
@@ -107,11 +107,11 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.top_n).toBeUndefined();
   });
 
-  it("(c) entering '1' (< 2) clamps to undefined", () => {
+  it("(c) entering '1' (< 2) clamps to undefined", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey()} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.change(screen.getByLabelText("Top N categories"), {
       target: { value: "1" },
@@ -122,11 +122,11 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.top_n).toBeUndefined();
   });
 
-  it("(d) clearing the input (empty string) writes config.top_n === undefined", () => {
+  it("(d) clearing the input (empty string) writes config.top_n === undefined", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey({ top_n: 10 })} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.change(screen.getByLabelText("Top N categories"), {
       target: { value: "" },
@@ -137,11 +137,11 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.top_n).toBeUndefined();
   });
 
-  it("(e) entering a value above 50 clamps to 50", () => {
+  it("(e) entering a value above 50 clamps to 50", async () => {
     const updates: Widget[] = [];
-    renderWithSWR(
+    await renderWithSWR(
       <DataTab widget={makeSankey()} onUpdate={(w) => updates.push(w)} />,
-    );
+    ).settled();
 
     fireEvent.change(screen.getByLabelText("Top N categories"), {
       target: { value: "99" },
@@ -152,13 +152,13 @@ describe("DataTab — Sankey knobs", () => {
     expect(next.config.top_n).toBe(50);
   });
 
-  it("hides the data-source picker for sankey (fixed to transactions)", () => {
-    renderWithSWR(<DataTab widget={makeSankey()} onUpdate={() => {}} />);
+  it("hides the data-source picker for sankey (fixed to transactions)", async () => {
+    await renderWithSWR(<DataTab widget={makeSankey()} onUpdate={() => {}} />).settled();
     expect(screen.queryByLabelText("Data source")).not.toBeInTheDocument();
   });
 
-  it("hides the primary dimension picker for sankey (fixed schema)", () => {
-    renderWithSWR(<DataTab widget={makeSankey()} onUpdate={() => {}} />);
+  it("hides the primary dimension picker for sankey (fixed schema)", async () => {
+    await renderWithSWR(<DataTab widget={makeSankey()} onUpdate={() => {}} />).settled();
     expect(screen.queryByLabelText("Primary dimension")).not.toBeInTheDocument();
   });
 });

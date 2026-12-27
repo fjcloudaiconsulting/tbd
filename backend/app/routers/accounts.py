@@ -957,14 +957,14 @@ async def adjust_balance(
         raw_body = await request.json()
     except Exception:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid JSON body",
         )
     try:
         body = BalanceAdjustmentRequest.model_validate(raw_body)
     except PydanticValidationError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=e.errors(),
         )
 

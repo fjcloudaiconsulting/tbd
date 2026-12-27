@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from app import rate_limit_db
+from app._time import utcnow_naive
 from app.agent.registry import ToolError, invoke
 from app.config import settings as app_settings
 from app.database import get_db
@@ -87,7 +88,7 @@ async def _world(f, *, override=True, patterns=("reports.query", "reports.sankey
         await s.flush()
         tokens = [ApiToken(token_hash=secrets.token_hex(32), token_prefix=f"pat_{n}", name=f"t{n}",
                            scope="agent:read", created_by_user_id=users[0].id, created_by_email="a@x.example",
-                           expires_at=datetime.utcnow() + timedelta(days=30)) for n in (1, 2)]
+                           expires_at=utcnow_naive() + timedelta(days=30)) for n in (1, 2)]
         s.add_all(tokens)
         await s.commit()
         return {"alice": users[0], "bob": users[1], "t1": tokens[0].id, "t2": tokens[1].id, "org": org.id}

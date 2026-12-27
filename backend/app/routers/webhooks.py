@@ -187,7 +187,7 @@ async def mailgun_webhook(request: Request) -> Response:
                     },
                 )
                 return Response(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE
                 )
         except ValueError:
             pass
@@ -197,7 +197,7 @@ async def mailgun_webhook(request: Request) -> Response:
     raw = await read_capped_body(request, _MAX_BODY_BYTES)
     if raw is None:
         logger.info("webhook.mailgun.oversized")
-        return Response(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+        return Response(status_code=status.HTTP_413_CONTENT_TOO_LARGE)
 
     # 3. JSON parse → 400 on failure.
     try:

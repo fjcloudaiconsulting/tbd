@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app._time import utcnow_naive
 from app.models import ApiToken, Base
 from app.models.user import Organization, Role, User
 
@@ -71,7 +72,7 @@ async def test_create_api_token(session_factory, seed_superadmin):
             scope="write",
             created_by_user_id=seed_superadmin.id,
             created_by_email=seed_superadmin.email,
-            expires_at=dt.datetime.utcnow() + dt.timedelta(days=30),
+            expires_at=utcnow_naive() + dt.timedelta(days=30),
         )
         db.add(tok)
         await db.commit()
@@ -95,7 +96,7 @@ async def test_token_hash_unique(session_factory, seed_superadmin):
             scope="read",
             created_by_user_id=seed_superadmin.id,
             created_by_email=seed_superadmin.email,
-            expires_at=dt.datetime.utcnow() + dt.timedelta(days=30),
+            expires_at=utcnow_naive() + dt.timedelta(days=30),
         )
         db.add(ApiToken(**common))
         await db.commit()
@@ -115,7 +116,7 @@ async def test_created_by_user_set_null_on_user_delete(session_factory, seed_sup
             scope="read",
             created_by_user_id=seed_superadmin.id,
             created_by_email=seed_superadmin.email,
-            expires_at=dt.datetime.utcnow() + dt.timedelta(days=30),
+            expires_at=utcnow_naive() + dt.timedelta(days=30),
         )
         db.add(tok)
         await db.commit()

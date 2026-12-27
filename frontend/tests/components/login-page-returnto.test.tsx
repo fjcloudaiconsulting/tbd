@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import LoginPageBody from "@/components/auth/LoginPageBody";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -58,7 +58,10 @@ describe("LoginPageBody — returnTo honoring", () => {
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "S3cret-Pass!" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    // The form leaves its submitting state after it navigates; act() waits for that too.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    });
   }
 
   it("navigates to a safe returnTo after a successful login", async () => {

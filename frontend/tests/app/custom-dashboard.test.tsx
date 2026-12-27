@@ -478,7 +478,9 @@ describe("DashboardPage — feature flag", () => {
     it("shows a loading spinner before getDashboard resolves", async () => {
       // Never resolve getDashboard — keeps the loading state indefinitely.
       vi.mocked(dashboardApi.getDashboard).mockReturnValue(new Promise(() => {}));
-      renderWithSWR(<DashboardPage />);
+      const { settled } = renderWithSWR(<DashboardPage />);
+      expect(screen.getByTestId("custom-dashboard-loading")).toBeInTheDocument();
+      await settled();
       expect(screen.getByTestId("custom-dashboard-loading")).toBeInTheDocument();
     });
 

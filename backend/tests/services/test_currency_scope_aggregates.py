@@ -783,6 +783,7 @@ def test_f6_the_backfill_leaves_legacy_multi_currency_orgs_null():
         rows = dict(conn.execute(sa.text(
             "SELECT id, primary_currency FROM organizations ORDER BY id"
         )).all())
+    engine.dispose()
 
     assert rows[1] is None, "legacy multi-currency org was given a currency"
     assert rows[2] is None, "zero-account org was given a currency"

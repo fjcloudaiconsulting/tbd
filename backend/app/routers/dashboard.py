@@ -215,7 +215,7 @@ async def update_dashboard(
     for k in nullable_columns:
         if k in patch and patch[k] is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{k} may not be null",
             )
 

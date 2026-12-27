@@ -12,6 +12,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 
+from app._time import utcnow_naive
 from app.auth.pat import require_interactive_session
 from app.database import get_db
 from app.deps import get_current_user
@@ -96,7 +97,7 @@ async def test_status_map(factory, w, client):
     async with factory() as db:
         import datetime
         await db.execute(update(AgentPendingAction).where(AgentPendingAction.id == out["action_id"])
-                         .values(expires_at=datetime.datetime.utcnow() - datetime.timedelta(seconds=1)))
+                         .values(expires_at=utcnow_naive() - datetime.timedelta(seconds=1)))
         await db.commit()
     r = await client.post(f"/api/v1/agent/actions/{out['action_id']}/confirm")
     assert (r.status_code, r.json()["detail"]["code"]) == (410, "action_expired")

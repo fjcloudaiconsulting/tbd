@@ -48,8 +48,8 @@ class PlanCreate(BaseModel):
     is_custom: bool = False
     sort_order: int = 0
     # BE-01: bounded like ``plans.price_*`` (Numeric(10, 2)); see schemas.common.Money.
-    price_monthly: Decimal = Field(ge=0, default=0, max_digits=10, decimal_places=2)
-    price_yearly: Decimal = Field(ge=0, default=0, max_digits=10, decimal_places=2)
+    price_monthly: Decimal = Field(ge=0, default=Decimal("0"), max_digits=10, decimal_places=2)
+    price_yearly: Decimal = Field(ge=0, default=Decimal("0"), max_digits=10, decimal_places=2)
     max_users: int | None = Field(default=None, ge=1)
     retention_days: int | None = Field(default=None, ge=1)
     features: dict[str, StrictBool] = Field(default_factory=dict)

@@ -110,7 +110,7 @@ async def update_profile(
             or not _USERNAME_RE.match(body.username)
         ):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     f"Username must be {USERNAME_MIN_LENGTH}-{USERNAME_MAX_LENGTH} "
                     "characters: letters, digits, dot, underscore, or hyphen only."
@@ -139,7 +139,7 @@ async def update_profile(
     # account already stored under a non-ASCII address can still send it.
     if email_changing and not is_ascii_email(new_email_norm):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=NON_ASCII_EMAIL_DETAIL,
         )
     # Submitting your CURRENT address while a claim is live cancels the

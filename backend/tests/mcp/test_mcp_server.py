@@ -94,7 +94,7 @@ async def w(factory):
         budget = Budget(org_id=org.id, category_id=cat.id, amount=Decimal("100.00"),
                         period_start=P_START)
         # Created a minute ago: the cutoff check is ``created_at <= cutoff``.
-        made = datetime.datetime.utcnow().replace(microsecond=0) - datetime.timedelta(minutes=1)
+        made = utcnow_naive().replace(microsecond=0) - datetime.timedelta(minutes=1)
         exp = made + datetime.timedelta(days=30)
         toks = {}
         for name, scope, revoked in [

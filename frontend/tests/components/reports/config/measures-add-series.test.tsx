@@ -144,8 +144,8 @@ describe("R7 — '+ Add series' seeds the next unused catalog pair", () => {
     ).toBeInTheDocument();
   });
 
-  it("R7.3: the button is disabled while the source catalog has not resolved", () => {
-    renderWithSWR(
+  it("R7.3: the button is disabled while the source catalog has not resolved", async () => {
+    const { settled } = renderWithSWR(
       <DataTab
         widget={makeLine("transactions", [
           { measure: { agg: "sum", field: "amount" } },
@@ -158,6 +158,7 @@ describe("R7 — '+ Add series' seeds the next unused catalog pair", () => {
     expect(screen.getByTestId("measure-add")).toBeDisabled();
     // …and no exhausted reason either: unknown is not the same as exhausted.
     expect(screen.queryByTestId("measure-add-exhausted-help")).toBeNull();
+    await settled();
   });
 
   it("R7: the add button carries a visible focus state (docs/design/DESIGN.md Pressable-Surfaces Rule)", async () => {

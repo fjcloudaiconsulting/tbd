@@ -50,6 +50,7 @@ def conn():
         ):
             c.execute(text(ddl))
         yield c
+    engine.dispose()
 
 
 def _plan(c, pid, limits):

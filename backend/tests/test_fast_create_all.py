@@ -27,3 +27,5 @@ def test_fast_create_all_matches_real_create_all() -> None:
 
     assert _schema(fast) == _schema(real)
     assert _schema(fast)  # the fast path really built something
+    fast.dispose()
+    real.dispose()

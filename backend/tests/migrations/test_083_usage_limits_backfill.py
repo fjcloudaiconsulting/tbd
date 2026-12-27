@@ -32,6 +32,7 @@ def conn():
     with engine.connect() as c:
         c.execute(text("CREATE TABLE plans (id INTEGER PRIMARY KEY, usage_limits JSON)"))
         yield c
+    engine.dispose()
 
 
 def test_the_literal_equals_todays_catalog_default():

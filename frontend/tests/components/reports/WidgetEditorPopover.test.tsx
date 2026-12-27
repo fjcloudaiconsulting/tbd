@@ -1,7 +1,7 @@
 /**
  * WidgetEditorPopover — the floating-ui shell with a 3-tab frame.
- * Component-level mounts here are synchronous (anchorEl passed directly),
- * so no waitFor is needed. ResizeObserver is polyfilled globally in
+ * Component-level mounts here are synchronous (anchorEl passed directly);
+ * `settled()` only waits for the requests the tabs send. ResizeObserver is polyfilled globally in
  * vitest.setup.ts.
  */
 import { mockReportSources } from "../../utils/mock-report-sources";
@@ -165,23 +165,23 @@ function renderPopover(widget: Widget, props: Partial<{ onUpdate: (w: Widget) =>
 }
 
 describe("WidgetEditorPopover", () => {
-  it("renders the dialog with the right role and aria-label", () => {
-    renderPopover(makeBar());
+  it("renders the dialog with the right role and aria-label", async () => {
+    await renderPopover(makeBar()).settled();
     const dialog = screen.getByTestId("widget-editor-popover");
     expect(dialog).toHaveAttribute("role", "dialog");
     expect(dialog).toHaveAttribute("aria-label", "Widget settings");
   });
 
-  it("defaults to the Data tab", () => {
-    renderPopover(makeBar());
+  it("defaults to the Data tab", async () => {
+    await renderPopover(makeBar()).settled();
     expect(screen.getByLabelText("Data source")).toBeInTheDocument();
     expect(screen.getByLabelText("Measure")).toBeInTheDocument();
     // Style/Filters panels not visible: no title input, no Filters block.
     expect(screen.queryByLabelText("Widget title")).not.toBeInTheDocument();
   });
 
-  it("exposes three tabs with the active one selected", () => {
-    renderPopover(makeBar());
+  it("exposes three tabs with the active one selected", async () => {
+    await renderPopover(makeBar()).settled();
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(3);
     expect(screen.getByRole("tab", { name: /data/i })).toHaveAttribute(
@@ -190,8 +190,8 @@ describe("WidgetEditorPopover", () => {
     );
   });
 
-  it("clicking Style shows the title input; clicking Filters shows FilterEditor", () => {
-    renderPopover(makeBar());
+  it("clicking Style shows the title input; clicking Filters shows FilterEditor", async () => {
+    const { settled } = renderPopover(makeBar());
     fireEvent.click(screen.getByRole("tab", { name: /style/i }));
     expect(screen.getByLabelText("Widget title")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /style/i })).toHaveAttribute(
@@ -200,6 +200,7 @@ describe("WidgetEditorPopover", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: /filters/i }));
     expect(screen.getByText("Filters (this widget)")).toBeInTheDocument();
+    await settled();
   });
 
   it("kpi: no dimensions on Data, compare checkbox on Style", () => {
@@ -235,8 +236,8 @@ describe("WidgetEditorPopover", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("line: MeasuresEditor add/remove; no secondary", () => {
-    renderPopover(makeLine());
+  it("line: MeasuresEditor add/remove; no secondary", async () => {
+    await renderPopover(makeLine()).settled();
     expect(screen.getByTestId("measure-add")).toBeInTheDocument();
     expect(screen.queryByLabelText("Secondary dimension")).not.toBeInTheDocument();
   });
@@ -247,28 +248,28 @@ describe("WidgetEditorPopover", () => {
     expect(screen.getByLabelText("Stack multiple series")).toBeInTheDocument();
   });
 
-  it("table: secondary dimension present", () => {
-    renderPopover(makeTable());
+  it("table: secondary dimension present", async () => {
+    await renderPopover(makeTable()).settled();
     expect(screen.getByLabelText("Secondary dimension")).toBeInTheDocument();
   });
 
-  it("Escape closes the popover", () => {
+  it("Escape closes the popover", async () => {
     const onClose = vi.fn();
-    renderPopover(makeBar(), { onClose });
+    await renderPopover(makeBar(), { onClose }).settled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("outside pointerdown closes the popover", () => {
+  it("outside pointerdown closes the popover", async () => {
     const onClose = vi.fn();
-    renderPopover(makeBar(), { onClose });
+    await renderPopover(makeBar(), { onClose }).settled();
     fireEvent.pointerDown(document.body);
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("the Close button calls onClose", () => {
+  it("the Close button calls onClose", async () => {
     const onClose = vi.fn();
-    renderPopover(makeBar(), { onClose });
+    await renderPopover(makeBar(), { onClose }).settled();
     fireEvent.click(screen.getByRole("button", { name: /close/i }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -286,11 +287,11 @@ describe("WidgetEditorPopover", () => {
     expect(screen.queryByTestId("widget-editor-popover")).not.toBeInTheDocument();
   });
 
-  it("closes when the anchor detaches (staleness guard)", () => {
+  it("closes when the anchor detaches (staleness guard)", async () => {
     const onClose = vi.fn();
     const detached = document.createElement("div");
     // Intentionally NOT appended to the document → not connected.
-    renderWithSWR(
+    await renderWithSWR(
       <WidgetEditorPopover
         widget={makeBar()}
         canvasFilters={{}}
@@ -298,12 +299,12 @@ describe("WidgetEditorPopover", () => {
         onUpdate={() => {}}
         onClose={onClose}
       />,
-    );
+    ).settled();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("resets to the Data tab when the selected widget changes", () => {
-    const { rerender } = renderPopover(makeBar());
+  it("resets to the Data tab when the selected widget changes", async () => {
+    const { rerender, settled } = renderPopover(makeBar());
     fireEvent.click(screen.getByRole("tab", { name: /style/i }));
     expect(screen.getByLabelText("Widget title")).toBeInTheDocument();
 
@@ -323,10 +324,11 @@ describe("WidgetEditorPopover", () => {
       "aria-selected",
       "true",
     );
+    await settled();
   });
 
-  it("ArrowRight moves the tab selection (roving)", () => {
-    renderPopover(makeBar());
+  it("ArrowRight moves the tab selection (roving)", async () => {
+    const { settled } = renderPopover(makeBar());
     const dataTab = screen.getByRole("tab", { name: /data/i });
     dataTab.focus();
     fireEvent.keyDown(dataTab, { key: "ArrowRight" });
@@ -339,6 +341,7 @@ describe("WidgetEditorPopover", () => {
       "0",
     );
     expect(dataTab).toHaveAttribute("tabindex", "-1");
+    await settled();
   });
 
   it("title edit on the Style tab fires onUpdate with the new title", () => {

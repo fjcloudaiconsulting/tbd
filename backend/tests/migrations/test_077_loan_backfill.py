@@ -49,6 +49,7 @@ def conn():
             )
         )
         yield c
+    engine.dispose()
 
 
 def _loan_types(conn, org_id):
