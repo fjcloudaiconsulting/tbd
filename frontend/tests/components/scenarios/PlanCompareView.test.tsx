@@ -4,7 +4,9 @@
  *
  * Checks:
  * - One row per plan, named in text (never colour alone).
- * - End of horizon and its difference from the last Actual point.
+ * - End of horizon and its change from that plan's own path: each
+ *   plan's ``actual`` differs (goal accounts are out of its free
+ *   pool), so there is no shared Actual line to compare against.
  * - The yearly consequence is the panel's ``yearAhead``: the total
  *   under_over over the next 12 full months (months[0], the partial
  *   current month, is left out), stated as a monthly and a yearly
@@ -16,6 +18,8 @@ import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import {
+  compareRows,
+  compareTickLabel,
   PlanCompareView,
   type PlanComparisonResponse,
 } from "@/components/scenarios/PlanCompareView";
@@ -34,7 +38,11 @@ vi.mock("recharts", () => ({
   YAxis: () => null,
   Tooltip: () => null,
   Legend: () => null,
-  Line: () => null,
+  // Each Line renders a marker so tests can see which lines exist
+  // (e.g. that no shared "Actual" line is drawn).
+  Line: ({ dataKey, name }: { dataKey?: string; name?: string }) => (
+    <div data-testid={`recharts-line-${dataKey}`} data-line-name={name} />
+  ),
 }));
 
 const ACTUAL: [string, string][] = [
@@ -102,8 +110,68 @@ describe("PlanCompareView", () => {
     expect(row).toBeInTheDocument();
     expect(screen.getByTestId("plan-compare-view-row-2")).toBeInTheDocument();
     expect(within(row).getByText("House fund")).toBeInTheDocument();
-    // with_plans ends at 4000.00, actual at 4100.00 -> -100.00.
+    // with_plans ends at 4000.00, this plan's own actual at 4100.00 -> -100.00.
     expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
+  });
+
+  it("states each plan's change from its own path and draws no shared Actual line", () => {
+    render(
+      <PlanCompareView
+        results={[
+          makeResult(1, {
+            actual: [
+              ["2026-06-30", "4000.00"],
+              ["2026-07-31", "4100.00"],
+            ],
+            with_plans: [
+              ["2026-06-30", "3900.00"],
+              ["2026-07-31", "4000.00"],
+            ],
+          }),
+          makeResult(2, {
+            // Its own path ends elsewhere (1050, not 4100): the old
+            // shared-actual code would read -€3,050.00 here.
+            actual: [
+              ["2026-06-30", "1000.00"],
+              ["2026-07-31", "1050.00"],
+            ],
+            with_plans: [
+              ["2026-06-30", "1000.00"],
+              ["2026-07-31", "1050.00"],
+            ],
+          }),
+        ]}
+        plans={PLANS}
+      />,
+    );
+    expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
+    expect(screen.getByTestId("plan-compare-view-diff-2").textContent).toBe("no change");
+    expect(screen.queryByTestId("recharts-line-actual")).toBeNull();
+    expect(screen.getByTestId("recharts-line-plan_1")).toBeInTheDocument();
+    expect(screen.getByTestId("recharts-line-plan_2")).toBeInTheDocument();
+  });
+
+  it("builds one chart row per date with every plan's value on a daily series", () => {
+    const daily = (n: number, base: number): [string, string][] =>
+      Array.from({ length: n }, (_, i) => {
+        const d = new Date(Date.UTC(2026, 5, 15 + i));
+        return [d.toISOString().slice(0, 10), String(base + i)];
+      });
+    const rows = compareRows([
+      makeResult(1, { with_plans: daily(730, 1000) }),
+      makeResult(2, { with_plans: daily(730, 2000) }),
+    ]);
+    expect(rows).toHaveLength(730);
+    expect(rows[0].t).toBe(Date.parse("2026-06-15T00:00:00Z"));
+    for (let i = 0; i < rows.length; i++) {
+      expect(rows[i].plan_1).toBe(1000 + i);
+      expect(rows[i].plan_2).toBe(2000 + i);
+      if (i > 0) expect(rows[i].t).toBeGreaterThan(rows[i - 1].t);
+    }
+  });
+
+  it("labels a mid-month daily tick as Mon YYYY", () => {
+    expect(compareTickLabel(Date.parse("2026-08-17T00:00:00Z"))).toBe("Aug 2026");
   });
 
   it("states money left over as about-X a month and Y over the next year", () => {
@@ -214,7 +282,7 @@ describe("PlanCompareView", () => {
     expect(within(card).getByText("House fund")).toBeInTheDocument();
     expect(card.textContent).toContain("End of horizon:");
     expect(card.textContent).toContain("€4,000.00");
-    expect(card.textContent).toContain("vs actual");
+    expect(card.textContent).toContain("change from today");
     expect(card.textContent).toContain("-€100.00");
     expect(card.textContent).toContain(
       "About €400.00 a month left over, €400.00 over the next year",

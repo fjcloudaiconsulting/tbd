@@ -11,7 +11,7 @@
  * - A 404 from the endpoint shows the feature-unavailable state.
  */
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import ComparePlansPage from "@/app/plans/compare/page";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -214,6 +214,32 @@ describe("/plans/compare page", () => {
     expect(apiFetchMock).toHaveBeenCalledWith(COMPARE_URL([1, 2]));
     expect(screen.getByTestId("plan-compare-view-row-1")).toBeInTheDocument();
     expect(screen.getByTestId("plan-compare-view-row-2")).toBeInTheDocument();
+  });
+
+  it("ignores a compare response that lands after the selection changed", async () => {
+    setUser();
+    let resolveCompare!: (v: unknown) => void;
+    const comparePromise = new Promise((r) => {
+      resolveCompare = r;
+    });
+    apiFetchMock.mockImplementation(((url: string) => {
+      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
+      if (url === COMPARE_URL([1, 2])) return comparePromise;
+      return Promise.resolve(undefined);
+    }) as never);
+
+    render(<ComparePlansPage />);
+    await screen.findByTestId("compare-plan-checkbox-1");
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    fireEvent.click(screen.getByTestId("compare-run"));
+    // Untick before the response arrives: the stale result must be dropped.
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await act(async () => {
+      resolveCompare([makeComparison(1), makeComparison(2)]);
+      await comparePromise;
+    });
+    expect(screen.queryByTestId("compare-results")).toBeNull();
   });
 
   it("shows the empty state linking to /plans when fewer than two plans exist", async () => {

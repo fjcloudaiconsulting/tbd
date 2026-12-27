@@ -5,17 +5,18 @@
  * plans, each projected alone over the same books by
  * GET /api/v1/scenarios/projection/compare.
  *
- * - One chart, shared Y-axis. ``actual`` is identical across the
- *   responses (every plan is projected over the same books), so it is
- *   drawn once, neutral and dashed; each plan adds one "With <name>"
- *   line. Colour is never the only distinguisher: each line also has
- *   its own dash pattern, and the legend and table carry the names.
+ * - One chart, shared Y-axis, one "With <name>" line per plan. Each
+ *   plan is projected on its own — its goal accounts are out of its
+ *   free pool — so ``actual`` differs per plan and there is no single
+ *   Actual line to draw. Colour is never the only distinguisher: each
+ *   line also has its own dash pattern, and the legend and table
+ *   carry the names.
  * - The summary table states the yearly consequence exactly as the
  *   projection panel does (``yearAhead`` on PlanProjection): the total
  *   ``under_over`` over the next 12 full months, as about-X a month
  *   and Y over the next year, plus the months that still fall short.
  *   The end-of-horizon column is the last ``with_plans`` point against
- *   the last ``actual`` point.
+ *   the last point of that plan's own ``actual``.
  * - Read-only: "Open" goes back to the plan on /plans.
  */
 
@@ -43,39 +44,49 @@ export interface PlanComparisonResponse {
 }
 
 // One dash pattern per plan slot, so the lines read differently without
-// relying on hue (WCAG 2.2: no information by colour alone). The Actual
-// line keeps its own neutral dash.
-const ACTUAL_DASH = "4 3";
+// relying on hue (WCAG 2.2: no information by colour alone).
 const PLAN_DASHES = [undefined, "8 3", "1 3"] as const;
-
-function seriesAt(series: [string, string][], month: string): number | undefined {
-  const point = series.find(([m]) => m === month);
-  return point ? Number(point[1]) : undefined;
-}
 
 function lastValue(series: [string, string][]): number | undefined {
   const last = series[series.length - 1];
   return last ? Number(last[1]) : undefined;
 }
 
-// Series keys are full ISO dates ("2026-06-30"); format them as
-// "Mon 'YY" — or year-only once the horizon passes 36 months, matching
-// the other scenario charts.
-function tickFormatter(monthsTotal: number) {
-  return (label: string) => {
-    const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(label);
-    if (!match) return label;
-    const [, yyyy, mm] = match;
-    if (monthsTotal > 36) {
-      if (mm === "01") return yyyy;
-      return "";
+const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Tick label for the time axis, same as the projection panel's. */
+export function compareTickLabel(t: number): string {
+  return formatMonthYear(isoOf(t));
+}
+
+/**
+ * Chart rows, one per date, keyed by ``t`` (ms since epoch, UTC) so the
+ * X-axis can run on a real time scale — the series arrive daily (~700
+ * points over 24 months), so a category axis labels nothing. One Map
+ * per plan: a linear scan per date would be quadratic on this volume.
+ */
+export function compareRows(
+  results: PlanComparisonResponse[],
+): Record<string, number>[] {
+  const byPlan = results.map((r) => ({
+    id: r.plan_id,
+    values: new Map(
+      r.projection.with_plans.map(([d, v]) => [d, Number(v)] as const),
+    ),
+  }));
+  const dates = new Set<string>();
+  for (const p of byPlan) {
+    for (const d of p.values.keys()) dates.add(d);
+  }
+  return [...dates].sort().map((d) => {
+    const row: Record<string, number> = { t: time(d) };
+    for (const p of byPlan) {
+      const v = p.values.get(d);
+      if (v !== undefined) row[`plan_${p.id}`] = v;
     }
-    const monthShort = new Date(Number(yyyy), Number(mm) - 1, 1).toLocaleString(
-      undefined,
-      { month: "short" },
-    );
-    return `${monthShort} '${yyyy.slice(2)}`;
-  };
+    return row;
+  });
 }
 
 export function PlanCompareView({
@@ -96,37 +107,14 @@ export function PlanCompareView({
     return (id: number) => map.get(id) ?? `plan ${id}`;
   }, [plans]);
 
-  const months = useMemo(() => {
-    const seen = new Set<string>();
-    for (const r of results) {
-      for (const [m] of r.projection.actual) seen.add(m);
-      for (const [m] of r.projection.with_plans) seen.add(m);
-    }
-    return Array.from(seen).sort();
-  }, [results]);
-
-  const rows = useMemo(() => {
-    const first = results[0];
-    return months.map((month) => {
-      const row: Record<string, number | string> = { month };
-      if (first) {
-        const v = seriesAt(first.projection.actual, month);
-        if (v !== undefined) row.actual = v;
-      }
-      for (const r of results) {
-        const v = seriesAt(r.projection.with_plans, month);
-        if (v !== undefined) row[`plan_${r.plan_id}`] = v;
-      }
-      return row;
-    });
-  }, [months, results]);
+  const rows = useMemo(() => compareRows(results), [results]);
 
   const yDomain = useMemo<[number, number]>(() => {
     let min = 0;
     let max = 0;
     for (const row of rows) {
       for (const [key, value] of Object.entries(row)) {
-        if (key === "month" || typeof value !== "number") continue;
+        if (key === "t" || typeof value !== "number") continue;
         if (value < min) min = value;
         if (value > max) max = value;
       }
@@ -136,7 +124,6 @@ export function PlanCompareView({
   }, [rows]);
 
   const currency = results[0]?.projection.currency ?? plans[0]?.currency ?? "EUR";
-  const actualEnd = lastValue(results[0]?.projection.actual ?? []);
 
   // One row of derived figures per plan, shared by the table (sm up)
   // and the stacked blocks (below sm).
@@ -144,9 +131,10 @@ export function PlanCompareView({
     () =>
       results.map((r, index) => {
         const end = lastValue(r.projection.with_plans);
+        const ownActualEnd = lastValue(r.projection.actual);
         const diff =
-          end !== undefined && actualEnd !== undefined
-            ? end - actualEnd
+          end !== undefined && ownActualEnd !== undefined
+            ? end - ownActualEnd
             : undefined;
         // The same consequence the projection panel states: the total
         // over the next 12 full months (months[0] is the partial
@@ -169,7 +157,9 @@ export function PlanCompareView({
           end,
           diffText:
             diff !== undefined
-              ? `${diff >= 0 ? "+" : ""}${formatMoney(diff, currency)}`
+              ? Math.round(diff * 100) === 0
+                ? "no change"
+                : `${diff > 0 ? "+" : ""}${formatMoney(diff, currency)}`
               : "—",
           cents,
           monthly,
@@ -182,7 +172,7 @@ export function PlanCompareView({
     // `hidden` is read inside formatMoney; listing it repaints the memoised
     // figures, same as useMoney does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [results, actualEnd, currency, nameOf, hidden],
+    [results, currency, nameOf, hidden],
   );
 
   if (results.length === 0) {
@@ -199,17 +189,19 @@ export function PlanCompareView({
         className="mb-4 h-80 w-full"
         data-testid={`${testId}-chart`}
         role="img"
-        aria-label="Projected balances: your actual books against each selected plan"
+        aria-label="Projected balance of each selected plan, compared side by side"
       >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 16, right: 16, left: 0, bottom: 0 }}>
             <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" />
             <XAxis
-              dataKey="month"
+              dataKey="t"
+              type="number"
+              scale="time"
+              domain={["dataMin", "dataMax"]}
               tick={{ fill: chartColor.axisTick, fontSize: 11 }}
-              tickFormatter={tickFormatter(months.length)}
-              interval="preserveStartEnd"
-              minTickGap={20}
+              tickFormatter={compareTickLabel}
+              minTickGap={32}
             />
             <YAxis
               domain={yDomain}
@@ -225,22 +217,22 @@ export function PlanCompareView({
                 border: "1px solid var(--color-border)",
                 fontSize: 12,
               }}
+              labelFormatter={(label) =>
+                typeof label === "number"
+                  ? new Date(label).toLocaleDateString(undefined, {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      timeZone: "UTC",
+                    })
+                  : String(label)
+              }
               formatter={(value, name) => {
                 const num = typeof value === "number" ? value : Number(value);
                 return [formatMoney(num, currency), String(name)];
               }}
             />
             <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line
-              type="monotone"
-              dataKey="actual"
-              name="Actual"
-              stroke={chartColor.watch}
-              strokeWidth={2}
-              strokeDasharray={ACTUAL_DASH}
-              dot={false}
-              animationDuration={220}
-            />
             {results.map((r, idx) => (
               <Line
                 key={r.plan_id}
@@ -257,6 +249,10 @@ export function PlanCompareView({
           </LineChart>
         </ResponsiveContainer>
       </div>
+      <p className="mb-4 text-xs text-text-muted">
+        Each plan is projected on its own; the table shows how much it
+        changes your path.
+      </p>
 
       {/* Below sm the table's columns cannot fit: each plan stacks as
           a labelled block instead, same pattern as the recurring list's
@@ -268,7 +264,7 @@ export function PlanCompareView({
             <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-text-muted">
               <th className="py-2 pr-3" scope="col">Plan</th>
               <th className="py-2 pr-3" scope="col">End of horizon</th>
-              <th className="py-2 pr-3" scope="col">Vs actual</th>
+              <th className="py-2 pr-3" scope="col">Change from today&#39;s path</th>
               <th className="py-2 pr-3" scope="col">Yearly consequence</th>
               {onOpen && <th className="py-2 pr-3" scope="col"><span className="sr-only">Actions</span></th>}
             </tr>
@@ -333,7 +329,7 @@ export function PlanCompareView({
               <span className="whitespace-nowrap tabular-nums">
                 {s.end !== undefined ? formatMoney(s.end, currency) : "—"}
               </span>
-              <span className="text-text-muted"> · vs actual </span>
+              <span className="text-text-muted"> · change from today&#39;s path </span>
               <span className="whitespace-nowrap tabular-nums">{s.diffText}</span>
             </p>
             <p className="text-text-primary">

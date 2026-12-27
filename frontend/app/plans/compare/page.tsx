@@ -17,7 +17,7 @@
  *   gate makes it 404 too, a deleted plan just drops out of it.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -60,6 +60,10 @@ export default function ComparePlansPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [gateClosed, setGateClosed] = useState(false);
+  // Monotonic request number: a response that lands after the
+  // selection changed must not repopulate the stale results it was
+  // asked for.
+  const seq = useRef(0);
 
   useEffect(() => {
     if (loading) return;
@@ -84,8 +88,9 @@ export default function ComparePlansPage() {
   }, [user, features, loadPlans]);
 
   function toggle(id: number) {
-    // A changed selection invalidates the chart below: it must never
-    // show plans that are no longer ticked.
+    // A changed selection invalidates both the chart below and any
+    // compare request still in flight.
+    seq.current++;
     setResults([]);
     setSelected((cur) => {
       if (cur.includes(id)) return cur.filter((x) => x !== id);
@@ -95,14 +100,17 @@ export default function ComparePlansPage() {
   }
 
   async function runCompare() {
+    const id = ++seq.current;
     setBusy(true);
     setErr("");
     try {
       const data = await apiFetch<PlanComparisonResponse[]>(
         projectionPath(selected, true),
       );
+      if (id !== seq.current) return; // stale: the selection changed
       setResults(data);
     } catch (e) {
+      if (id !== seq.current) return; // stale: the selection changed
       // A 404 has two authors: the Plans gate closing since the page
       // loaded, or a selected plan deleted meanwhile. Re-fetching the
       // list tells them apart — a closed gate fails the same way.
@@ -126,7 +134,7 @@ export default function ComparePlansPage() {
         setErr(extractErrorMessage(e, "Compare failed"));
       }
     } finally {
-      setBusy(false);
+      if (id === seq.current) setBusy(false);
     }
   }
 

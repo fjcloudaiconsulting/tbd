@@ -251,12 +251,12 @@ export default async function PlansDocsPage() {
             <h2 id="compare">Compare plans</h2>
             <p>
               With two or more plans, Compare puts two or three side by
-              side: each plan projected alone over the same books, one
-              &ldquo;With&rdquo; line per plan against the shared Actual
-              line. The summary table names the end-of-horizon balance,
-              its difference from Actual, and the yearly consequence for
-              each plan. Comparing is read-only and changes nothing
-              about the plans or your data.
+              side: each plan is projected on its own over the same
+              books, one &ldquo;With&rdquo; line per plan on the chart.
+              The summary table names the end-of-horizon balance, how
+              much the plan changes your path, and the yearly
+              consequence for each plan. Comparing is read-only and
+              changes nothing about the plans or your data.
             </p>
           </section>
 
@@ -301,7 +301,10 @@ export default async function PlansDocsPage() {
               </li>
               <li>
                 a Budget on the plan&#39;s category for the current period
-                and every later period that already exists;
+                and every later period that already exists, but only
+                when the plan has a monthly budget or at least one
+                expense goal (one-time or monthly); a plan of only
+                savings and retirement goals gets none;
               </li>
               <li>
                 a frozen baseline projection: the plan as drafted, so
