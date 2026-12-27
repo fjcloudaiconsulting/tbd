@@ -657,7 +657,8 @@ async def lifetime(
     24 each bucket (the free pool, each goal account) moves by its months
     12..23 average net with its ENDING flows taken out, plus the ending flows
     still running that month: finite series to their last occurrence, loans
-    to payoff, goal overlays to their target date, lumps in their month.
+    to payoff, goal overlays to their target date, lumps in their month. A
+    pending row with no series is an ending flow of its own month (TBD-889).
     Growth compounds from month 0, on non-liability balances only (the pool
     and goal accounts), so month 24 has no kink. Annual rates compound
     monthly at pct / 12, as ``scenario_engine._required_monthly_to_close_gap``. Retirement goals draw their
@@ -717,37 +718,37 @@ async def lifetime(
     ))).scalars().all() if loans else []
     into_loan = [r for r in into_loan if r.id not in excluded]
 
-    # Finite series, in the walk: what each account moves by with them and not
-    # without, so an occurrence already entered and a card payment on its real
-    # date and amount count the same way (TBD-886). Any state: an entered
-    # occurrence can be the one that ended its series.
+    # Finite series and pending rows with no series (TBD-889), in the walk: what
+    # each account moves by with them and not without, so an occurrence already
+    # entered and a card payment on its real date and amount count the same way
+    # (TBD-886). Any state: an entered occurrence can be the one that ended its
+    # series.
     finite = [r for r in (await db.execute(select(RecurringTransaction).where(
         RecurringTransaction.org_id == org_id,
         RecurringTransaction.occurrence_count.is_not(None),
     ))).scalars().all() if r.id not in excluded and r not in into_loan]
-    if finite:
-        rest = await projection_kernel.baseline(
-            db, org_id, today=today, horizon_end=horizon,
-            exclude_recurring_ids=sorted(excluded - {None} | {r.id for r in finite}))
-        without = {a.account.id: a.points for a in rest.accounts}
-        for a in base.accounts:
-            other = without[a.account.id]
-            if a.account.id in cards:
-                # Added debt only: a card never pays its source back.
-                # shortcut: what the card still owes for them after the walk is
-                # paid at once in its first month, which also moves its growth,
-                # and a refund or transfer that lowers a later payment is not
-                # counted. Upgrade with the kernel's cycles past the walk.
-                added = min(_ZERO, a.points[-1][1]) - min(_ZERO, other[-1][1])
-                if added < 0 and DETAILED_MONTHS < n:
-                    end_flow(cards[a.account.id], DETAILED_MONTHS, added)
-                continue
-            moved = [(day, balance - rest_balance)
-                     for (day, balance), (_, rest_balance) in zip(a.points, other)]
-            previous = _ZERO
-            for month, total in _month_ends(moved).items():
-                end_flow(a.account.id, at(month), total - previous)
-                previous = total
+    rest = await projection_kernel.baseline(
+        db, org_id, today=today, horizon_end=horizon, exclude_one_offs=True,
+        exclude_recurring_ids=sorted(excluded - {None} | {r.id for r in finite}))
+    without = {a.account.id: a for a in rest.accounts}
+    for a in base.accounts:
+        other = without[a.account.id].points
+        if a.account.id in cards:
+            # Added debt only: a card never pays its source back.
+            # shortcut: what the card still owes for them after the walk is
+            # paid at once in its first month, which also moves its growth,
+            # and a refund or transfer that lowers a later payment is not
+            # counted. Upgrade with the kernel's cycles past the walk.
+            added = min(_ZERO, a.points[-1][1]) - min(_ZERO, other[-1][1])
+            if added < 0 and DETAILED_MONTHS < n:
+                end_flow(cards[a.account.id], DETAILED_MONTHS, added)
+            continue
+        moved = [(day, balance - rest_balance)
+                 for (day, balance), (_, rest_balance) in zip(a.points, other)]
+        previous = _ZERO
+        for month, total in _month_ends(moved).items():
+            end_flow(a.account.id, at(month), total - previous)
+            previous = total
     # Past the walk, every occurrence to the last.
     for r in finite:
         if r.is_active:
@@ -759,19 +760,21 @@ async def lifetime(
 
     # Loans: the walk's payments (scheduled, and transfers into the loan) to
     # month 23, then payoff from the balance it leaves at the same monthly
-    # payment and the loan's rate, shared among the payers.
+    # payment and the loan's rate, shared among the payers. The schedule is the
+    # second run's: there it also pays the months a row left out had paid.
     for loan_id, a in loans.items():
         transfers = [r for r in into_loan if r.to_account_id == loan_id]
         source = a.account.payment_source_account_id
-        for d, amount in a.loan_payments:
+        scheduled = without[loan_id].loan_payments
+        for d, amount in scheduled:
             end_flow(source, at(d), -amount)
         for r in transfers:
             book_legs(r, base.series_dates.get(r.id, []))
         # shortcut: a transfer counts as monthly whatever its frequency; upgrade
         # when non-monthly loan transfers matter.
         payers = [(r.account_id, Decimal(str(r.amount))) for r in transfers]
-        if a.loan_payments and source is not None:
-            payers.append((source, max(p for _, p in a.loan_payments)))
+        if scheduled and source is not None:
+            payers.append((source, max(p for _, p in scheduled)))
         payment = sum((p for _, p in payers), _ZERO)
         if payment <= 0:
             continue
