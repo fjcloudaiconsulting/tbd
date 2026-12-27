@@ -353,6 +353,23 @@ async def test_a_card_payment_entered_by_hand_does_not_end_the_cards_monthly_pay
     assert flows[2:] == [D("-50")] * 478
 
 
+async def _loan_of_4000(db, books, *, balance, first):
+    """0% over 40 months, so main pays 100 a month from ``first``. Books with its id."""
+    loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
+    db.add(loan_t)
+    await db.flush()
+    loan = Account(
+        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D(balance),
+        opening_balance=D(balance), currency="EUR", is_default=False,
+        payment_source_account_id=books["main"], principal_amount=D("4000.00"),
+        interest_rate_apr=D("0.00"), term_months=40,
+        origination_date=first - relativedelta(months=1), first_payment_date=first,
+    )
+    db.add(loan)
+    await db.flush()
+    return {**books, "loan": loan.id}
+
+
 @pytest.mark.parametrize("by_hand, amount, ends", [
     ([15], "400.00", 37),  # 100 of schedule and 300 extra
     (range(24), "100.00", 40),  # the walk schedules none; the loan still goes on after it
@@ -360,26 +377,27 @@ async def test_a_card_payment_entered_by_hand_does_not_end_the_cards_monthly_pay
 async def test_a_loan_payment_entered_by_hand_ends_with_the_loan(db_session, by_hand, amount, ends):
     """It stands in for that month's scheduled payment, which comes back when
     the row is left out. Wrong implementation: that payment kept as a habit."""
-    books = await _books(db_session)
-    loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
-    db_session.add(loan_t)
-    await db_session.flush()
-    first = datetime.date(2026, 5, 15)
-    loan = Account(
-        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-4000.00"),
-        opening_balance=D("-4000.00"), currency="EUR", is_default=False,
-        payment_source_account_id=books["main"], principal_amount=D("4000.00"),
-        interest_rate_apr=D("0.00"), term_months=40,
-        origination_date=first - relativedelta(months=1), first_payment_date=first,
-    )
-    db_session.add(loan)
-    await db_session.flush()
+    books = await _loan_of_4000(db_session, await _books(db_session), balance="-4000.00",
+                                first=datetime.date(2026, 5, 15))
     for m in by_hand:
-        await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", amount,
+        await _transfer_by_hand(db_session, books, "main", "loan", amount,
                                 on=MONTH_15 + relativedelta(months=m - 15))
     flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
     # 4,000 in all, 100 in every month not paid by hand.
     assert flows == [-D(amount) if m in by_hand else D("-100") if m < ends else D("0") for m in range(480)]
+
+
+@pytest.mark.parametrize("payout", [2, 14])  # before the averaged months, and one of them
+async def test_a_loan_whose_payout_is_entered_by_hand_is_paid_to_the_end(db_session, payout):
+    """Without that row the loan owes nothing and has no schedule. Wrong
+    implementation: the payments stop at month 24 with the debt still open."""
+    on = MONTH_15 + relativedelta(months=payout - 15)
+    books = await _loan_of_4000(db_session, await _books(db_session), balance="0.00",
+                                first=on.replace(day=15) + relativedelta(months=1))
+    await _transfer_by_hand(db_session, books, "loan", "main", "4000.00", on=on)
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows == [D("4000") if m == payout else D("-100") if payout < m <= payout + 40 else D("0")
+                     for m in range(480)]
 
 
 async def test_an_org_without_accounts_projects_flat(db_session):
