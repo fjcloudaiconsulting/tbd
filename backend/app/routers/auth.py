@@ -4927,7 +4927,7 @@ async def google_callback(
         if user:
             # Existing user — login
             # google_verified is guaranteed True by the guard above.
-            mutated = needs_link
+            mutated = False
             if not user.email_verified:
                 user.email_verified = True
                 # TBD-651: Google proved control of the email, but nobody proved
@@ -5057,9 +5057,8 @@ async def google_callback(
         # ``_issue_refresh_session`` has succeeded, commit the user +
         # trial so they survive past this handler.
         #
-        # The existing-user branch (lines ~1565-1571 above) already
-        # committed any mutated-profile changes earlier, so this second
-        # commit is a no-op for it.
+        # The existing-user branch already committed any profile change
+        # earlier; for it, this commits a first Google link, if any.
         await db.commit()
         _phase("db_commit_ok")
 

@@ -11,13 +11,16 @@ from urllib.parse import parse_qs, urlsplit
 
 import pyotp
 import pytest
+import pytest_asyncio
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app import state_db
 from app.auth.stepup import STEPUP_ACTIONS
 from app.config import settings as app_settings
+from app.models import Base
 from app.models.audit_event import AuditEvent
 from app.models.user import Organization, Role, User
 from app.routers import auth as auth_module
@@ -38,7 +41,6 @@ from tests.routers.test_auth_google_callback_first_run import (  # noqa: F401  (
     _seed_default_plan,
     google_config,
     reset_limiter,
-    session_factory,
 )
 
 EMAIL = "alice@example.com"
@@ -51,6 +53,20 @@ STEPUP_FAILED = "auth.google.sso_stepup.callback.failed"
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
+
+
+@pytest_asyncio.fixture
+async def session_factory(tmp_path):
+    """A file database, so every session has its own connection. On the shared
+    in-memory one, the audit row's commit would also commit a link that the
+    handler forgot to commit."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/test.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -322,10 +338,12 @@ async def test_a_double_callback_with_one_id_links_once_and_both_sign_in(
 
 
 async def _seed_mfa(factory) -> tuple[int, str]:
+    # No first name: the callback commits a profile backfill before the second
+    # factor, so a link written that early would be committed with it.
     secret = generate_totp_secret()
     user_id = await _seed(
-        factory, mfa_enabled=True, totp_secret=encrypt_secret(secret), mfa_email_fallback=True,
-        recovery_codes=hash_recovery_code(RECOVERY_CODE),
+        factory, first_name=None, mfa_enabled=True, totp_secret=encrypt_secret(secret),
+        mfa_email_fallback=True, recovery_codes=hash_recovery_code(RECOVERY_CODE),
     )
     return user_id, secret
 
