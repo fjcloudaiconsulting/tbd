@@ -525,6 +525,13 @@ async def test_an_unloaded_tool_the_user_cannot_use_gets_the_gate_refusal(
     assert msgs[0] == {"error": "insufficient_role", "detail": {"untrusted": "admin"}}
 
 
+def test_untitled_drops_generated_titles_and_keeps_a_field_called_title():
+    schema = {"title": "Args", "properties": {"title": {"title": "Title", "type": "string"}},
+              "anyOf": [{"title": "X", "type": "null"}]}
+    assert chat._untitled(schema) == {
+        "properties": {"title": {"type": "string"}}, "anyOf": [{"type": "null"}]}
+
+
 async def test_five_rounds_fit_the_default_budget_with_the_largest_domain(factory, w, plans_entitled):
     """FENCE (TBD-788). The worst round ``load_tools`` allows is every read
     plus one domain (one is loaded at a time), for the owner (every tool).

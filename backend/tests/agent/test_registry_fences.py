@@ -123,6 +123,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         *FORECAST_PLAN_CHANGES, "scenarios_create", "scenarios_update", "scenarios_delete",
         "plan_goal_create", "plan_goal_update", "plan_goal_delete",
         "plans_finish", "plans_start",  # TBD-604
+        "plans_project", "plans_compare",  # TBD-875
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_pair", "transactions_unpair", "transactions_skip",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
@@ -394,6 +395,8 @@ def _valid_base(tool) -> dict:
         "scenarios_delete": {"scenario_id": 1},
         "plans_finish": {"scenario_id": 1},
         "plans_start": {"scenario_id": 1},
+        "plans_project": {"plan_id": [1]},
+        "plans_compare": {"plan_id": [1]},
         "tags_create": {"name": "Travel"},
         "tags_rename": {"tag_id": 1, "name": "Travel"},
         "tags_delete": {"tag_id": 1},

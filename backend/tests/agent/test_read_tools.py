@@ -140,6 +140,9 @@ async def _org(
             "accommodation_per_night": "50.00", "daily_budget": "40.00", "source_account_id": acct.id,
             "one_off_extras": [{"label": f"Tour {MARK}", "amount": "20.00", "on_date": P_START.isoformat()}],
         }))
+    db.add(Scenario(  # TBD-875: a plan, for the projection reads
+        org_id=org.id, user_id=user.id, name=f"Plan {MARK}", scenario_type=ScenarioType.CUSTOM,
+        params_json={"scenario_type": "custom", "label": "Plan", "events": []}, currency="EUR"))
     if periods:
         start = P_START if tag == "A" else B_START
         db.add(BillingPeriod(org_id=org.id, start_date=start))
@@ -177,8 +180,12 @@ async def _call(factory, user, name, args=None):
         if args is None and name in ("reports_get", "report_versions_list"):  # TBD-669
             args = {"report_id": await db.scalar(select(Report.id).where(Report.org_id == u.org_id))}
         if args is None and name in ("scenarios_get", "scenarios_simulate", "scenarios_compare"):  # TBD-668
-            sid = await db.scalar(select(Scenario.id).where(Scenario.org_id == u.org_id))
+            sid = await db.scalar(select(Scenario.id).where(
+                Scenario.org_id == u.org_id, Scenario.currency.is_(None)))
             args = {"scenario_ids": [sid], "horizon_months": 12} if name == "scenarios_compare" else {"scenario_id": sid}
+        if args is None and name in ("plans_project", "plans_compare"):  # TBD-875
+            args = {"plan_id": [await db.scalar(select(Scenario.id).where(
+                Scenario.org_id == u.org_id, Scenario.currency.is_not(None)))]}
         return await invoke(db, u, name, _args(name) if args is None else args, channel="in_app")
 
 
@@ -221,9 +228,13 @@ async def test_invoke_runs_all_six_reads_for_an_entitled_user(factory):
     assert out["cycle_payments_list"] == []  # not a credit card
     # TBD-668
     assert out["forecast_plan_get"] is None  # read, never created
-    assert [s["id"] for s in out["scenarios_list"]] == [out["scenarios_get"]["id"]]
+    plan_id = out["plans_compare"][0]["plan_id"]
+    assert {s["id"] for s in out["scenarios_list"]} == {out["scenarios_get"]["id"], plan_id}
     assert out["scenarios_simulate"]["projection"]["horizon_months"] == 12
     assert [p["scenario_id"] for p in out["scenarios_compare"]["projections"]] == [out["scenarios_get"]["id"]]
+    # TBD-875
+    assert out["plans_project"]["currency"] == "EUR"
+    assert len(out["plans_project"]["with_plans"]) == 24
     for name in PERIOD_TOOLS:
         assert out[name]["currency_scope"]["currency"] == "EUR", name
         assert out[name]["period_start"] == str(P_START), name

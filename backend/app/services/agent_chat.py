@@ -159,6 +159,14 @@ def _load_domains(raw: Any) -> set[str]:
     return set(got)
 
 
+def _untitled(node: Any) -> Any:
+    """A JSON schema without pydantic's generated titles, which repeat the field
+    names in every round. A property called ``title`` maps to a dict, and stays."""
+    if isinstance(node, dict):
+        return {k: _untitled(v) for k, v in node.items() if k != "title" or isinstance(v, dict)}
+    return [_untitled(v) for v in node] if isinstance(node, list) else node
+
+
 async def tool_schemas(
     db: AsyncSession, user: User, loaded: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
@@ -173,7 +181,7 @@ async def tool_schemas(
             await registry.check_gates(db, user, spec, "in_app", None)
         except ToolError:
             continue
-        out.append(_schema(spec.name, spec.description, spec.args.model_json_schema()))
+        out.append(_schema(spec.name, spec.description, _untitled(spec.args.model_json_schema())))
     return [*out, _load_tools_schema()]
 
 
