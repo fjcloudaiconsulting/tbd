@@ -280,12 +280,21 @@ describe("public copy — data export and deletion claims (TBD-343)", () => {
 
     expect(bullet).not.toMatch(/without touching real/i);
 
-    // Any sentence denying a transaction or budget effect must scope that
-    // claim to both safe paths.
+    // Split on semicolons too: a false denial about starting a shared plan
+    // hides in the second half ("... do not touch real transactions or
+    // budgets; starting a shared plan ..."), which sentence splitting alone
+    // keeps joined to the safe-path clause.
+    const clauses = bullet
+      .split(/(?<=[.!?])\s+|;\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     const negation = /\b(never|nothing|do not|does not|no)\b/i;
-    const safePaths = bullet
-      .split(/(?<=[.!?])\s+/)
-      .filter((s) => negation.test(s) && /\b(transactions?|budgets?)\b/i.test(s));
+
+    // Any clause denying a transaction or budget effect must itself name
+    // both safe paths.
+    const safePaths = clauses.filter(
+      (s) => negation.test(s) && /\b(transactions?|budgets?)\b/i.test(s),
+    );
     expect(
       safePaths.length,
       "the bullet must scope a no-touch claim to previews and private simulations",
@@ -295,12 +304,22 @@ describe("public copy — data export and deletion claims (TBD-343)", () => {
       expect(s).toMatch(/private simulations?/i);
     }
 
-    // Positive leg: what starting a shared plan can do, hedged, because a
-    // plan without a cap or spend goals creates no Budget.
-    expect(bullet).toMatch(/\bshared plan\b/i);
-    expect(bullet).toMatch(/\bbudgets?\b/i);
-    expect(bullet).toMatch(/\bschedul\w*\b|\brecurring\b/i);
-    expect(bullet).toMatch(/\b(can|may|might|could|sometimes)\b/i);
+    // Positive leg: the clause about starting a shared plan must say on its
+    // own what it can do (budgets, schedule/recurring), hedged, because a
+    // plan without a cap or spend goals creates no Budget. No negation is
+    // allowed in that clause: "starting a shared plan does not touch ..." is
+    // the defect.
+    const startClauses = clauses.filter((s) => /\bshared plan\b/i.test(s));
+    expect(
+      startClauses.length,
+      "the bullet must mention a shared plan in exactly one clause",
+    ).toBe(1);
+    const startText = startClauses[0];
+    expect(startText, `"${startText}" must not deny an effect`).not.toMatch(negation);
+    expect(startText).toMatch(/\bstart(?:ing|ed|s)?\b/i);
+    expect(startText).toMatch(/\bbudgets?\b/i);
+    expect(startText).toMatch(/\bschedul\w*\b|\brecurring\b/i);
+    expect(startText).toMatch(/\b(can|may|might|could|sometimes)\b/i);
     expect(bullet).not.toMatch(/\b(every|each|all|always)\b/i);
 
     expect(bullet).not.toMatch(/[—–]/);
