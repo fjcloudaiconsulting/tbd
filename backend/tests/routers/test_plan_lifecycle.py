@@ -30,7 +30,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings as app_settings
 from app.models import Base
-from app.models.account import Account, AccountType
+from app.models.account import Account, AccountType, PaymentStrategy
 from app.models.billing import BillingPeriod
 from app.models.budget import Budget
 from app.models.category import Category, CategoryType
@@ -1053,3 +1053,414 @@ async def test_enabling_a_past_dated_lump_on_an_active_plan_is_refused(factory, 
         res = alice.patch(f"/api/v1/scenarios/{pid}/goals/{gid}?confirm=true", json={"enabled": True})
     assert res.status_code == 422, res.text
     assert "Flights" in res.json()["detail"] and "next_due_date" not in res.json()["detail"]
+
+
+# ── the projection of a started plan (TBD-886) ───────────────────────────
+
+FLIGHTS = {"name": "Flights", "tier": "essential", "kind": "lump", "target_amount": "600.00",
+           "target_date": (TODAY + datetime.timedelta(days=90)).isoformat()}
+
+
+def _curves(c, pid: int, **params) -> dict:
+    """The last point of each curve, and month 0."""
+    res = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, **params})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    return {"pool": Decimal(out["with_plans"][-1][1]), "months": out["months"],
+            "goals": {k: Decimal(v[-1][1]) for k, v in out["goal_accounts"].items()}}
+
+
+async def _settle(factory, w: dict, amount, *, account="main", on=TODAY, series=None, **fields) -> None:
+    """A payment that has happened: the row and the balance it moved. With
+    ``series``, that series' next occurrence, whose frontier moves on."""
+    async with factory() as db:
+        if series is not None:
+            row = await db.get(RecurringTransaction, series)
+            fields = {"category_id": row.category_id, "recurring_id": row.id}
+            row.next_due_date += relativedelta(months=1)
+            if row.occurrence_count is not None:
+                row.occurrences_elapsed += 1
+        db.add(Transaction(
+            org_id=w["org"], account_id=w[account], description="paid", amount=Decimal(amount),
+            type=TransactionType.EXPENSE, status=TransactionStatus.SETTLED, date=on, settled_date=on, **fields))
+        (await db.get(Account, w[account])).balance -= Decimal(amount)
+        await db.commit()
+
+
+@pytest.mark.parametrize("saved_in", [None, "savings"])
+async def test_starting_a_plan_does_not_move_its_projection(factory, w, saved_in):
+    """Wrong implementation: the purchase as an overlay on top of the expense
+    series Start booked for it, so its price leaves twice."""
+    goal = {**FLIGHTS, "account_id": saved_in and w[saved_in]}
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[goal], monthly_budget=None)
+        draft = _curves(c, pid)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        started = _curves(c, pid)
+        assert (started["pool"], started["goals"]) == (draft["pool"], draft["goals"])
+        # 1000 plus 30 pending interest and the 200 of savings, less the 600 once.
+        assert started["pool"] + sum(started["goals"].values()) == Decimal("630")
+
+
+@pytest.mark.parametrize("price", ["600.00", "550.00"])
+@pytest.mark.parametrize("by_hand", [False, True])
+async def test_a_purchase_already_paid_is_not_charged_again(factory, w, price, by_hand):
+    """Paid through its series, at any price, or by hand with the series
+    removed: then only what is missing from the target is still to pay."""
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[FLIGHTS], monthly_budget=None)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        goal = await _goal(factory, pid, "Flights")
+        if by_hand:
+            async with factory() as db:
+                (await db.get(PlanGoal, goal.id)).funding_recurring_id = None
+                await db.flush()
+                await db.delete(await db.get(RecurringTransaction, goal.funding_recurring_id))
+                await db.commit()
+            await _settle(factory, w, price, category_id=goal.category_id)
+        else:
+            await _settle(factory, w, price, series=goal.funding_recurring_id)
+        assert _curves(c, pid)["pool"] == Decimal("1230") - (Decimal(600) if by_hand else Decimal(price))
+
+
+async def test_a_purchase_whose_series_was_stopped_still_counts(factory, w):
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[FLIGHTS], monthly_budget=None)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            await db.execute(update(RecurringTransaction).values(is_active=False))
+            await db.commit()
+        assert _curves(c, pid)["pool"] == Decimal("630")
+
+
+async def test_paying_this_months_goal_does_not_charge_the_month_again(factory, w):
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget=None, goals=[
+            {"name": "Food", "tier": "want", "kind": "monthly_spend", "monthly_amount": "100.00"}])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        before = _curves(c, pid)
+        await _settle(factory, w, "100.00", series=(await _goal(factory, pid, "Food")).funding_recurring_id)
+        after = _curves(c, pid)
+        assert after["pool"] == before["pool"]
+        # Nothing is left to set aside this month; the next ones are as before.
+        assert [Decimal(x["months"][0]["allocated"]) for x in (before, after)] == [100, 0]
+        assert after["months"][1:] == before["months"][1:]
+
+
+async def test_spending_this_months_budget_does_not_charge_the_month_again(factory, w):
+    """By hand, on the plan's category or a subcategory of the user's. A goal's
+    own spending is not the budget's, and more than the budget is not income."""
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[FLIGHTS])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            master = (await db.get(Scenario, pid)).category_id
+            sub = Category(org_id=w["org"], name="Taxi", parent_id=master, type=CategoryType.EXPENSE)
+            db.add(sub)
+            await db.commit()
+        before = _curves(c, pid)["pool"]
+        await _settle(factory, w, "50.00", category_id=master)
+        await _settle(factory, w, "70.00", category_id=sub.id)
+        after = _curves(c, pid)
+        assert after["pool"] == before
+        assert Decimal(after["months"][0]["allocated"]) == 180
+        await _settle(factory, w, "200.00", category_id=master)
+        assert _curves(c, pid)["pool"] == before - 20
+        await _settle(factory, w, "40.00", category_id=(await _goal(factory, pid, "Flights")).category_id)
+        assert Decimal(_curves(c, pid)["months"][0]["allocated"]) == 0
+        assert _curves(c, pid)["pool"] == before - 60
+
+
+async def test_a_saving_made_this_month_is_not_made_again(factory, w):
+    """Through the goal's transfer series: only the source leg counts, once."""
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget=None, goals=[_goals(w)[2]])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        before = _curves(c, pid)
+        async with factory() as db:
+            await recurring_service.generate_due_transactions(db, w["org"], today=TODAY)
+            for row in (await db.scalars(select(Transaction).where(Transaction.recurring_id.is_not(None)))).all():
+                row.status, row.settled_date = TransactionStatus.SETTLED, TODAY
+                (await db.get(Account, row.account_id)).balance += (
+                    row.amount if row.type == TransactionType.INCOME else -row.amount)
+            await db.commit()
+        after = _curves(c, pid)
+        assert (after["pool"], after["goals"]) == (before["pool"], before["goals"])
+
+
+@pytest.mark.parametrize("months", [23, 24, 30])
+@pytest.mark.parametrize("saved_in", [None, "savings"])
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_the_lifetime_view_charges_a_purchase_once(factory, w, months, saved_in, stopped):
+    """Also past the 24 months walked day by day, where the series is not laid yet."""
+    goal = {**FLIGHTS, "account_id": saved_in and w[saved_in],
+            "target_date": (TODAY.replace(day=1) + relativedelta(months=months)).isoformat()}
+
+    def ends(c):
+        out = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, "lifetime": True}).json()["lifetime"]
+        return Decimal(out["nominal"][-1]), {k: Decimal(v[-1]) for k, v in out["goal_accounts"].items()}
+
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[goal], monthly_budget=None)
+        draft = ends(c)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        if stopped:
+            async with factory() as db:
+                await db.execute(update(RecurringTransaction).values(is_active=False))
+                await db.commit()
+        assert ends(c) == draft
+        assert draft[0] + sum(draft[1].values()) == Decimal("630")
+
+
+async def test_a_purchase_entered_early_is_not_a_monthly_habit_in_the_lifetime_view(factory, w):
+    """Its pending row sits in the months the lifetime view averages."""
+    goal = {**FLIGHTS, "target_date": (TODAY.replace(day=1) + relativedelta(months=15)).isoformat()}
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[goal], monthly_budget=None)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            await recurring_service.materialise_next(
+                db, w["org"], (await _goal(factory, pid, "Flights")).funding_recurring_id,
+                occurrence_date=datetime.date.fromisoformat(goal["target_date"]), skipped=False)
+        nominal = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, "lifetime": True}).json()[
+            "lifetime"]["nominal"]
+        assert [Decimal(nominal[m]) for m in (14, 15, 23, 24, 25, -1)] == [1230, 630, 630, 630, 630, 630]
+
+
+async def test_a_category_two_drafts_share_counts_for_the_first_plan(factory, w):
+    """Whatever order the plans are asked in."""
+    async with factory() as db:
+        trip = Category(org_id=w["org"], name="Trip", type=CategoryType.BOTH)
+        db.add(trip)
+        await db.commit()
+    await _settle(factory, w, "100.00", category_id=trip.id)
+    with _client(factory, "alice") as c:
+        a, b = [_draft(c, w, name=n, goals=[], monthly_budget=m, category_id=trip.id)
+                for n, m in (("a", "50.00"), ("b", "300.00"))]
+        one, two = _curves(c, [a, b]), _curves(c, [b, a])
+    assert one == two
+    assert Decimal(one["months"][0]["allocated"]) == 300
+
+
+async def test_spending_in_a_savings_goals_category_is_not_saving(factory, w):
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget=None, goals=[_goals(w)[2]])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            await db.execute(update(RecurringTransaction).values(is_active=False))
+            await db.commit()
+        before = _curves(c, pid)
+        await _settle(factory, w, "50.00", category_id=(await _goal(factory, pid, "Fund")).category_id)
+        after = _curves(c, pid)
+        assert after["goals"] == before["goals"]
+        assert after["months"][0]["allocated"] == before["months"][0]["allocated"]
+
+
+async def _bookings(factory, w: dict) -> tuple[int, int]:
+    """A plan's category, and the subcategory two of its goals share."""
+    async with factory() as db:
+        trip = Category(org_id=w["org"], name="Trip", type=CategoryType.BOTH)
+        db.add(trip)
+        await db.flush()
+        bookings = Category(org_id=w["org"], name="Bookings", type=CategoryType.BOTH, parent_id=trip.id)
+        db.add(bookings)
+        await db.commit()
+        return trip.id, bookings.id
+
+
+@pytest.mark.parametrize("paid_first", [True, False])
+@pytest.mark.parametrize("by_hand", ["0", "125.00", "700.00"])
+async def test_two_purchases_in_one_category_do_not_pay_for_each_other(factory, w, paid_first, by_hand):
+    """Flights was paid by its own series, Hotel's was stopped: only spending
+    that is no series' payment counts for Hotel."""
+    trip, bookings = await _bookings(factory, w)
+    flights = {**FLIGHTS, "target_date": TODAY.isoformat(), "category_id": bookings}
+    hotel = {**FLIGHTS, "name": "Hotel", "category_id": bookings}
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[flights, hotel] if paid_first else [hotel, flights], monthly_budget=None, category_id=trip)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        paid, stopped = [(await _goal(factory, pid, n)).funding_recurring_id for n in ("Flights", "Hotel")]
+        async with factory() as db:
+            (await db.get(RecurringTransaction, stopped)).is_active = False
+            await db.commit()
+        await _settle(factory, w, "600.00", series=paid)
+        if by_hand != "0":
+            await _settle(factory, w, by_hand, category_id=bookings)
+        # 1230 less both prices, or less what was really spent when that is more.
+        assert _curves(c, pid)["pool"] == 630 - max(Decimal("600"), Decimal(by_hand))
+
+
+async def test_two_stopped_purchases_in_one_category_share_what_was_spent(factory, w):
+    trip, bookings = await _bookings(factory, w)
+    goals = [{**FLIGHTS, "name": n, "category_id": bookings} for n in ("Flights", "Hotel")]
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=goals, monthly_budget=None, category_id=trip)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            await db.execute(update(RecurringTransaction).values(is_active=False))
+            await db.commit()
+        await _settle(factory, w, "700.00", category_id=bookings)
+        assert _curves(c, pid)["pool"] == 30
+
+
+@pytest.mark.parametrize("lump_first", [True, False])
+@pytest.mark.parametrize("stop", [True, False])
+@pytest.mark.parametrize("spent, allocated", [("75.00", 25), ("130.00", 0), ("700.00", 0)])
+async def test_spending_two_kinds_of_goal_share_counts_for_one_of_them(
+        factory, w, lump_first, stop, spent, allocated):
+    """The month's spending goal takes it up to its amount, and the purchase
+    gets the rest: a payment inside both does not move where the plan ends."""
+    trip, bookings = await _bookings(factory, w)
+    goals = [{**FLIGHTS, "category_id": bookings},
+             {"name": "Food", "tier": "want", "kind": "monthly_spend", "monthly_amount": "100.00",
+              "category_id": bookings}]
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=goals if lump_first else goals[::-1], monthly_budget=None, category_id=trip)
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            for name in ("Flights", "Food"):
+                row = await db.get(RecurringTransaction, (await _goal(factory, pid, name)).funding_recurring_id)
+                if stop:
+                    row.is_active = False
+                else:
+                    await recurring_service.materialise_next(
+                        db, w["org"], row.id, occurrence_date=row.next_due_date, skipped=True)
+            await db.commit()
+        before = _curves(c, pid)
+        await _settle(factory, w, spent, category_id=bookings)
+        after = _curves(c, pid)
+    assert Decimal(before["months"][0]["allocated"]) == 100
+    assert Decimal(after["months"][0]["allocated"]) == allocated
+    assert after["pool"] == before["pool"]
+
+
+async def test_a_past_months_spending_goal_does_not_pay_for_the_purchase(factory, w):
+    """Two months of 130 each: 100 a month was the spending goal's, 60 the purchase's."""
+    trip, bookings = await _bookings(factory, w)
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget=None, category_id=trip, goals=[
+            {**FLIGHTS, "category_id": bookings},
+            {"name": "Food", "tier": "want", "kind": "monthly_spend", "monthly_amount": "100.00",
+             "category_id": bookings}])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            await db.execute(update(RecurringTransaction).values(is_active=False))
+            (await db.get(Scenario, pid)).started_at = datetime.datetime.combine(
+                TODAY - relativedelta(months=3), datetime.time())
+            await db.commit()
+        before = _curves(c, pid)["pool"]
+        for back in (1, 2):
+            await _settle(factory, w, "130.00", category_id=bookings, on=TODAY - relativedelta(months=back))
+        assert _curves(c, pid)["pool"] == before - 200
+
+
+async def test_a_refund_does_not_raise_this_months_target(factory, w):
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget="300.00", goals=[])
+        assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        async with factory() as db:
+            category_id = (await db.get(Scenario, pid)).category_id
+        before = _curves(c, pid)
+        async with factory() as db:
+            db.add(Transaction(org_id=w["org"], account_id=w["main"], category_id=category_id, description="back",
+                               amount=Decimal(40), type=TransactionType.INCOME, status=TransactionStatus.SETTLED,
+                               date=TODAY, settled_date=TODAY))
+            (await db.get(Account, w["main"])).balance += 40
+            await db.commit()
+        after = _curves(c, pid)
+    assert after["months"][0]["allocated"] == before["months"][0]["allocated"]
+    assert after["pool"] == before["pool"] + 40
+
+
+@pytest.mark.parametrize("card, ends", [
+    ({}, 1230),  # no payment source: nothing leaves the pool
+    ({"payment_source_account_id": "main"}, 1230),  # no close day: no payment either
+    ({"payment_source_account_id": "main", "close_day": 25, "payment_day": 1,
+      "payment_day_relative_month": 1}, 630),
+])
+@pytest.mark.parametrize("entered", [True, False])
+async def test_a_card_purchase_leaves_the_lifetime_pool_only_when_the_pool_pays_the_card(
+        factory, w, card, ends, entered):
+    due = TODAY.replace(day=1) + relativedelta(months=15)
+    async with factory() as db:
+        account = await db.get(Account, w["card"])
+        for field, value in card.items():
+            setattr(account, field, w[value] if value == "main" else value)
+        row = RecurringTransaction(
+            org_id=w["org"], account_id=w["card"], category_id=w["other_cat"], description="Sofa",
+            amount=Decimal(600), type="expense", frequency="monthly", next_due_date=due,
+            occurrence_count=1, is_active=True)
+        db.add(row)
+        await db.commit()
+        if entered:
+            await recurring_service.materialise_next(db, w["org"], row.id, occurrence_date=due, skipped=False)
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[], monthly_budget=None)
+        nominal = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, "lifetime": True}).json()[
+            "lifetime"]["nominal"]
+    assert [Decimal(nominal[m]) for m in (23, 24, 25, -1)] == [ends] * 4
+
+
+@pytest.mark.parametrize("entered", [True, False])
+@pytest.mark.parametrize("day, fixed, ends", [
+    (1, None, [630, 630, 630]),
+    (15, None, [1230, 630, 630]),  # after the close: paid on the first month past the walk
+    (1, "100.00", [1130, 630, 630]),  # 100 of it paid inside the walk
+])
+async def test_a_late_card_purchase_is_paid_once_in_the_lifetime_view(factory, w, day, fixed, ends, entered):
+    due = TODAY.replace(day=1) + relativedelta(months=22, day=day)
+    async with factory() as db:
+        card = await db.get(Account, w["card"])
+        card.payment_source_account_id = w["main"]
+        card.close_day, card.payment_day, card.payment_day_relative_month = 10, 5, 1
+        if fixed:
+            card.payment_strategy, card.fixed_payment_amount = PaymentStrategy.FIXED_AMOUNT, Decimal(fixed)
+        row = RecurringTransaction(
+            org_id=w["org"], account_id=w["card"], category_id=w["other_cat"], description="Sofa",
+            amount=Decimal(600), type="expense", frequency="monthly", next_due_date=due,
+            occurrence_count=1, is_active=True)
+        db.add(row)
+        await db.commit()
+        if entered:
+            await recurring_service.materialise_next(db, w["org"], row.id, occurrence_date=due, skipped=False)
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[], monthly_budget=None)
+        nominal = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, "lifetime": True}).json()[
+            "lifetime"]["nominal"]
+    assert [Decimal(nominal[m]) for m in (23, 24, -1)] == ends
+
+
+@pytest.mark.parametrize("entered", [True, False])
+@pytest.mark.parametrize("kind, other, ends", [
+    ("income", None, [1230, 1230, 1230]),  # a refund on the card
+    ("transfer", None, [630, 630, 630]),  # money moved onto an empty card
+    ("expense", ("INCOME", 600), [1230, 1230, 1230]),  # a purchase the card's credit covers
+    ("expense", ("INCOME", 250), [1230, 880, 880]),  # or covers in part
+    ("income", ("EXPENSE", 600), [1230, 1230, 1230]),  # a refund of another purchase
+    ("transfer", ("EXPENSE", 600), [630, 630, 630]),  # another purchase paid off by hand
+])
+async def test_a_card_pays_nothing_back_in_the_lifetime_view(
+        factory, w, kind, other, ends, entered):
+    due = TODAY.replace(day=1) + relativedelta(months=22, day=15)
+    async with factory() as db:
+        card = await db.get(Account, w["card"])
+        card.payment_source_account_id = w["main"]
+        card.close_day, card.payment_day, card.payment_day_relative_month = 10, 5, 1
+        if other:
+            db.add(Transaction(org_id=w["org"], account_id=w["card"], category_id=w["other_cat"],
+                               description="Other", amount=Decimal(other[1]), type=TransactionType[other[0]],
+                               status=TransactionStatus.PENDING, date=due - datetime.timedelta(days=3)))
+        row = RecurringTransaction(
+            org_id=w["org"], account_id=w["main" if kind == "transfer" else "card"],
+            to_account_id=w["card"] if kind == "transfer" else None, category_id=w["other_cat"],
+            description="Once", amount=Decimal(600), type=kind, frequency="monthly", next_due_date=due,
+            occurrence_count=1, is_active=True)
+        db.add(row)
+        await db.commit()
+        if entered:
+            await recurring_service.materialise_next(db, w["org"], row.id, occurrence_date=due, skipped=False)
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, goals=[], monthly_budget=None)
+        nominal = c.get("/api/v1/scenarios/projection", params={"plan_id": pid, "lifetime": True}).json()[
+            "lifetime"]["nominal"]
+    assert [Decimal(nominal[m]) for m in (23, 24, -1)] == ends
