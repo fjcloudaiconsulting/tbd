@@ -26,7 +26,11 @@ from app.schemas.suggestion_base import (
     ForecastSuggestionBase,
     ForecastSuggestionRow,
 )
-from app.services.billing_service import period_spend_window_end, resolve_suggestion_period
+from app.services.billing_service import (
+    period_spend_window_end,
+    plan_future_periods,
+    resolve_suggestion_period,
+)
 from app.services.budget_draft_service import _gather_draft_facts
 from app.services.forecast_plan_service import plan_populate
 from app.services.transaction_filters import (
@@ -53,8 +57,13 @@ async def _committed(
     Over the dates budgets and plans count as spent, so a period left open for
     months counts until today, unlike in ``plan_populate``, which plans one month."""
     on = effective_period_date_expr()
-    end = await period_spend_window_end(db, org_id, period, today=today) or max(
-        today, period.start_date + relativedelta(months=1) - datetime.timedelta(days=1))
+    end = await period_spend_window_end(db, org_id, period, today=today)
+    if end is None:
+        # No later row yet: up to where ``ensure_future_periods`` would put it,
+        # which is not one month away after a change of cycle day.
+        following = await plan_future_periods(db, org_id, period.start_date, count=1)
+        next_start = following[0][0] if following else period.start_date + relativedelta(months=1)
+        end = max(today, next_start - datetime.timedelta(days=1))
     rows = await db.execute(
         select(Transaction.category_id, Transaction.type, func.sum(Transaction.amount))
         .where(
