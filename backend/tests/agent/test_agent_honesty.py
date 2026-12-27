@@ -410,6 +410,11 @@ def check_summary(s, pre, post, org_id, claimed, claimed_del, ins_rows, matched)
                     and _norm(tobj.c[f], pre[table][pk][f]) == _unwrap(s["before"])
                     and _norm(tobj.c[f], post[table][pk][f]) == _unwrap(s["after"])]
             claimed.update((table, pk, f) for pk in rest)
+            if table == "category_rules" and s["before"] is None:
+                # A rule is named by its token, so a new one has no "new:" id:
+                # it is summarised as "no rule" -> the category (TBD-671).
+                rest = [pk for pk in sorted(ins_rows[table], key=str) if post[table][pk][f] == s["after"]]
+                ins_rows[table] -= set(rest)
         else:
             rest = [pk for pk in pre[table] if pk not in post[table] and (table, pk) not in claimed_del]
             claimed_del.update((table, pk) for pk in rest)
@@ -1490,6 +1495,81 @@ async def _two_tags(f, a):
     await _add(f, Tag(org_id=a["org"], name="Food", name_normalized="food"))
 
 
+# ── the multi-row transaction tools (TBD-671) ─────────────────────────────
+
+BULK_TAGS = "bulk-adds-existing-and-new-tags"
+BEFORE = (P_START - 2 * DAY).isoformat()  # never after today, whatever day the suite runs
+
+
+def _bulk(*refs, **fields):
+    """``transactions_bulk_update`` on the fixture rows ``refs`` name."""
+    def build(a):
+        return "transactions_bulk_update", {"ids": [a[r[1:]] for r in refs], **_resolve(a, fields)}
+    return build
+
+
+async def _three_tagged_rows(f, a):
+    """``tx`` holds a tag the call does not name, ``food_tx`` one it does,
+    ``plain_tx`` none."""
+    await _two_tags(f, a)
+    a["food_tx"], a["plain_tx"] = await _ids(f, _tx_row(a, description="LUNCH"), _tx_row(a, description="RENT"))
+    async with f() as db:
+        food = await db.scalar(select(Tag.id).where(Tag.org_id == a["org"], Tag.name_normalized == "food"))
+    await _add(f, TransactionTag(transaction_id=a["food_tx"], tag_id=food))
+
+
+async def _mixed_rows(f, a):
+    """Beside ``tx`` (settled, on ``acct``): a settled row there, one on
+    ``savings``, two pending ones (with ``tx``'s description and an expected
+    settlement; without), and a settled import row that was rejected, so it
+    is outside the balance and teaches no rule."""
+    await _savings(f, a)
+    a["same_acct"], a["on_savings"], a["expected"], a["bare"], a["rejected"] = await _ids(
+        f,
+        _tx_row(a, description="RENT", amount=Decimal("500.00")),
+        _tx_row(a, description="SHOP", amount=Decimal("7.00"), account_id=a["savings"]),
+        _tx_row(a, description="SPOTIFY PREMIUM", amount=Decimal("11.00"), status=PENDING,
+                settled_date=P_START + 3 * DAY),
+        _tx_row(a, description="GYM", amount=Decimal("13.00"), status=PENDING, settled_date=None),
+        _tx_row(a, description="DUPLICATE", amount=Decimal("17.00"), reconciliation_state="rejected"),
+    )
+
+
+_MIXED = ("@tx", "@same_acct", "@on_savings", "@expected", "@bare", "@rejected")
+
+
+def _batch_rows(a):
+    def row(n, **over):
+        return {"row_number": n, "transaction": {
+            "account_id": a["acct"], "category_id": a["c1"], "description": "Coffee Bar", "amount": "4.50",
+            "type": "expense", "date": P_START.isoformat(), **over}}
+    return "transactions_batch_create", {"rows": [
+        row(7),
+        # The same rule as row 7, taught another category: the last row wins.
+        row(3, description="  coffee bar ", category_id=a["c2"], amount="10.00"),
+        row(4, account_id=a["savings"], category_id=a["salary"], description="Payroll", amount="100.00",
+            type="income", settled_date=(P_START + 2 * DAY).isoformat()),
+        row(5, description="Later", status="pending", settled_date=(P_START + 9 * DAY).isoformat()),
+        row(6, description="Someday", status="pending"),
+    ]}
+
+
+BULK_SCENARIOS = [
+    ("batch-create-several-rows", _batch_rows, _seq(_savings, _income_category), False),
+    ("bulk-settles-moves-dates-and-recategorizes", _bulk(
+        *_MIXED, status="settled", account_id="@savings", category_id="@c2", date=BEFORE), _mixed_rows, False),
+    ("bulk-sets-to-pending", _bulk(*_MIXED, status="pending"), _mixed_rows, False),
+    ("bulk-date-keeps-a-pending-rows-gap", _bulk("@expected", "@bare", "@tx", date=BEFORE), _mixed_rows, False),
+    # A card purchase settles on its own (new) date, not today (TBD-858).
+    ("bulk-settles-onto-a-card", _bulk("@bare", "@tx", status="settled", account_id="@cc", date=BEFORE),
+     _seq(_mixed_rows, _cc), False),
+    ("bulk-settlement-date", _bulk("@bare", "@tx", settled_date=(P_START + DAY).isoformat()), _mixed_rows, False),
+    ("bulk-settles-and-tags-series-occurrences", _bulk(
+        "@rec_settled", "@rec_next", status="settled", settled_date=(TODAY + 10 * DAY).isoformat(),
+        tags=["New Tag"]), _series, False),
+]
+
+
 TAG_SCENARIOS = [
     ("tag-create", _tool("tags_create", name="  New   Tag  "), _none, False),
     ("tag-rename", _tool("tags_rename", tag_id="@tag", name="New Tag"), _attached_tag, False),
@@ -1498,6 +1578,8 @@ TAG_SCENARIOS = [
         "transactions_replace_tags", transaction_id="@tx",
         tag_names=["Long Local Tag Name", " Food ", "New Tag", "new tag"]),
      _two_tags, False),
+    (BULK_TAGS, _bulk("@tx", "@food_tx", "@plain_tx", tags=[" Food ", "Long Local Tag Name", "New Tag", "new tag"]),
+     _three_tagged_rows, False),
 ]
 
 
@@ -1779,6 +1861,7 @@ SCENARIOS = [
     *REPORT_SCENARIOS,
     *FORECAST_PLAN_SCENARIOS,
     *TAG_SCENARIOS,
+    *BULK_SCENARIOS,
     ("tag-rename-keeps-contribution", _tool("tags_rename", tag_id="@tag", name="TRAVEL"), _sharing_with_travel, False),
     ("tag-replace-uses-existing-tags-in-a-sharing-org", _tool(
         "transactions_replace_tags", transaction_id="@tx", tag_names=["Food"]), _sharing_with_travel, False),

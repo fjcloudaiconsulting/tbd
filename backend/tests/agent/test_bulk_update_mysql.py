@@ -1,0 +1,145 @@
+"""TBD-671: a bulk update's confirm on REAL MySQL.
+
+Run with BULK_UPDATE_MYSQL_URL=mysql+aiomysql://... pointing at a disposable
+database already at ``alembic upgrade head``. Under REPEATABLE READ a plain
+read answers from the snapshot the confirm's first query took, while its row
+locks and writes see the latest data. SQLite has neither, so only this shows
+that a tag another session adds in between survives the merge, and that two
+confirms do not deadlock on their accounts. The fixture deletes the rows it
+writes.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from decimal import Decimal
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.agent import registry
+from app.models import Account, AccountType, Organization
+from app.models.category import Category, CategoryType
+from app.models.feature_override import OrgFeatureOverride
+from app.models.tag import Tag, TransactionTag
+from app.models.transaction import Transaction, TransactionStatus, TransactionType
+from app.models.user import Role, User
+from app.services import transaction_service
+from tests.agent.test_actions import P_START, _confirm, _invoke
+
+URL = os.environ.get("BULK_UPDATE_MYSQL_URL")
+if not URL:
+    # CI sets REQUIRED=1, so a missing URL there is red, never a skip.
+    if os.environ.get("BULK_UPDATE_MYSQL_REQUIRED") == "1":
+        raise RuntimeError("BULK_UPDATE_MYSQL_URL is required here")
+    pytestmark = pytest.mark.skipif(True, reason="BULK_UPDATE_MYSQL_URL not set")
+
+
+@pytest_asyncio.fixture
+async def factory():
+    eng = create_async_engine(URL)
+    f = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+    f.orgs = []
+    try:
+        yield f
+    finally:
+        async with eng.begin() as conn:
+            for org_id in f.orgs:
+                for table in ("transactions", "tags", "category_rules", "accounts", "account_types", "categories",
+                              "agent_pending_actions", "users", "org_feature_overrides"):
+                    await conn.execute(text(f"DELETE FROM {table} WHERE org_id = :o"), {"o": org_id})
+                await conn.execute(text("DELETE FROM organizations WHERE id = :o"), {"o": org_id})
+        await eng.dispose()
+
+
+async def _seed(factory) -> dict:
+    async with factory() as db:
+        org = Organization(name=f"Bulk {uuid.uuid4()}", billing_cycle_day=1, primary_currency="EUR")
+        db.add(org)
+        await db.flush()
+        factory.orgs.append(org.id)
+        user = User(org_id=org.id, username=f"u{uuid.uuid4().hex[:12]}",
+                    email=f"{uuid.uuid4().hex[:12]}@example.com", password_hash="x",
+                    role=Role.MEMBER, is_active=True, email_verified=True)
+        kind = AccountType(org_id=org.id, name="Checking", slug="checking", is_system=False)
+        c1, c2 = (Category(org_id=org.id, name=n, type=CategoryType.EXPENSE) for n in ("Food", "Fun"))
+        other = Tag(org_id=org.id, name="added elsewhere", name_normalized="added elsewhere")
+        db.add_all([user, kind, c1, c2, other,
+                    OrgFeatureOverride(org_id=org.id, feature_key="ai.agent", value=True)])
+        await db.flush()
+        accts = [Account(org_id=org.id, name=n, account_type_id=kind.id, balance=Decimal("100.00"), currency="EUR")
+                 for n in ("Main", "Second")]
+        db.add_all(accts)
+        await db.flush()
+        # Rows 1 and 2 on accounts A, B; rows 3 and 4 on B, A.
+        txs = [Transaction(org_id=org.id, account_id=accts[k].id, category_id=c1.id, description=d,
+                           amount=Decimal("5.00"), type=TransactionType.EXPENSE,
+                           status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START)
+               for k, d in ((0, "SHOP ONE"), (1, "SHOP TWO"), (1, "SHOP THREE"), (0, "SHOP FOUR"))]
+        for tx in txs:  # one flush each: the ids follow this order
+            db.add(tx)
+            await db.flush()
+        await db.commit()
+        return {"user": user.id, "c2": c2.id, "other": other.id, "accts": [x.id for x in accts],
+                "txs": [t.id for t in txs[:2]], "crossed": [t.id for t in txs[2:]]}
+
+
+async def test_two_confirms_crossing_accounts_do_not_deadlock(factory, monkeypatch):
+    """FENCE. Wrong implementation: locking each account only when its row is
+    updated. One confirm then holds A and waits for B while the other holds B
+    and waits for A, and MySQL kills one of them."""
+    s = await _seed(factory)
+    staged = [await _invoke(factory, s["user"], "transactions_bulk_update", {"ids": ids, "status": "pending"})
+              for ids in (s["txs"], s["crossed"])]
+    real = transaction_service.update_transaction
+
+    async def slow(*args, **kw):
+        out = await real(*args, **kw)
+        await asyncio.sleep(1)  # the other confirm reaches its first row
+        return out
+
+    monkeypatch.setattr(transaction_service, "update_transaction", slow)
+    done = await asyncio.gather(*(_confirm(factory, s["user"], x["action_id"]) for x in staged))
+    assert [d["status"] for d in done] == ["done", "done"]
+    async with factory() as db:
+        balances = (await db.scalars(select(Account.balance).where(Account.id.in_(s["accts"])))).all()
+    assert balances == [Decimal("110.00")] * 2
+
+
+async def test_a_tag_added_after_the_confirms_snapshot_survives(factory, monkeypatch):
+    """FENCE. Wrong implementation: merging onto a plain read of the row's
+    tags. The confirm's snapshot predates the other session's commit, so the
+    merge would not know the tag and replacing the set would delete it, with
+    no Change on the card saying so."""
+    s = await _seed(factory)
+    staged = await _invoke(factory, s["user"], "transactions_bulk_update",
+                           {"ids": s["txs"], "category_id": s["c2"], "tags": ["new tag"]})
+    real, seen = registry.check_gates, []
+
+    async def gates(db, *args, **kw):
+        out = await real(db, *args, **kw)
+        # Inside the confirm, past its first read: another session tags a row.
+        await db.execute(select(TransactionTag))
+        async with factory() as elsewhere:
+            elsewhere.add(TransactionTag(transaction_id=s["txs"][0], tag_id=s["other"]))
+            await elsewhere.commit()
+        seen.append((await db.execute(select(TransactionTag.tag_id).where(
+            TransactionTag.transaction_id == s["txs"][0]))).all())
+        return out
+
+    monkeypatch.setattr(registry, "check_gates", gates)
+    done = await _confirm(factory, s["user"], staged["action_id"])
+    assert done["status"] == "done"
+    assert seen == [[]], "the confirm's snapshot already saw the tag: this proves nothing"
+    async with factory() as db:
+        rows = (await db.execute(
+            select(TransactionTag.transaction_id, Tag.name_normalized).join(Tag, Tag.id == TransactionTag.tag_id)
+            .where(TransactionTag.transaction_id.in_(s["txs"]))
+        )).all()
+        assert set((await db.scalars(select(Transaction.category_id).where(
+            Transaction.id.in_(s["txs"])))).all()) == {s["c2"]}
+    first, second = s["txs"]
+    assert sorted(rows) == [(first, "added elsewhere"), (first, "new tag"), (second, "new tag")]

@@ -886,6 +886,22 @@ jobs:
             exit 1
           fi
 
+      # TBD-671. The agent's bulk tag merge must read a row's tags with a lock:
+      # under REPEATABLE READ a plain read misses a tag another session just
+      # added, and replacing the set would delete it. A skip is red, as above.
+      - name: Run the bulk update fence against MySQL
+        working-directory: backend
+        env:
+          BULK_UPDATE_MYSQL_URL: ${{ env.DATABASE_URL }}
+          BULK_UPDATE_MYSQL_REQUIRED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/agent/test_bulk_update_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/bulk-update.log
+          if grep -q '^SKIPPED' /tmp/bulk-update.log; then
+            echo "the bulk update fence did not run"
+            exit 1
+          fi
+
       # TBD-508. Concurrent first accounts in a fresh org must not deadlock on
       # the one-currency check's gap lock (a 500) and must leave the org in one
       # currency; both rest on InnoDB locks, so the fences run here. A skip is

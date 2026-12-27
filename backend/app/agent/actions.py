@@ -22,8 +22,9 @@ Every write bucket fails CLOSED: no store connection, or any store error, is
 ``limits_unavailable`` (503), never an unmetered write.
 
 Known ceiling: services commit internally, so the re-preview and the execute
-are two transactions. The window is milliseconds and the REST routes these
-tools mirror are already last-write-wins.
+are two transactions (one for the multi-row tools, TBD-671). The window is
+milliseconds and the REST routes these tools mirror are already
+last-write-wins.
 """
 from __future__ import annotations
 
@@ -186,6 +187,14 @@ def _preview_dict(pv: Preview) -> dict[str, Any]:
         "warnings": list(pv.warnings),
         "context": dict(pv.context),
     }))
+
+
+def listed_in_full(pv: Preview, detail: str) -> Preview:
+    """``pv``, or a refusal saying ``detail`` if it is over the cap: for a tool
+    whose rows are each the person's to read, so never summarised."""
+    if len(_canonical(_preview_dict(pv)).encode()) > MAX_PREVIEW_BYTES:
+        raise ToolError("payload_too_large", detail)
+    return pv
 
 
 def _row_key(c: dict[str, Any]) -> tuple[str, str]:

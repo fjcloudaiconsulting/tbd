@@ -125,6 +125,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_pair", "transactions_unpair", "transactions_skip",
+        "transactions_batch_create", "transactions_bulk_update",  # TBD-671
     ])
     assert {t.name for t in TOOLS if t.risk == "write"} == {
         "budgets_update_amount", "transactions_set_category", "transactions_update",
@@ -166,6 +167,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_skip",
+        "transactions_batch_create", "transactions_bulk_update",  # TBD-671
     }
 
 
@@ -400,6 +402,10 @@ def _valid_base(tool) -> dict:
             "transaction_id": 1, "expense_fallback_category_id": 1, "income_fallback_category_id": 2,
         },
         "transactions_skip": {"transaction_id": 1},
+        "transactions_batch_create": {"rows": [{"row_number": 1, "transaction": {
+            "account_id": 1, "category_id": 2, "description": "x", "amount": "1.00", "type": "expense",
+            "date": "2026-01-01"}}]},
+        "transactions_bulk_update": {"ids": [1], "tags": ["Travel"]},
     }.get(tool.name, {})
 
 

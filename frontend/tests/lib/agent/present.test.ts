@@ -89,7 +89,18 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_transfer", "s", [])).toBe("Move money between accounts");
   });
 
-  it("the pair and unpair tools have headlines", () => {
+  it("a multi-row change names its rules by description and its new tags by number (TBD-671)", () => {
+    expect(rowLabel(c({ entity: "category_rules", id: { untrusted: "COFFEE BAR" }, field: "category_id" })))
+      .toBe("COFFEE BAR");
+    const link = (after: ActionChange["after"]) => changeValue(
+      c({ entity: "transaction_tags", id: "new:3", field: "tag_id", before: null, after }), "after", undefined, {});
+    expect([link("new:2"), link("new:tag:1"), link("new:tag"), link(4)])
+      .toEqual(["new tag 2", "new tag 1", "the new tag", "tag #4"]);
+  });
+
+  it("the multi-row, pair and unpair tools have headlines", () => {
+    expect(actionHeadline("transactions_batch_create", "s", [])).toBe("Add several transactions");
+    expect(actionHeadline("transactions_bulk_update", "s", [])).toBe("Edit several transactions");
     expect(actionHeadline("transactions_pair", "s", [])).toBe("Pair two transactions as a transfer");
     expect(actionHeadline("transactions_unpair", "s", [])).toBe("Unpair two transfer transactions");
   });
