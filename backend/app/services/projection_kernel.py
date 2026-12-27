@@ -99,6 +99,18 @@ class Baseline:
     series_dates: dict[int, list[datetime.date]]
 
 
+async def cc_payment_amounts(
+    db: AsyncSession, cc_ids: list[int],
+) -> dict[tuple[int, int, int], Decimal]:
+    """Payment overrides for cards already scoped to the organization."""
+    rows = (await db.execute(
+        select(CcCyclePayment.account_id, CcCyclePayment.period_anchor_year,
+               CcCyclePayment.period_anchor_month, CcCyclePayment.amount)
+        .where(CcCyclePayment.account_id.in_(cc_ids))
+    )).all()
+    return {(aid, y, m): Decimal(str(amt)) for aid, y, m, amt in rows}
+
+
 async def baseline(
     db: AsyncSession,
     org_id: int,
@@ -326,12 +338,7 @@ async def baseline(
     if cc_accounts:
         cc_ids = [a.id for a in cc_accounts]
 
-        pcp_rows = (await db.execute(
-            select(CcCyclePayment.account_id, CcCyclePayment.period_anchor_year,
-                   CcCyclePayment.period_anchor_month, CcCyclePayment.amount)
-            .where(CcCyclePayment.account_id.in_(cc_ids))
-        )).all()
-        per_cycle_amounts = {(aid, y, m): Decimal(str(amt)) for aid, y, m, amt in pcp_rows}
+        per_cycle_amounts = await cc_payment_amounts(db, cc_ids)
 
         # Single source of the CC ledger query (cc_statement_service):
         # UNBOUNDED (no up_to). A due cycle's payment_date is not

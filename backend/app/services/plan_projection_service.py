@@ -58,7 +58,7 @@ from app.models.category import Category
 from app.models.recurring import RecurringTransaction
 from app.models.scenario import PlanGoal, PlanGoalKind, Scenario
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
-from app.services import projection_kernel
+from app.services import cc_forecast_service, projection_kernel
 from app.services.cc_cycle_service import resolve_cycle_for_account
 from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.currency_service import normalise_currency
@@ -628,12 +628,55 @@ def _grow(start: Decimal, flows: Sequence[Decimal], r: Decimal) -> list[Decimal]
     return out
 
 
-def _loan_payoff(owed: Decimal, payment: Decimal, apr: Decimal | None, months: int) -> list[Decimal]:
+async def _late_payments(
+    db: AsyncSession, org_id: int, start: datetime.date, end: datetime.date,
+    cards: dict[int, int | None], by_id: dict[int, projection_kernel.AccountBaseline],
+) -> list[tuple[int, datetime.date, Decimal]]:
+    """One-off pending legs beyond the daily walk. Only a card's payer moves cash."""
+    if start > end:
+        return []
+    eff = effective_period_date_expr()
+    rows = await db.execute(select(
+        Transaction.id, Transaction.account_id, eff, signed_amount_expr(), Transaction.linked_transaction_id,
+    ).where(
+        Transaction.org_id == org_id, Transaction.status == TransactionStatus.PENDING,
+        Transaction.recurring_id.is_(None), Transaction.is_manual_adjustment.is_(False),
+        non_reverted_transaction_filter(), eff.between(start, end),
+    ))
+    payments = []
+    ledgers: dict[int, list[Point]] = {}
+    credits: dict[int, list[tuple]] = {}
+    for tid, aid, day, delta, linked in rows:
+        day = projection_kernel._as_date(day)
+        if aid not in cards:
+            payments.append((aid, day, delta))
+        elif cards[aid] is not None:
+            ledgers.setdefault(aid, []).append((day, delta))
+            if linked is not None and delta > 0:
+                credits.setdefault(aid, []).append((tid, day, delta))
+    if ledgers:
+        overrides = await projection_kernel.cc_payment_amounts(db, list(ledgers))
+        for aid, ledger in ledgers.items():
+            # The walk's closing debt is already accounted for in lifetime.
+            for day, amount in cc_forecast_service.synthesize_account_cc_payments(
+                by_id[aid].account, p_start=start, p_end=end, opening_balance=_ZERO,
+                ledger=ledger, credits=credits.get(aid, []), per_cycle_amounts=overrides,
+            ):
+                payments.append((cards[aid], day, -amount))
+    return payments
+
+
+def _loan_payoff(
+    owed: Decimal, payment: Decimal, apr: Decimal | None, months: int, entered: dict[int, Decimal],
+) -> list[Decimal]:
     """Payments, month by month, until ``owed`` is paid: interest first, the last one short."""
     r, out = _monthly_rate(apr or _ZERO), []
     while owed > 0 and len(out) < months:
         owed += owed * r
-        pay = min(payment, owed)
+        # A manual transfer has already debited its payer and replaces this instalment.
+        paid = entered.get(len(out), _ZERO)
+        owed -= paid
+        pay = _ZERO if paid else min(payment, owed)
         owed -= pay
         out.append(pay)
     return out
@@ -749,12 +792,25 @@ async def lifetime(
         for month, total in _month_ends(moved).items():
             end_flow(a.account.id, at(month), total - previous)
             previous = total
+    last = months[-1] + relativedelta(months=1) - datetime.timedelta(days=1)
+    entered: dict[int, dict[int, Decimal]] = {}
+    for aid, day, delta in await _late_payments(
+        db, org_id, horizon + datetime.timedelta(days=1), last, cards, by_id,
+    ):
+        m = index[_month_of(day)]
+        if aid in loans and delta > 0:
+            payments = entered.setdefault(aid, {})
+            k = m - DETAILED_MONTHS
+            payments[k] = payments.get(k, _ZERO) + delta
+        else:
+            end_flow(aid, m, delta)
+
     # Past the walk, every occurrence to the last.
     for r in finite:
         if r.is_active:
             book_legs(r, [d for d in occurrences_in_window(
                 r.next_due_date, r.frequency, horizon + datetime.timedelta(days=1),
-                months[-1] + relativedelta(months=1) - datetime.timedelta(days=1),
+                last,
                 budget=remaining_occurrences(r),
             ) if d > horizon])
 
@@ -779,7 +835,7 @@ async def lifetime(
         if payment <= 0:
             continue
         payoff = _loan_payoff(-a.points[-1][1], payment, a.account.interest_rate_apr,
-                              n - DETAILED_MONTHS)
+                              n - DETAILED_MONTHS, entered.get(loan_id, {}))
         for k, pay in enumerate(payoff):
             for account_id, share in payers:
                 end_flow(account_id, DETAILED_MONTHS + k, -pay * share / payment)
