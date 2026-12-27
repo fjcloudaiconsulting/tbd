@@ -253,21 +253,17 @@ export default function ForecastPlansClient({
   // no periods, so the hazard is latent today; keep the deferral anyway, it
   // costs one tick and protects any future seeded render.
   //
-  // ⚠ UNFENCED ON PURPOSE — UNTESTABLE IN THIS SUITE, not "covered".
-  // Two decisions in this block have NO test and cannot get an honest one:
+  // ⚠ FENCED — tests/app/forecast-plans-ssr-clock.test.tsx (TBD-265), which
+  // server-renders with seeded periods and then hydrates across a UTC server /
+  // UTC+12 reader date boundary:
   //
-  //   1. The deferral itself. Its whole observable is that the SERVER pass
-  //      and the FIRST CLIENT pass agree. jsdom runs one pass in one
-  //      timezone; there is no second render under a different clock to
-  //      compare it against, so any "test" here would assert the post-mount
-  //      state — which is identical with or without the deferral.
-  //   2. `isCurrentPeriod` being computed OUTSIDE the deferral (below). Its
-  //      observable is a one-tick pill flash on the very first committed
-  //      frame. RTL flushes effects inside `act`, so the pre-effect frame is
-  //      never inspectable; a test would only ever see the settled tree.
-  //
-  // Recorded so nobody reads the fences on this file as covering them. If
-  // either is changed, the reviewer is the gate, not the suite.
+  //   1. The deferral itself. F1 asserts the SERVER-rendered tree carries no
+  //      clock-derived label (red if `today` is read during render); F2
+  //      asserts the hydrated tree carries the reader's LOCAL date, not the
+  //      UTC server's (red if the effect reads the server's date).
+  //   2. `isCurrentPeriod` being computed OUTSIDE the deferral (below). F3
+  //      asserts the server pass already shows the current pill and guidance
+  //      and hides the Today button (red if it is gated behind `today`).
   const [today, setToday] = useState<string | null>(null);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- deferring the LOCAL clock past hydration is the point: reading it during render would diverge from the server's UTC render on a no_open roster
