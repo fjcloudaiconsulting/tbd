@@ -4,6 +4,7 @@ import { apiFetch } from "@/lib/api";
 import type { BillingPeriod, ForecastPlan } from "@/lib/types";
 import {
   renderThenHydrate,
+  serverNode,
   serverText,
   type SplitClock,
 } from "../utils/ssr-render";
@@ -62,6 +63,15 @@ function mount(periods: BillingPeriod[]) {
       initialPlan={null as ForecastPlan | null}
     />,
     CLOCKS,
+  );
+}
+
+// The "current" badge is its own leaf span with exactly that text; the
+// guidance sentence also says "current period", so a substring check on the
+// whole tree would not tell the badge apart.
+function hasCurrentPill(root: ParentNode): boolean {
+  return Array.from(root.querySelectorAll("span")).some(
+    (el) => el.children.length === 0 && el.textContent === "current",
   );
 }
 
@@ -130,16 +140,21 @@ describe("TBD-265 F3: isCurrentPeriod stays outside the deferral", () => {
 
   it("server HTML already shows the current period and hides the Today button", async () => {
     // Kills: gating isCurrentPeriod behind `today` (selectedPeriod && today ?
-    // isOpenPeriod(selectedPeriod) : false). On the server pass today is null,
-    // so the current pill and guidance vanish and the Today button appears.
+    // isOpenPeriod(selectedPeriod) : false), and the subtler pill-only
+    // `{isCurrentPeriod && today && (` on the badge. On the server pass today
+    // is null, so the "current" pill (and, for the broader mutation, the
+    // guidance) vanish and the Today button appears.
     const r = await mount([OPEN_PERIOD]);
     try {
-      const before = serverText(r.serverHtml);
+      const beforeNode = serverNode(r.serverHtml);
+      const before = beforeNode.textContent ?? "";
+      expect(hasCurrentPill(beforeNode)).toBe(true);
       expect(before).toContain(CURRENT_GUIDANCE);
       expect(before).not.toContain("Today");
       expect(r.hydrationErrors).toEqual([]);
 
       const hydrated = r.container.textContent ?? "";
+      expect(hasCurrentPill(r.container)).toBe(true);
       expect(hydrated).toContain(CURRENT_GUIDANCE);
       expect(hydrated).not.toContain("Today");
     } finally {

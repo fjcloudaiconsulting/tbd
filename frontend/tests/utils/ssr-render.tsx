@@ -18,6 +18,12 @@ import { vi } from "vitest";
  * Both passes see the same `instant`; only `process.env.TZ` changes, so the
  * two local dates disagree exactly as they do for a reader in another zone.
  * Only `Date` is faked — React's scheduler keeps real timers.
+ *
+ * During the server pass `window` is stubbed away via `vi.stubGlobal` (and
+ * restored afterwards), so a `typeof window` branch takes the server path and
+ * a wrong branch shows up as a hydration error. Other jsdom globals
+ * (`document`, `navigator`, ...) still exist in that pass; do not rely on
+ * them being absent to detect a server render.
  */
 export type SplitClock = {
   /** IANA zone of the server pass (production Node runs UTC). */
@@ -58,7 +64,15 @@ export async function renderThenHydrate(
   const hydrationErrors: unknown[] = [];
   try {
     process.env.TZ = serverTz;
-    const serverHtml = renderToString(ui);
+    // Production Node has no `window`; hide jsdom's during the server pass so
+    // `typeof window` branches take the server path.
+    vi.stubGlobal("window", undefined);
+    let serverHtml: string;
+    try {
+      serverHtml = renderToString(ui);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     process.env.TZ = readerTz;
     // serverHtml is this run's own renderToString output, not untrusted input.
     container.innerHTML = serverHtml;
@@ -95,9 +109,14 @@ export async function renderThenHydrate(
   }
 }
 
-/** Parse a server-rendered string into a detached node for text assertions. */
-export function serverText(serverHtml: string): string {
+/** Parse a server-rendered string into a detached node for DOM assertions. */
+export function serverNode(serverHtml: string): HTMLElement {
   const host = document.createElement("div");
   host.innerHTML = serverHtml;
-  return host.textContent ?? "";
+  return host;
+}
+
+/** Text content of a server-rendered string. */
+export function serverText(serverHtml: string): string {
+  return serverNode(serverHtml).textContent ?? "";
 }
