@@ -1,6 +1,7 @@
-"""LAI.3 — Smart Budget Rebalance router.
+"""LAI.3 — Smart Budget Rebalance router, and AI budget suggestions (TBD-882).
 
-Endpoint: ``POST /api/v1/ai/budget/rebalance``.
+Endpoints: ``POST /api/v1/ai/budget/rebalance`` (described here) and
+``POST /api/v1/ai/budget/suggest`` (see ``ai_suggest_service``).
 
 Asks the LLM for category-level budget deltas via
 ``budget_rebalance_service.suggest_rebalance``. The response is a
@@ -23,9 +24,16 @@ from app.auth.feature_deps import require_feature
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models.user import User
-from app.rate_limit import get_client_ip
+from app.rate_limit import get_client_ip, limiter, user_rate_limit_key
+from app.rate_limit_overrides import dynamic_limit, load_rate_limit_overrides
+from app.schemas.ai_suggest import BudgetSuggestResponse, SuggestRequest
 from app.schemas.budget_rebalance import BudgetRebalanceResponse
-from app.services import ai_routing_service, audit_service, budget_rebalance_service
+from app.services import (
+    ai_routing_service,
+    ai_suggest_service,
+    audit_service,
+    budget_rebalance_service,
+)
 from app.services.ai_feature_map import ui_to_routing
 
 # ⚠ ALIASED, not imported plain. ``app.auth.feature_deps.require_feature``
@@ -129,3 +137,49 @@ async def rebalance(
     )
 
     return response
+
+
+@router.post(
+    "/suggest",
+    response_model=BudgetSuggestResponse,
+    dependencies=[Depends(require_feature("ai.budget")), Depends(load_rate_limit_overrides)],
+)
+# Per user: an organization on its own provider key with no cap set has no
+# other limit on spending.
+@limiter.limit(dynamic_limit("ai_budget.suggest", "20/hour"), key_func=user_rate_limit_key)
+async def suggest(
+    request: Request,
+    body: SuggestRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> BudgetSuggestResponse:
+    """Suggest budgets for the open or next period. Saves nothing.
+
+    The amounts are calculated; the AI may adjust them, following an optional
+    instruction. Without AI the calculated amounts come back with a
+    ``fallback_reason``. The audit row carries no instruction and no reasons.
+    """
+    out = await ai_suggest_service.suggest_budgets(
+        db, current_user.org_id, period_start=body.period_start,
+        instruction=body.instruction, session_factory=session_factory,
+    )
+    await audit_service.record_audit_event(
+        session_factory,
+        event_type="ai.budget.suggest.requested",
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        target_org_id=current_user.org_id,
+        target_org_name=None,
+        request_id=logs.CONTEXT.get({}).get("request_id"),
+        ip_address=get_client_ip(request),
+        # Nothing to suggest is the user's data, not a failure.
+        outcome="success" if out.fallback_reason in (None, "nothing_to_suggest") else "failure",
+        detail={
+            "source": out.source,
+            "fallback_reason": out.fallback_reason,
+            "suggestion_count": len(out.suggestions),
+            "instruction_present": body.instruction is not None,
+        },
+    )
+    return out

@@ -276,6 +276,12 @@ export default function PrivacyPolicyPage() {
                 each category, plus category names.
               </li>
               <li>
+                Budget suggestions: calculated spending amounts for each
+                category, budget amounts, category names, the period and your
+                currency, plus the instruction you type, if any. No
+                transaction descriptions, merchants or account names.
+              </li>
+              <li>
                 Plans smart suggestions, when available: the plan type and
                 length, the plan&rsquo;s numeric assumptions, and the average
                 monthly net of each account, without account names.
