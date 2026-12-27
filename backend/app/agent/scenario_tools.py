@@ -154,14 +154,16 @@ class ProjectArgs(BaseModel):
 
 
 def _condensed(projection: dict) -> dict:
-    """The route's figures at each month's end, and the lifetime's once a year:
-    the daily series of one plan alone would overflow the chat's result cap."""
+    """The route's figures at each month's end, and the lifetime's once a year,
+    without the overlays (one row per goal and month; ``months`` has their
+    total): whole, they overflow the chat's result cap, which cuts plans off."""
     def month_ends(series: list) -> list:
         return list({day[:7]: [day, balance] for day, balance in series}.values())
 
     out = {**projection, "actual": month_ends(projection["actual"]),
            "with_plans": month_ends(projection["with_plans"]),
            "goal_accounts": {k: month_ends(v) for k, v in projection["goal_accounts"].items()}}
+    del out["overlays"]
     if life := projection["lifetime"]:
         last = len(life["months"]) - 1
         keep = sorted({*range(0, last + 1, 12), last})

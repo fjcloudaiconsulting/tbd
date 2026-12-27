@@ -187,8 +187,9 @@ async def test_the_projection_tools_answer_with_the_routes_figures(factory, w):
         for k in ("actual", "with_plans"):
             assert got[k] == _month_ends(want[k]), k
         assert got["goal_accounts"] == {k: _month_ends(v) for k, v in want["goal_accounts"].items()}
-        for k in ("currency", "months", "overlays", "over_funded"):
+        for k in ("currency", "months", "over_funded"):
             assert got[k] == want[k], k
+        assert set(want) - set(got) == {"overlays"}
         seen.append(got["with_plans"])
     assert seen[0] != seen[1]  # the toggle counts
     life, full = got["lifetime"], want["lifetime"]
@@ -210,6 +211,22 @@ async def test_the_projection_tools_answer_with_the_routes_figures(factory, w):
     assert got[0]["projection"]["with_plans"] != got[1]["projection"]["with_plans"]
     async with factory() as db:
         assert await _snap(await db.connection()) == before
+
+
+async def test_three_plans_with_goals_reach_the_chat_whole(factory, w):
+    """FENCE (TBD-875). Wrong implementation: a row per goal and month, which
+    pushes the third plan past the cap."""
+    a = w["A"]
+    plans = await _ids(factory, *[_draft(a, f"Plan {i}", funding_account_id=a["acct"]) for i in range(3)])
+    await _ids(factory, *[PlanGoal(
+        org_id=a["org"], scenario_id=p, tier=PlanGoalTier.WANT, name=f"Goal {i}", kind=PlanGoalKind.MONTHLY_SPEND,
+        monthly_amount=Decimal("12.00")) for p in plans for i in range(3)])
+    got = await _invoke(factory, a["member"], "plans_compare", {"plan_id": plans})
+    chat = json.loads(agent_chat._tool_message("c", got)["content"])
+    assert [c["plan_id"] for c in chat] == plans
+    for shown, whole in zip(chat, got, strict=True):
+        assert all(shown["projection"][k] == whole["projection"][k] for k in ("actual", "with_plans", "months"))
+        assert Decimal(shown["projection"]["months"][1]["allocated"]) == 36
 
 
 @pytest.mark.parametrize("tool", ["plans_project", "plans_compare"])
