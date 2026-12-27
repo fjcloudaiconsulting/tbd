@@ -473,11 +473,12 @@ describe("AccountMonthEndForecast — low balance warning (TBD-198)", () => {
     // The icon carries NO meaning and must not be announced.
     //
     // Fenced with the repo's decorative-icon rule
-    // (`tests/utils/decorative-icon.ts`): a bare `aria-hidden` assertion is
-    // vacuous on a lucide glyph because the library injects the prop itself.
-    // The helper pins both the attribute AND the absence of an accessible
-    // name, so it goes red if the icon is announced (an `aria-label` or
-    // `role="img"`) or loses `aria-hidden`.
+    // (`tests/utils/decorative-icon.ts`): the rendered `aria-hidden` pins
+    // that the icon is hidden, which is the same detection a bare assertion
+    // gives (an announced icon stops lucide's injection and loses the
+    // attribute). It cannot fence the source prop: deleting `aria-hidden`
+    // from the JSX stays green because lucide injects it. The helper adds the
+    // shared rule, the null and `.lucide` guards, and a clearer message.
     const icon = badge.querySelector("svg");
     expectDecorativeIcon(icon);
 

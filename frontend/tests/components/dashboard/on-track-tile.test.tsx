@@ -268,7 +268,7 @@ describe("OnTrackTile — verdict icon (lucide, not unicode)", () => {
     );
     const svg = container.querySelector("h2 svg");
     expectDecorativeIcon(svg);
-    expect(svg?.classList.contains("lucide")).toBe(true);
+    expect(svg?.classList.contains("lucide-check")).toBe(true);
   });
 
   it("OVER BUDGET renders a decorative lucide AlertTriangle icon (not announced)", () => {

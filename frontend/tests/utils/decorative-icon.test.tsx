@@ -12,7 +12,7 @@ function renderIcon(el: React.ReactElement): Element {
 /**
  * Fence on the fence: the sweep in the lucide tests is only worth anything if
  * `expectDecorativeIcon` actually goes RED when the icon is announced. Each
- * case below is the wrong implementation the helper exists to forbid.
+ * case below is one row of the measured table in the helper's docstring.
  */
 describe("expectDecorativeIcon (the decorative-icon rule)", () => {
   it("passes for a lucide icon hidden from assistive tech", () => {
@@ -25,19 +25,29 @@ describe("expectDecorativeIcon (the decorative-icon rule)", () => {
     expect(() => expectDecorativeIcon(svg)).toThrow();
   });
 
-  it("fails when the icon is announced by role img + label", () => {
-    const svg = renderIcon(<Check role="img" aria-label="Verdict" />);
+  it("fails when the icon is announced by aria-labelledby", () => {
+    const svg = renderIcon(<Check aria-labelledby="verdict-label" />);
     expect(() => expectDecorativeIcon(svg)).toThrow();
   });
 
-  it("fails when the icon is announced by children plus a label", () => {
-    const svg = renderIcon(<Check aria-label="Verdict">check</Check>);
+  it("fails for role img with no label (only the attribute check catches it)", () => {
+    const svg = renderIcon(<Check role="img" />);
     expect(() => expectDecorativeIcon(svg)).toThrow();
   });
 
   it("fails when aria-hidden is explicitly false", () => {
     const svg = renderIcon(<Check aria-hidden="false" />);
     expect(() => expectDecorativeIcon(svg)).toThrow();
+  });
+
+  it("stays green when aria-hidden is true alongside a label (still hidden)", () => {
+    const svg = renderIcon(<Check aria-hidden="true" aria-label="Verdict" />);
+    expect(() => expectDecorativeIcon(svg)).not.toThrow();
+  });
+
+  it("stays green for children alone (measured limit: children do not stop the injection)", () => {
+    const svg = renderIcon(<Check>check</Check>);
+    expect(() => expectDecorativeIcon(svg)).not.toThrow();
   });
 
   it("fails for a hand-written svg (not a lucide icon)", () => {
