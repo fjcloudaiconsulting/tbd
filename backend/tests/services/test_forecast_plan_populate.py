@@ -1605,3 +1605,73 @@ async def test_far_future_period_keeps_the_same_history_window(
     ), gid)
     assert item.planned_amount == Decimal("300.00")
     assert item.source == "history"
+
+
+# ── compute_group_sources: the three amounts, before anyone combines them ────
+
+
+async def _seed_groceries_with_all_three_sources(session_factory, seed: dict) -> int:
+    """Groceries: a 400 template, 30 of own rows in May, 60/month of history."""
+    gid = seed["groceries_id"]
+    await _template(session_factory, seed, gid, 400, datetime.date(2026, 5, 5))
+    async with session_factory() as db:
+        for month in (2, 3, 4):
+            db.add(_settled(seed, gid, 60, datetime.date(2026, month, 10)))
+        db.add(_row(seed, gid, 30, datetime.date(2026, 5, 12)))
+        await db.commit()
+    return gid
+
+
+async def _group_sources(factory, seed: dict, group_key):
+    async with factory() as db:
+        return await forecast_plan_service.compute_group_sources(
+            db, seed["org_id"], seed["may_start"], seed["may_end"],
+            group_key=group_key, currency_scope=None,
+            today=datetime.date(2026, 5, 19),
+        )
+
+
+@pytest.mark.asyncio
+async def test_group_sources_are_returned_separately(session_factory):
+    """400 / 30 / 60 stay three amounts, and populate plans 400 + max(60, 30)."""
+    seed = await _seed(session_factory)
+    gid = await _seed_groceries_with_all_three_sources(session_factory, seed)
+
+    sources = await _group_sources(session_factory, seed, lambda cat_id: cat_id)
+    assert sources == {
+        (gid, "expense"): forecast_plan_service.GroupSources(
+            recurring=Decimal("400"), own_rows=Decimal("30"), history=Decimal("60"),
+        ),
+    }
+
+    [item] = _expense_items(await _populate(session_factory, seed), gid)
+    assert item.planned_amount == Decimal("460.00")
+
+
+@pytest.mark.asyncio
+async def test_a_caller_can_keep_a_category_out_of_its_masters_amounts(
+    session_factory,
+):
+    """A sub the caller groups apart is in none of its master's three amounts,
+    although master mode rolls it up."""
+    seed = await _seed(session_factory)
+    gid = await _seed_groceries_with_all_three_sources(session_factory, seed)
+    dryer = await _category(session_factory, seed, "Dryer", parent_id=gid)
+    await _template(session_factory, seed, dryer, 70, datetime.date(2026, 5, 8))
+    async with session_factory() as db:
+        for month in (3, 4):
+            db.add(_settled(seed, dryer, 900, datetime.date(2026, month, 20)))
+        db.add(_row(seed, dryer, 250, datetime.date(2026, 5, 14)))
+        await db.commit()
+
+    rolled_up = await _group_sources(session_factory, seed, lambda cat_id: gid)
+    assert rolled_up[(gid, "expense")] == forecast_plan_service.GroupSources(
+        recurring=Decimal("470"), own_rows=Decimal("280"), history=Decimal("660"),
+    )
+
+    apart = await _group_sources(
+        session_factory, seed, lambda cat_id: dryer if cat_id == dryer else gid,
+    )
+    assert apart[(gid, "expense")] == forecast_plan_service.GroupSources(
+        recurring=Decimal("400"), own_rows=Decimal("30"), history=Decimal("60"),
+    )
