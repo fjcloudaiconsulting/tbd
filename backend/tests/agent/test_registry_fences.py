@@ -124,6 +124,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plan_goal_create", "plan_goal_update", "plan_goal_delete",
         "plans_finish", "plans_start",  # TBD-604
         "plans_project", "plans_compare",  # TBD-875
+        "budgets_suggestion_base", "forecast_plan_suggestion_base",  # TBD-880
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_pair", "transactions_unpair", "transactions_skip",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671

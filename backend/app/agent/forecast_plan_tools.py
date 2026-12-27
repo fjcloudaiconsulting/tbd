@@ -30,7 +30,7 @@ from app.models.billing import BillingPeriod
 from app.models.forecast_plan import ForecastItemType, ForecastPlan, ForecastPlanItem, ItemSource, PlanStatus
 from app.models.user import Role
 from app.routers import forecast_plans as forecast_plans_router
-from app.services import billing_service
+from app.services import billing_service, suggestion_base_service
 from app.services import forecast_plan_service as svc
 from app.services.exceptions import NotFoundError, ValidationError
 from app.services.feature_gate import Feature
@@ -56,6 +56,22 @@ register(ToolSpec(
     min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/forecast-plans/current"),
     description="A billing period's forecast plan and its items with ids, or null (default: the open period).",
     run=_get,
+))
+
+
+async def _suggestion_base(ctx: ToolContext, args: PeriodArgs) -> dict:
+    out = await suggestion_base_service.forecast_base(ctx.db, ctx.org_id, period_start=args.period_start)
+    return out.model_dump(mode="json")
+
+
+register(ToolSpec(
+    name="forecast_plan_suggestion_base", risk="read", args=PeriodArgs, product_area=FORECAST,
+    min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/forecast-plans/suggestion-base"),
+    description=(
+        "Calculated income and expense items to base forecast plan suggestions on, for the open "
+        "billing period or the next one, plus the items its plan already has."
+    ),
+    run=_suggestion_base, loads_with_domain=True,
 ))
 
 
