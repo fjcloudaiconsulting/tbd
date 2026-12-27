@@ -107,17 +107,17 @@ function makeComparison(planId: number) {
     projection: {
       currency: "EUR",
       actual: [
-        ["2026-06", "4000.00"],
-        ["2026-07", "4100.00"],
+        ["2026-06-30", "4000.00"],
+        ["2026-07-31", "4100.00"],
       ] as [string, string][],
       with_plans: [
-        ["2026-06", "3900.00"],
-        ["2026-07", "3950.00"],
+        ["2026-06-30", "3900.00"],
+        ["2026-07-31", "3950.00"],
       ] as [string, string][],
       goal_accounts: {},
       months: [
-        { month: "2026-06", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
-        { month: "2026-07", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
+        { month: "2026-06-01", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
+        { month: "2026-07-01", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
       ],
       overlays: [],
       over_funded: [],
@@ -226,10 +226,16 @@ describe("/plans/compare page", () => {
     expect((screen.getByTestId("compare-run") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a 404 from the projection endpoint shows the unavailable state, not an error", async () => {
+  it("a 404 from the projection endpoint plus a 404 list reload shows the unavailable state", async () => {
     setUser();
+    let listCalls = 0;
     apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
+      if (url === "/api/v1/scenarios") {
+        listCalls += 1;
+        // The reload after the compare 404 fails the same way: gate closed.
+        if (listCalls > 1) return Promise.reject(new ApiResponseError(404, "not found"));
+        return Promise.resolve(PLANS);
+      }
       if (url.startsWith("/api/v1/scenarios/projection/compare")) {
         return Promise.reject(new ApiResponseError(404, "not found"));
       }
@@ -244,6 +250,62 @@ describe("/plans/compare page", () => {
 
     await screen.findByTestId("plans-feature-unavailable");
     expect(screen.getByText(/This feature is currently unavailable/i)).toBeInTheDocument();
+  });
+
+  it("a 404 with a working list reload means a selected plan was deleted", async () => {
+    setUser();
+    let listCalls = 0;
+    apiFetchMock.mockImplementation(((url: string) => {
+      if (url === "/api/v1/scenarios") {
+        listCalls += 1;
+        // The reload no longer contains plan 2: it was deleted meanwhile.
+        return Promise.resolve(listCalls === 1 ? PLANS : PLANS.filter((p) => p.id !== 2));
+      }
+      if (url.startsWith("/api/v1/scenarios/projection/compare")) {
+        return Promise.reject(new ApiResponseError(404, "not found"));
+      }
+      return Promise.resolve(undefined);
+    }) as never);
+
+    render(<ComparePlansPage />);
+    await screen.findByTestId("compare-plan-checkbox-1");
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    fireEvent.click(screen.getByTestId("compare-run"));
+
+    await screen.findByText(/no longer exists\. Pick again\./i);
+    expect(screen.queryByTestId("plans-feature-unavailable")).not.toBeInTheDocument();
+    // The deleted plan left the picker and the selection.
+    await waitFor(() => {
+      expect(screen.queryByTestId("compare-plan-checkbox-2")).not.toBeInTheDocument();
+    });
+    expect(
+      (screen.getByTestId("compare-plan-checkbox-1") as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  it("changing the selection clears the previous results", async () => {
+    setUser();
+    apiFetchMock.mockImplementation(((url: string) => {
+      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
+      if (url === COMPARE_URL([1, 2])) {
+        return Promise.resolve([makeComparison(1), makeComparison(2)]);
+      }
+      return Promise.resolve(undefined);
+    }) as never);
+
+    render(<ComparePlansPage />);
+    await screen.findByTestId("compare-plan-checkbox-1");
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    fireEvent.click(screen.getByTestId("compare-run"));
+    await screen.findByTestId("compare-results");
+
+    // Unticking a plan clears the chart rather than showing it stale.
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("compare-results")).not.toBeInTheDocument();
+    });
   });
 
   it("navigates back to /plans and opens a plan via /plans?open=<id>", async () => {

@@ -55,10 +55,14 @@ function lastValue(series: [string, string][]): number | undefined {
   return last ? Number(last[1]) : undefined;
 }
 
+// Series keys are full ISO dates ("2026-06-30"); format them as
+// "Mon 'YY" — or year-only once the horizon passes 36 months, matching
+// the other scenario charts.
 function tickFormatter(monthsTotal: number) {
   return (label: string) => {
-    if (!/^\d{4}-\d{2}$/.test(label)) return label;
-    const [yyyy, mm] = label.split("-");
+    const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(label);
+    if (!match) return label;
+    const [, yyyy, mm] = match;
     if (monthsTotal > 36) {
       if (mm === "01") return yyyy;
       return "";
