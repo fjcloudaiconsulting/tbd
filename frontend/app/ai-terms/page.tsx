@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-const EFFECTIVE_DATE = "October 16, 2026";
+const EFFECTIVE_DATE = "December 27, 2026";
 
 export default function AiTermsPage() {
   return (
@@ -52,9 +52,10 @@ export default function AiTermsPage() {
             <p>
               These terms apply when your organization turns on AI in The
               Better Decision. That covers the assistant, category
-              suggestions, forecast refinement, budget rebalance, Plans smart
-              suggestions (when available), and AI apps you connect to your
-              data. They add to our{" "}
+              suggestions, budget suggestions, forecast plan suggestions,
+              forecast refinement, budget rebalance, Plans smart suggestions
+              (when available), and AI apps you connect to your data. They add
+              to our{" "}
               <Link href="/terms" className="underline hover:text-accent">Terms of Service</Link>{" "}
               and{" "}
               <Link href="/privacy" className="underline hover:text-accent">Privacy Policy</Link>.
