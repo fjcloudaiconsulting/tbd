@@ -1259,8 +1259,19 @@ async def bulk_upsert(
                 f"{item_data.category_id}"
             )
 
+    # Lock the existing item rows BY PRIMARY KEY with a locking read and
+    # compare against them, not ``plan.items``: under REPEATABLE READ the
+    # relationship can still serve the pre-transaction snapshot. A range
+    # lock on plan_id would also lock the gap an empty neighbouring plan
+    # inserts into (deadlock), so lock by primary key only.
+    items = (await db.scalars(
+        select(ForecastPlanItem)
+        .where(ForecastPlanItem.id.in_([i.id for i in plan.items]))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all() if plan.items else []
     existing_map = {
-        (i.category_id, i.type.value): i for i in plan.items
+        (i.category_id, i.type.value): i for i in items
     }
 
     # Stale-write guard (TBD-881). Every row carrying an explicit

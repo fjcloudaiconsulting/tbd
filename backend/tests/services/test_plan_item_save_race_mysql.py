@@ -91,16 +91,38 @@ def _body(category_id: int, amount: str, expected) -> BulkUpsertRequest:
         planned_amount=Decimal(amount), expected_amount=expected)])
 
 
+async def _race(factory, *calls):
+    """Every session takes a plain read first — like every real request,
+    which reads the user — so REPEATABLE READ holds a stale snapshot; then
+    all sessions release on one event and call bulk_upsert together."""
+    gate = asyncio.Barrier(len(calls) + 1)
+
+    async def run(sess, call):
+        await sess.execute(select(Organization.id).limit(1))  # opens the snapshot
+        await gate.wait()  # release only once every session has its snapshot
+        return await call(sess)
+
+    sessions = [factory() for _ in calls]
+    try:
+        tasks = [asyncio.create_task(run(s, c)) for s, c in zip(sessions, calls)]
+        await gate.wait()
+        return await asyncio.gather(*tasks, return_exceptions=True)
+    finally:
+        for s in sessions:
+            await s.close()
+
+
 async def test_two_saves_expecting_the_same_amount_one_wins_one_409s(factory):
     seed = await _seed(factory)
-    async def save(sess, amount):
-        return await forecast_plan_service.bulk_upsert(
-            sess, seed["org_id"], seed["plan_id"],
-            _body(seed["rent_id"], amount, Decimal("100.00")))
-
-    async with factory() as a, factory() as b:
-        results = await asyncio.gather(save(a, "110.00"), save(b, "120.00"),
-                                       return_exceptions=True)
+    results = await _race(
+        factory,
+        lambda s: forecast_plan_service.bulk_upsert(
+            s, seed["org_id"], seed["plan_id"],
+            _body(seed["rent_id"], "110.00", Decimal("100.00"))),
+        lambda s: forecast_plan_service.bulk_upsert(
+            s, seed["org_id"], seed["plan_id"],
+            _body(seed["rent_id"], "120.00", Decimal("100.00"))),
+    )
     ok = [r for r in results if not isinstance(r, Exception)]
     conflicts = [r for r in results if isinstance(r, ConflictError)]
     assert len(ok) == 1 and len(conflicts) == 1, results
@@ -115,13 +137,13 @@ async def test_two_null_expected_saves_one_creates_one_409s(factory):
     """Both saves see the Fun item as absent; the loser's re-read under the
     lock (or the unique key) must be a 409, not a 500."""
     seed = await _seed(factory)
-    async def save(sess):
-        return await forecast_plan_service.bulk_upsert(
-            sess, seed["org_id"], seed["plan_id"],
-            _body(seed["fun_id"], "40.00", None))
-
-    async with factory() as a, factory() as b:
-        results = await asyncio.gather(save(a), save(b), return_exceptions=True)
+    results = await _race(
+        factory,
+        lambda s: forecast_plan_service.bulk_upsert(
+            s, seed["org_id"], seed["plan_id"], _body(seed["fun_id"], "40.00", None)),
+        lambda s: forecast_plan_service.bulk_upsert(
+            s, seed["org_id"], seed["plan_id"], _body(seed["fun_id"], "40.00", None)),
+    )
     ok = [r for r in results if not isinstance(r, Exception)]
     conflicts = [r for r in results if isinstance(r, ConflictError)]
     assert len(ok) == 1 and len(conflicts) == 1, results
