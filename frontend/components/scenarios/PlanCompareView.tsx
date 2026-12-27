@@ -89,7 +89,7 @@ export function PlanCompareView({
   onOpen?: (planId: number) => void;
   testId?: string;
 }) {
-  useBalancesHidden(); // repaint on Hide balances (TBD-527)
+  const hidden = useBalancesHidden(); // repaint on Hide balances (TBD-527)
 
   const nameOf = useMemo(() => {
     const map = new Map(plans.map((p) => [p.id, p.name]));
@@ -138,6 +138,53 @@ export function PlanCompareView({
   const currency = results[0]?.projection.currency ?? plans[0]?.currency ?? "EUR";
   const actualEnd = lastValue(results[0]?.projection.actual ?? []);
 
+  // One row of derived figures per plan, shared by the table (sm up)
+  // and the stacked blocks (below sm).
+  const summary = useMemo(
+    () =>
+      results.map((r, index) => {
+        const end = lastValue(r.projection.with_plans);
+        const diff =
+          end !== undefined && actualEnd !== undefined
+            ? end - actualEnd
+            : undefined;
+        // The same consequence the projection panel states: the total
+        // over the next 12 full months (months[0] is the partial
+        // current one), as a monthly and a yearly figure.
+        const { total, short, count } = yearAhead(r.projection.months);
+        const cents = Math.round(total * 100);
+        const monthly = count
+          ? formatMoney(Math.abs(total) / count, currency)
+          : "—";
+        const yearly = formatMoney(Math.abs(total), currency);
+        const fundedCount = new Set(
+          r.projection.over_funded
+            .filter((o) => o.plan_id === r.plan_id)
+            .map((o) => o.goal_id),
+        ).size;
+        return {
+          result: r,
+          index,
+          name: nameOf(r.plan_id),
+          end,
+          diffText:
+            diff !== undefined
+              ? `${diff >= 0 ? "+" : ""}${formatMoney(diff, currency)}`
+              : "—",
+          cents,
+          monthly,
+          yearly,
+          short,
+          count,
+          fundedCount,
+        };
+      }),
+    // `hidden` is read inside formatMoney; listing it repaints the memoised
+    // figures, same as useMoney does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [results, actualEnd, currency, nameOf, hidden],
+  );
+
   if (results.length === 0) {
     return (
       <p className="text-sm text-text-muted" data-testid={`${testId}-empty`}>
@@ -170,7 +217,7 @@ export function PlanCompareView({
               tickFormatter={(v) =>
                 formatMoney(typeof v === "number" ? v : Number(v), currency)
               }
-              width={104}
+              width={88}
             />
             <Tooltip
               contentStyle={{
@@ -211,7 +258,11 @@ export function PlanCompareView({
         </ResponsiveContainer>
       </div>
 
-      <div className="overflow-x-auto" data-testid={`${testId}-summary`}>
+      {/* Below sm the table's columns cannot fit: each plan stacks as
+          a labelled block instead, same pattern as the recurring list's
+          cards. From sm up, the table. Money never wraps internally:
+          the sign stays with the value in one nowrap span. */}
+      <div className="hidden overflow-x-auto sm:block" data-testid={`${testId}-summary`}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-text-muted">
@@ -223,107 +274,152 @@ export function PlanCompareView({
             </tr>
           </thead>
           <tbody>
-            {results.map((r, idx) => {
-              const end = lastValue(r.projection.with_plans);
-              const diff =
-                end !== undefined && actualEnd !== undefined
-                  ? end - actualEnd
-                  : undefined;
-              // The same consequence the projection panel states: the
-              // total over the next 12 full months (months[0] is the
-              // partial current one), as a monthly and a yearly figure.
-              const { total, short, count } = yearAhead(r.projection.months);
-              const cents = Math.round(total * 100);
-              const monthly = count
-                ? formatMoney(Math.abs(total) / count, currency)
-                : "—";
-              const yearly = formatMoney(Math.abs(total), currency);
-              const fundedCount = new Set(
-                r.projection.over_funded
-                  .filter((o) => o.plan_id === r.plan_id)
-                  .map((o) => o.goal_id),
-              ).size;
-              return (
-                <tr
-                  key={r.plan_id}
-                  className="border-b border-border last:border-0"
-                  data-testid={`${testId}-row-${r.plan_id}`}
+            {summary.map((s) => (
+              <tr
+                key={s.result.plan_id}
+                className="border-b border-border last:border-0"
+                data-testid={`${testId}-row-${s.result.plan_id}`}
+              >
+                <td className="py-2 pr-3">
+                  <PlanKey name={s.name} index={s.index} />
+                </td>
+                <td className="py-2 pr-3 tabular-nums text-text-primary">
+                  <span className="whitespace-nowrap">
+                    {s.end !== undefined ? formatMoney(s.end, currency) : "—"}
+                  </span>
+                </td>
+                <td
+                  className="py-2 pr-3 tabular-nums text-text-primary"
+                  data-testid={`${testId}-diff-${s.result.plan_id}`}
                 >
-                  <td className="py-2 pr-3">
-                    <span
-                      className="mr-2 inline-block h-2 w-2 rounded-full align-middle"
-                      style={{
-                        backgroundColor: CHART_SERIES[idx % CHART_SERIES.length],
-                      }}
-                      aria-hidden="true"
-                    />
-                    <span className="font-medium text-text-primary">
-                      {nameOf(r.plan_id)}
-                    </span>
+                  <span className="whitespace-nowrap">{s.diffText}</span>
+                </td>
+                <td
+                  className="py-2 pr-3 text-text-primary"
+                  data-testid={`${testId}-yearly-${s.result.plan_id}`}
+                >
+                  <Yearly s={s} testId={testId} />
+                </td>
+                {onOpen && (
+                  <td className="py-2 pr-3 text-right">
+                    <button
+                      type="button"
+                      className="text-xs text-accent underline-offset-2 hover:underline"
+                      onClick={() => onOpen(s.result.plan_id)}
+                      data-testid={`${testId}-open-${s.result.plan_id}`}
+                    >
+                      Open
+                    </button>
                   </td>
-                  <td className="py-2 pr-3 tabular-nums text-text-primary">
-                    {end !== undefined ? formatMoney(end, currency) : "—"}
-                  </td>
-                  <td
-                    className="py-2 pr-3 tabular-nums text-text-primary"
-                    data-testid={`${testId}-diff-${r.plan_id}`}
-                  >
-                    {diff !== undefined
-                      ? `${diff >= 0 ? "+" : ""}${formatMoney(diff, currency)}`
-                      : "—"}
-                  </td>
-                  <td
-                    className="py-2 pr-3 text-text-primary"
-                    data-testid={`${testId}-yearly-${r.plan_id}`}
-                  >
-                    {count === 0 ? (
-                      <span className="text-text-muted">—</span>
-                    ) : cents < 0 ? (
-                      <>Goes over by about {monthly} a month, {yearly} over the next year</>
-                    ) : cents > 0 ? (
-                      <>About {monthly} a month left over, {yearly} over the next year</>
-                    ) : (
-                      <>Uses exactly what is free over the next year</>
-                    )}
-                    {cents >= 0 && short.length > 0 && (
-                      <span
-                        className="block text-xs text-text-muted"
-                        data-testid={`${testId}-short-${r.plan_id}`}
-                      >
-                        {short.length === 1
-                          ? "One month still falls"
-                          : `${short.length} months still fall`}{" "}
-                        short, starting in {formatMonthYear(short[0].month)}
-                      </span>
-                    )}
-                    {fundedCount > 0 && (
-                      <span
-                        className="block text-xs text-text-muted"
-                        data-testid={`${testId}-overfunded-${r.plan_id}`}
-                      >
-                        Already funded above target for {fundedCount}{" "}
-                        {fundedCount === 1 ? "goal" : "goals"}
-                      </span>
-                    )}
-                  </td>
-                  {onOpen && (
-                    <td className="py-2 pr-3 text-right">
-                      <button
-                        type="button"
-                        className="text-xs text-accent underline-offset-2 hover:underline"
-                        onClick={() => onOpen(r.plan_id)}
-                        data-testid={`${testId}-open-${r.plan_id}`}
-                      >
-                        Open
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
+                )}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+
+      <div className="space-y-3 sm:hidden" data-testid={`${testId}-summary-cards`}>
+        {summary.map((s) => (
+          <div
+            key={s.result.plan_id}
+            className="space-y-1 border-b border-border pb-3 text-sm last:border-0 last:pb-0"
+            data-testid={`${testId}-card-${s.result.plan_id}`}
+          >
+            <p className="font-medium text-text-primary">
+              <PlanKey name={s.name} index={s.index} />
+            </p>
+            <p className="text-text-primary">
+              <span className="text-text-muted">End of horizon: </span>
+              <span className="whitespace-nowrap tabular-nums">
+                {s.end !== undefined ? formatMoney(s.end, currency) : "—"}
+              </span>
+              <span className="text-text-muted"> · vs actual </span>
+              <span className="whitespace-nowrap tabular-nums">{s.diffText}</span>
+            </p>
+            <p className="text-text-primary">
+              <Yearly s={s} testId={`${testId}-card`} />
+            </p>
+            {onOpen && (
+              <p className="pt-1">
+                <button
+                  type="button"
+                  className="text-xs text-accent underline-offset-2 hover:underline"
+                  onClick={() => onOpen(s.result.plan_id)}
+                  data-testid={`${testId}-card-open-${s.result.plan_id}`}
+                >
+                  Open
+                </button>
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
     </section>
+  );
+}
+
+type SummaryRow = {
+  result: PlanComparisonResponse;
+  index: number;
+  name: string;
+  end: number | undefined;
+  diffText: string;
+  cents: number;
+  monthly: string;
+  yearly: string;
+  short: { month: string }[];
+  count: number;
+  fundedCount: number;
+};
+
+/** Plan name with its colour key — the legend also carries it. */
+function PlanKey({ name, index }: { name: string; index: number }) {
+  return (
+    <>
+      <span
+        className="mr-2 inline-block h-2 w-2 rounded-full align-middle"
+        style={{ backgroundColor: CHART_SERIES[index % CHART_SERIES.length] }}
+        aria-hidden="true"
+      />
+      {name}
+    </>
+  );
+}
+
+/** The yearly consequence lines, shared by the table cell and the
+ *  stacked block (own testids under each). */
+function Yearly({ s, testId }: { s: SummaryRow; testId: string }) {
+  return (
+    <>
+      {s.count === 0 ? (
+        <span className="text-text-muted">—</span>
+      ) : s.cents < 0 ? (
+        <>Goes over by about {s.monthly} a month, {s.yearly} over the next year</>
+      ) : s.cents > 0 ? (
+        <>About {s.monthly} a month left over, {s.yearly} over the next year</>
+      ) : (
+        <>Uses exactly what is free over the next year</>
+      )}
+      {s.cents >= 0 && s.short.length > 0 && (
+        <span
+          className="block text-xs text-text-muted"
+          data-testid={`${testId}-short-${s.result.plan_id}`}
+        >
+          {s.short.length === 1
+            ? "One month still falls"
+            : `${s.short.length} months still fall`}{" "}
+          short, starting in {formatMonthYear(s.short[0].month)}
+        </span>
+      )}
+      {s.fundedCount > 0 && (
+        <span
+          className="block text-xs text-text-muted"
+          data-testid={`${testId}-overfunded-${s.result.plan_id}`}
+        >
+          Already funded above target for {s.fundedCount}{" "}
+          {s.fundedCount === 1 ? "goal" : "goals"}
+        </span>
+      )}
+    </>
   );
 }

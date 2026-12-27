@@ -13,7 +13,7 @@
  * - The chart has an accessible name; Open calls back with the plan id.
  */
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import {
   PlanCompareView,
@@ -98,9 +98,10 @@ describe("PlanCompareView", () => {
         plans={PLANS}
       />,
     );
-    expect(screen.getByTestId("plan-compare-view-row-1")).toBeInTheDocument();
+    const row = screen.getByTestId("plan-compare-view-row-1");
+    expect(row).toBeInTheDocument();
     expect(screen.getByTestId("plan-compare-view-row-2")).toBeInTheDocument();
-    expect(screen.getByText("House fund")).toBeInTheDocument();
+    expect(within(row).getByText("House fund")).toBeInTheDocument();
     // with_plans ends at 4000.00, actual at 4100.00 -> -100.00.
     expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
   });
@@ -201,6 +202,26 @@ describe("PlanCompareView", () => {
     );
     expect(screen.getByRole("img")).toHaveAccessibleName();
     fireEvent.click(screen.getByTestId("plan-compare-view-open-1"));
+    expect(onOpen).toHaveBeenCalledWith(1);
+  });
+
+  it("stacks each plan as a labelled block below the sm breakpoint", () => {
+    const onOpen = vi.fn();
+    render(
+      <PlanCompareView results={[makeResult(1)]} plans={PLANS} onOpen={onOpen} />,
+    );
+    const card = screen.getByTestId("plan-compare-view-card-1");
+    expect(within(card).getByText("House fund")).toBeInTheDocument();
+    expect(card.textContent).toContain("End of horizon:");
+    expect(card.textContent).toContain("€4,000.00");
+    expect(card.textContent).toContain("vs actual");
+    expect(card.textContent).toContain("-€100.00");
+    expect(card.textContent).toContain(
+      "About €400.00 a month left over, €400.00 over the next year",
+    );
+    fireEvent.click(
+      within(card).getByTestId("plan-compare-view-card-open-1"),
+    );
     expect(onOpen).toHaveBeenCalledWith(1);
   });
 });
