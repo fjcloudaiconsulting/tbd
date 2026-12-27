@@ -231,27 +231,29 @@ async def test_card_instalments_end_in_the_pool(db_session):
     assert all(f == 0 for f in flows[24:120])
 
 
-async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session):
+@pytest.mark.parametrize("entered_month", [None, 12, 15, 23])
+async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session, entered_month):
     books = await _books(db_session)
     loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
     db_session.add(loan_t)
     await db_session.flush()
     first = datetime.date(2026, 5, 15)
     loan = Account(
-        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-5000.00"),
-        opening_balance=D("-5000.00"), currency="EUR", is_default=False,
-        payment_source_account_id=books["main"], principal_amount=D("5000.00"),
-        interest_rate_apr=D("0.00"), term_months=50,
+        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-4000.00"),
+        opening_balance=D("-4000.00"), currency="EUR", is_default=False,
+        payment_source_account_id=books["main"], principal_amount=D("4000.00"),
+        interest_rate_apr=D("0.00"), term_months=40,
         origination_date=first - relativedelta(months=1), first_payment_date=first,
     )
     db_session.add(loan)
     await db_session.commit()
-    await _transfer(db_session, books["org_id"], books["main"], loan.id, amount="100.00",
-                    next_due=datetime.date(2026, 5, 10))
+    series = await _transfer(db_session, books["org_id"], books["main"], loan.id, next_due=TODAY)
+    if entered_month is not None:
+        await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", "100.00",
+                                on=TODAY + relativedelta(months=entered_month), series=series)
     result = await _lifetime(db_session, books)
     flows = _flows(result.nominal, D("1000.00"), D("0"))
-    assert any(f < 0 for f in flows[24:40])
-    assert all(f == 0 for f in flows[60:200])
+    assert flows == [D("-100")] * 40 + [D("0")] * 440
 
 
 async def test_the_target_month_is_a_contribution_month(db_session):
@@ -274,9 +276,9 @@ def _row(books, account, amount, *, kind=TransactionType.EXPENSE, on=MONTH_15, s
         amount=D(amount), type=kind, status=TransactionStatus.PENDING, date=on, recurring_id=series)
 
 
-async def _transfer_by_hand(db, books, source, dest, amount, *, on=MONTH_15):
-    legs = [_row(books, source, amount, on=on),
-            _row(books, dest, amount, kind=TransactionType.INCOME, on=on)]
+async def _transfer_by_hand(db, books, source, dest, amount, *, on=MONTH_15, series=None):
+    legs = [_row(books, source, amount, on=on, series=series),
+            _row(books, dest, amount, kind=TransactionType.INCOME, on=on, series=series)]
     db.add_all(legs)
     await db.flush()
     legs[0].linked_transaction_id, legs[1].linked_transaction_id = legs[1].id, legs[0].id
