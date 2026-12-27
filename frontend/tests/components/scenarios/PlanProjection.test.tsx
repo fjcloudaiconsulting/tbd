@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { PlanProjection } from "@/components/scenarios/PlanProjection";
 import { setBalancesHidden } from "@/lib/format";
@@ -10,7 +10,11 @@ vi.mock("recharts", async () => {
   return rechartsWithFixedSize();
 });
 renderChartsWithReducedMotion();
-afterEach(() => setBalancesHidden(false));
+// Unmount first: the reset re-renders every mounted money component outside act().
+afterEach(() => {
+  cleanup();
+  setBalancesHidden(false);
+});
 
 const month = (m: string, under_over: string) => ({
   month: m, free_pool_net: "0", surplus_ex_plans: "0", allocated: "0", under_over,
