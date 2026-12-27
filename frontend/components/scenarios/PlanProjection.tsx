@@ -180,7 +180,8 @@ function Reconciliation({ projection, goals, money }: {
   const yearly = money(Math.abs(total));
   const over = cents < 0;
   const title = over ? "Your plans need more than you have free"
-    : cents > 0 ? "You have money without a plan" : "Every month is fully planned";
+    : cents > 0 ? "You have money without a plan"
+      : short.length > 0 ? "Your plans fit over the year, but not every month" : "Every month is fully planned";
   const text = over
     ? `They go over by about ${monthly} a month, ${yearly} over the next year. Lower a goal, move its date, or switch one off.`
     : cents > 0
