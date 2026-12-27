@@ -267,6 +267,64 @@ describe("public copy — data export and deletion claims (TBD-343)", () => {
     expect(seen, "the scan must find the claims it guards").toBeGreaterThan(8);
   });
 
+  it("fence 8 (TBD-890): the llms.txt Plans guide bullet scopes the no-touch claim", () => {
+    // Wrong implementation: the pre-fix line, "How the Plans simulation sandbox
+    // works. Model a trip, a purchase, retirement, or a custom life event
+    // without touching real transactions." plan_lifecycle_service.start
+    // schedules each goal's funding series and writes Budget rows when
+    // _has_budget holds, so only previews and private simulations are inert.
+    const llms = readLlmsTxt();
+    const bullets = llms.split("\n").filter((l) => l.startsWith("- [Plans guide]"));
+    expect(bullets.length, "llms.txt must have exactly one Plans guide bullet").toBe(1);
+    const bullet = bullets[0];
+
+    expect(bullet).not.toMatch(/without touching real/i);
+
+    // Split on semicolons too: a false denial about starting a shared plan
+    // hides in the second half ("... do not touch real transactions or
+    // budgets; starting a shared plan ..."), which sentence splitting alone
+    // keeps joined to the safe-path clause.
+    const clauses = bullet
+      .split(/(?<=[.!?])\s+|;\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const negation = /\b(never|nothing|do not|does not|no)\b/i;
+
+    // Any clause denying a transaction or budget effect must itself name
+    // both safe paths.
+    const safePaths = clauses.filter(
+      (s) => negation.test(s) && /\b(transactions?|budgets?)\b/i.test(s),
+    );
+    expect(
+      safePaths.length,
+      "the bullet must scope a no-touch claim to previews and private simulations",
+    ).toBeGreaterThan(0);
+    for (const s of safePaths) {
+      expect(s).toMatch(/previews?/i);
+      expect(s).toMatch(/private simulations?/i);
+    }
+
+    // Positive leg: the clause about starting a shared plan must say on its
+    // own what it can do (budgets, schedule/recurring), hedged, because a
+    // plan without a cap or spend goals creates no Budget. No negation is
+    // allowed in that clause: "starting a shared plan does not touch ..." is
+    // the defect.
+    const startClauses = clauses.filter((s) => /\bshared plan\b/i.test(s));
+    expect(
+      startClauses.length,
+      "the bullet must mention a shared plan in exactly one clause",
+    ).toBe(1);
+    const startText = startClauses[0];
+    expect(startText, `"${startText}" must not deny an effect`).not.toMatch(negation);
+    expect(startText).toMatch(/\bstart(?:ing|ed|s)?\b/i);
+    expect(startText).toMatch(/\bbudgets?\b/i);
+    expect(startText).toMatch(/\bschedul\w*\b|\brecurring\b/i);
+    expect(startText).toMatch(/\b(can|may|might|could|sometimes)\b/i);
+    expect(bullet).not.toMatch(/\b(every|each|all|always)\b/i);
+
+    expect(bullet).not.toMatch(/[—–]/);
+  });
+
   it("guard: no em dashes in the FAQ answers (customer-facing copy)", async () => {
     for (const entry of await landingFaqJsonLd()) {
       expect(entry.acceptedAnswer.text).not.toMatch(/—/);
