@@ -1,31 +1,33 @@
 "use client";
 
 /**
- * Plans comparison page — side-by-side projections (PR3 of the
- * Plans train).
+ * Plans compare page (TBD-871) — two or three plans, each projected
+ * alone over the same books by the new projection API.
  *
- * Architect-locked invariants:
- * - Read-only view. No params edits here — the editor lives at
- *   /plans (the inline panel) and "Open" on each verdict row
- *   navigates back to the editor.
- * - Hard cap of 3 plans. The picker disables additional checks
- *   beyond the third selection.
- * - Single horizon applies to every plan in the compare. The
- *   default is the smallest of the selected plans' horizons (so
- *   trip + retirement defaults to 120, not 480 — keeps the
- *   visual range sane).
+ * Invariants:
+ * - Read-only. There is no horizon input: the server horizon is fixed
+ *   at 24 months.
+ * - Only rows with ``currency !== null`` are plans (the marker
+ *   ``plan_draft_service.is_plan`` uses); legacy ``currency IS NULL``
+ *   scenarios live at /plans/legacy/compare.
+ * - Hard cap of 3 plans; Compare needs at least 2.
+ * - A 404 from the projection endpoint means the Plans feature gate
+ *   closed between page load and the request: show the same
+ *   unavailable state as the gate, not an error banner.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/components/auth/AuthProvider";
 import {
-  ComparisonView,
-  type CompareProjection,
-} from "@/components/scenarios/ComparisonView";
-import { apiFetch, extractErrorMessage } from "@/lib/api";
+  PlanCompareView,
+  type PlanComparisonResponse,
+} from "@/components/scenarios/PlanCompareView";
+import { ApiResponseError, apiFetch, extractErrorMessage } from "@/lib/api";
+import { plansPath, projectionPath, type Plan } from "@/lib/plans";
 import {
   btnPrimary,
   btnSecondary,
@@ -33,45 +35,30 @@ import {
   cardHeader,
   cardTitle,
   error as errorCls,
-  input,
-  label as labelCls,
   pageTitle,
 } from "@/lib/styles";
 
-interface PlanRow {
-  id: number;
-  name: string;
-  scenario_type: "trip" | "purchase" | "retirement" | "custom";
-  horizon_months: number;
-}
+// The list endpoint returns legacy scenarios (``currency: null``)
+// alongside plans; the picker keeps only the plans.
+type ScenarioRow = Plan & { currency: string | null };
 
 const MAX_COMPARE = 3;
 
-const HORIZON_CAPS = {
-  trip: 120,
-  purchase: 120,
-  custom: 120,
-  retirement: 480,
-} as const;
-
-function minCapAcross(selectedTypes: Array<keyof typeof HORIZON_CAPS>): number {
-  if (selectedTypes.length === 0) return 24;
-  let cap: number = HORIZON_CAPS.retirement;
-  for (const t of selectedTypes) {
-    if (HORIZON_CAPS[t] < cap) cap = HORIZON_CAPS[t];
-  }
-  return cap;
-}
+const STATUS_LABEL: Record<Plan["status"], string> = {
+  draft: "Draft",
+  active: "Active",
+  finished: "Finished",
+};
 
 export default function ComparePlansPage() {
   const { user, loading, features } = useAuth();
   const router = useRouter();
-  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
-  const [horizon, setHorizon] = useState<number>(24);
-  const [results, setResults] = useState<CompareProjection[]>([]);
+  const [results, setResults] = useState<PlanComparisonResponse[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [gateClosed, setGateClosed] = useState(false);
 
   useEffect(() => {
     if (loading) return;
@@ -82,8 +69,8 @@ export default function ComparePlansPage() {
 
   const loadPlans = useCallback(async () => {
     try {
-      const rows = await apiFetch<PlanRow[]>("/api/v1/scenarios");
-      setPlans(rows);
+      const rows = await apiFetch<ScenarioRow[]>(plansPath);
+      setPlans(rows.filter((row) => row.currency !== null));
     } catch (e) {
       setErr(extractErrorMessage(e, "Failed to load plans"));
     }
@@ -91,21 +78,9 @@ export default function ComparePlansPage() {
 
   useEffect(() => {
     // Do not fetch scenarios when the Plans feature is disabled for this org.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch: loadPlans() writes the scenarios list into state once auth + feature gate resolve
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch: loadPlans() writes the plans list into state once auth + feature gate resolve
     if (user && features?.plans !== false) void loadPlans();
   }, [user, features, loadPlans]);
-
-  const selectedTypes = useMemo(() => {
-    const types = selected
-      .map((id) => plans.find((p) => p.id === id)?.scenario_type)
-      .filter((t): t is keyof typeof HORIZON_CAPS => Boolean(t));
-    return types;
-  }, [selected, plans]);
-
-  const horizonCap = useMemo(
-    () => minCapAcross(selectedTypes),
-    [selectedTypes],
-  );
 
   function toggle(id: number) {
     setSelected((cur) => {
@@ -119,17 +94,18 @@ export default function ComparePlansPage() {
     setBusy(true);
     setErr("");
     try {
-      const body = {
-        scenario_ids: selected,
-        horizon_months: horizon,
-      };
-      const data = await apiFetch<{ projections: CompareProjection[] }>(
-        "/api/v1/scenarios/compare",
-        { method: "POST", body: JSON.stringify(body) },
+      const data = await apiFetch<PlanComparisonResponse[]>(
+        projectionPath(selected, true),
       );
-      setResults(data.projections);
+      setResults(data);
     } catch (e) {
-      setErr(extractErrorMessage(e, "Compare failed"));
+      // The Plans gate can close between page load and this request;
+      // the endpoint then answers 404 for the org's plans.
+      if (e instanceof ApiResponseError && e.status === 404) {
+        setGateClosed(true);
+      } else {
+        setErr(extractErrorMessage(e, "Compare failed"));
+      }
     } finally {
       setBusy(false);
     }
@@ -137,10 +113,11 @@ export default function ComparePlansPage() {
 
   if (loading || !user) return null;
 
-  // Feature gate: when Plans is disabled for this org, show the same
-  // unavailable state as /plans. Hooks above remain unconditional; this
-  // early-return is after all hooks, matching the /plans pattern exactly.
-  if (features?.plans === false) {
+  // Feature gate: when Plans is disabled for this org — here, or it
+  // closed since the page loaded — show the same unavailable state as
+  // /plans. Hooks above remain unconditional; this early-return is
+  // after all hooks, matching the /plans pattern exactly.
+  if (features?.plans === false || gateClosed) {
     return (
       <AppShell>
         <div className={card} data-testid="plans-feature-unavailable">
@@ -163,8 +140,8 @@ export default function ComparePlansPage() {
         <div>
           <h1 className={`${pageTitle} mb-0`}>Compare plans</h1>
           <p className="mt-1 text-sm text-text-muted">
-            Pick up to three plans to see their projected balances on the
-            same chart. Read-only.
+            Pick two or three plans to see each one projected on its own,
+            next to your actual books. Read-only.
           </p>
         </div>
         <button
@@ -181,10 +158,15 @@ export default function ComparePlansPage() {
 
       <section className={`${card} mb-4 p-5`} data-testid="compare-picker">
         <header className={`mb-3 ${cardHeader}`}>
-          <h2 className={cardTitle}>Pick plans (1 to 3)</h2>
+          <h2 className={cardTitle}>Pick plans (2 or 3)</h2>
         </header>
-        {plans.length === 0 ? (
-          <p className="text-sm text-text-muted">No plans yet. Create one first.</p>
+        {plans.length < 2 ? (
+          <p className="text-sm text-text-muted">
+            You need at least two plans to compare.{" "}
+            <Link href="/plans" className="text-accent underline-offset-2 hover:underline">
+              Open plans
+            </Link>
+          </p>
         ) : (
           <ul className="space-y-2">
             {plans.map((plan) => {
@@ -206,7 +188,7 @@ export default function ComparePlansPage() {
                   >
                     {plan.name}
                     <span className="ml-2 text-xs text-text-muted">
-                      {plan.scenario_type}
+                      {STATUS_LABEL[plan.status]}
                     </span>
                   </label>
                 </li>
@@ -215,27 +197,12 @@ export default function ComparePlansPage() {
           </ul>
         )}
 
-        <div className="mt-4 flex items-end gap-3">
-          <div>
-            <label className={labelCls} htmlFor="compare-horizon">
-              Horizon (months, max {horizonCap})
-            </label>
-            <input
-              id="compare-horizon"
-              type="number"
-              min={1}
-              max={horizonCap}
-              value={horizon}
-              onChange={(e) => setHorizon(Number(e.target.value || 0))}
-              className={input}
-              data-testid="compare-horizon-input"
-            />
-          </div>
+        <div className="mt-4">
           <button
             type="button"
             className={`${btnPrimary} sm:min-h-0`}
             onClick={() => void runCompare()}
-            disabled={busy || selected.length === 0 || horizon < 1}
+            disabled={busy || selected.length < 2}
             data-testid="compare-run"
           >
             Compare
@@ -248,9 +215,10 @@ export default function ComparePlansPage() {
           <header className={`mb-3 ${cardHeader}`}>
             <h2 className={cardTitle}>Projection</h2>
           </header>
-          <ComparisonView
-            projections={results}
-            onOpen={(scenarioId) => router.push(`/plans?open=${scenarioId}`)}
+          <PlanCompareView
+            results={results}
+            plans={plans}
+            onOpen={(planId) => router.push(`/plans?open=${planId}`)}
           />
         </section>
       )}
