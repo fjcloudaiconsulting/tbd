@@ -365,3 +365,47 @@ async def test_bind_races_a_reconcile_match(factory):
     assert occ.bound_bank_tx_id is not None
     assert sum(1 for t in rows if t.bind_prev_status is not None) == 1
     assert balance == _counted(rows) == Decimal("-665.00")
+
+
+@pytest.mark.parametrize("same_target", [True, False])
+async def test_two_matches_of_one_bank_row_settle_one_hand_entry(factory, same_target):
+    """TBD-861: both requests hold a snapshot from before either match. The
+    loser must read the bank row as the winner left it, not from its snapshot."""
+    seed = await _seed(factory, next_due=JUL_1, generate_today=None)
+    async with factory() as db:
+        common = dict(org_id=seed["org_id"], account_id=seed["account_id"],
+                      category_id=seed["category_id"], type=TransactionType.EXPENSE, date=MAY_29)
+        entries = [Transaction(**common, description=f"Hand {n}", amount=Decimal("31.00"),
+                               status=TransactionStatus.PENDING) for n in range(2)]
+        bank = Transaction(**common, description="Bank", amount=Decimal("25.00"),
+                           status=TransactionStatus.SETTLED, settled_date=MAY_29, is_imported=True,
+                           import_batch_id=seed["batch_id"], reconciliation_state="pending_review")
+        db.add_all([*entries, bank])
+        (await db.get(Account, seed["account_id"])).balance -= Decimal("25.00")
+        batch = await db.get(ImportBatch, seed["batch_id"])
+        batch.row_count, batch.pending_count = 2, 2  # stays open after the first match
+        await db.commit()
+        bank_id, targets = bank.id, [entries[0].id, entries[0 if same_target else 1].id]
+
+    ready = asyncio.Barrier(2)
+
+    async def match(target_id):
+        async with factory() as db:
+            await db.scalar(select(Transaction).where(Transaction.id == bank_id))
+            await ready.wait()
+            await reconciliation_service.reconcile_request(
+                db, org_id=seed["org_id"], batch_id=seed["batch_id"],
+                request=ReconcileBatchRequest(transitions=[ReconciliationTransition(
+                    transaction_id=bank_id, to_state=ReconciliationState.MATCHED,
+                    match_with_transaction_id=target_id,
+                )]),
+            )
+
+    results = await asyncio.gather(*(match(t) for t in targets), return_exceptions=True)
+
+    assert sorted(type(r).__name__ for r in results) == ["ConflictError", "NoneType"]
+    balance, rows = await _state(factory, seed)
+    settled = [t for t in rows if t.id != bank_id and t.status == TransactionStatus.SETTLED]
+    assert [t.amount for t in settled] == [Decimal("25.00")]
+    assert next(t for t in rows if t.id == bank_id).linked_transaction_id == settled[0].id
+    assert balance == Decimal("-25.00")

@@ -59,7 +59,7 @@ async def test_reconcile_refusal_carries_code_over_http(db_session):
     seed = await _seed(db_session)
     target = await _create(
         db_session, seed, account_id=seed["acct_a_id"], amount="107.00",
-        label="pending", status=TransactionStatus.PENDING, tx_date=date(2026, 6, 1),
+        label="pending", status=TransactionStatus.PENDING, tx_date=date(2026, 6, 1), in_batch=True,
     )
     bank = await _create(
         db_session, seed, account_id=seed["acct_a_id"], amount="365.00",

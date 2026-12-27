@@ -19,6 +19,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, ImportBatch, Organization, Transaction
 from app.models.recurring import RecurringTransaction
@@ -317,13 +318,13 @@ async def test_rematch_of_a_legacy_link_repairs_the_balance(db_session):
     await assert_invariant(db_session, seed)
 
 
-async def test_match_onto_a_pending_non_recurring_row_is_refused(db_session):
+async def test_match_onto_a_pending_imported_row_is_refused(db_session):
     """#7 (rulings §5). Kills: no guard (the bank row is reverted while the
     target adds nothing)."""
     seed = await _seed(db_session)
     target = await _create(
-        db_session, seed, account_id=seed["acct_a_id"], amount=T, label="hand-keyed",
-        status=TransactionStatus.PENDING, tx_date=JUN_1,
+        db_session, seed, account_id=seed["acct_a_id"], amount=T, label="another bank row",
+        status=TransactionStatus.PENDING, tx_date=JUN_1, in_batch=True,
     )
     bank = await _bank(db_session, seed)
     before = await _snapshot(db_session, seed)
@@ -336,6 +337,84 @@ async def test_match_onto_a_pending_non_recurring_row_is_refused(db_session):
     bank = await _reload(db_session, bank.id)
     assert bank.linked_transaction_id is None
     assert bank.reconciliation_state == "pending_review"
+
+
+# ── TBD-861: a pending row entered by hand ───────────────────────────────────
+
+
+async def _hand_entry(db, seed, *, amount=B, entered=MAY_29, account="acct_a_id",
+                      tx_type=TransactionType.EXPENSE) -> Transaction:
+    return await _create(
+        db, seed, account_id=seed[account], amount=amount, label="hand-keyed",
+        tx_type=tx_type, status=TransactionStatus.PENDING, tx_date=entered,
+    )
+
+
+@pytest.mark.parametrize("amount, entered, kept_date", [
+    (B, MAY_29, MAY_29),  # bought on the 29th, on the bill on the 30th
+    (T, MAY_29, MAY_29),  # the bank's amount wins
+    (B, JUN_1, MAY_30),  # entered with a later date: never settled before its date
+])
+async def test_match_settles_a_pending_hand_entry(db_session, amount, entered, kept_date):
+    """Kills: the refusal; the amount counted twice or not at all; the entered
+    amount kept; the purchase date lost."""
+    seed = await _seed(db_session)
+    entry = await _hand_entry(db_session, seed, amount=amount, entered=entered)
+    bank = await _bank(db_session, seed, paid=MAY_30)
+
+    await _match(db_session, seed, bank.id, entry.id)
+
+    entry, bank = await _reload(db_session, entry.id), await _reload(db_session, bank.id)
+    assert (entry.status, entry.amount, entry.date, entry.settled_date) == (
+        TransactionStatus.SETTLED, Decimal(B), kept_date, MAY_30)
+    assert (bank.reconciliation_state, bank.linked_transaction_id) == ("matched", entry.id)
+    assert (await _account(db_session, seed["acct_a_id"])).balance == OPENING_A - Decimal(B)
+    assert await db_session.scalar(
+        select(func.sum(Transaction.amount))
+        .where(Transaction.id.in_([entry.id, bank.id]), reportable_transaction_filter())
+    ) == Decimal(B)
+    await assert_invariant(db_session, seed)
+
+
+@pytest.mark.parametrize("entry_kw, bank_kw, code", [
+    ({"account": "acct_b_id"}, {}, "match_account_mismatch"),
+    ({"tx_type": TransactionType.INCOME}, {}, "match_type_mismatch"),
+    ({}, {"status": TransactionStatus.PENDING}, "match_target_pending"),
+])
+async def test_match_onto_a_pending_hand_entry_refusals_write_nothing(db_session, entry_kw, bank_kw, code):
+    seed = await _seed(db_session)
+    entry = await _hand_entry(db_session, seed, **entry_kw)
+    bank = await _bank(db_session, seed, **bank_kw)
+    before = await _snapshot(db_session, seed)
+
+    with pytest.raises(ValidationError) as exc:
+        await _match(db_session, seed, bank.id, entry.id)
+    assert exc.value.code == code
+    assert await _snapshot(db_session, seed) == before
+
+
+@pytest.mark.parametrize("same_target", [True, False])
+async def test_a_stale_second_match_of_one_bank_row_is_refused(db_session, same_target):
+    """Kills: validating the bank row as read before the first match committed.
+    One payment would settle two entries, or drop out of the balance."""
+    seed = await _seed(db_session)
+    first, second = await _hand_entry(db_session, seed), await _hand_entry(db_session, seed)
+    bank = await _bank(db_session, seed)
+
+    async with AsyncSession(db_session.bind, expire_on_commit=False) as other:
+        stale = await other.get(Transaction, bank.id)
+        await other.commit()
+        await _match(db_session, seed, bank.id, first.id)
+        before = await _snapshot(db_session, seed)
+        assert stale.reconciliation_state == "pending_review"
+        with pytest.raises(ConflictError):
+            await _match(other, seed, bank.id, first.id if same_target else second.id)
+        await other.rollback()
+
+    assert await _snapshot(db_session, seed) == before
+    assert before["accounts"][seed["acct_a_id"]] == OPENING_A - Decimal(B)
+    assert (await _reload(db_session, second.id)).status == TransactionStatus.PENDING
+    await assert_invariant(db_session, seed)
 
 
 async def test_imported_row_with_a_recurring_id_takes_the_ordinary_match(db_session):
