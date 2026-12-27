@@ -840,8 +840,8 @@ async def lifetime(
 
     # Loans: the walk's payments (scheduled, and transfers into the loan) to
     # month 23, then payoff from the balance it leaves at the same monthly
-    # payment and the loan's rate, shared among the payers. The schedule is the
-    # second run's: there it also pays the months a row left out had paid.
+    # payment and the loan's rate, shared among the payers. The second run
+    # restores instalments replaced by hand, but can also omit the loan payout.
     for loan_id, a in loans.items():
         transfers = [r for r in into_loan if r.to_account_id == loan_id]
         source = a.account.payment_source_account_id
@@ -854,8 +854,9 @@ async def lifetime(
         # when non-monthly loan transfers matter.
         payers = [(r.account_id, Decimal(str(r.amount))) for r in transfers]
         first_due = 0
-        if scheduled and source is not None:
-            payers.append((source, max(p for _, p in scheduled)))
+        instalments = scheduled + a.loan_payments
+        if instalments and source is not None:
+            payers.append((source, max(p for _, p in instalments)))
         elif not transfers and a.deferred_loan_payment:
             day, amount = a.deferred_loan_payment
             if day > last:

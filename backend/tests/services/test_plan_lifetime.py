@@ -257,8 +257,10 @@ async def test_loan_starting_after_the_walk_is_repaid_from_its_first_due_month(d
     assert flows == [D("-100") if first_month <= m < first_month + 40 else D("0") for m in range(480)]
 
 
-@pytest.mark.parametrize("payout_month, first_month", [(23, 24), (29, 30), (30, 30)])
-async def test_deferred_loan_repaid_after_pending_payout(db_session, payout_month, first_month):
+@pytest.mark.parametrize("payout_month, first_month", [
+    (0, 1), (2, 3), (14, 15), (23, 24), (29, 30), (30, 30),
+])
+async def test_loan_repaid_after_pending_payout(db_session, payout_month, first_month):
     books = await _books(db_session)
     loan = await _loan(db_session, books, first_month=first_month)
     loan.balance = loan.opening_balance = D("0")
