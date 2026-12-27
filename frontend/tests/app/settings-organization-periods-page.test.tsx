@@ -24,6 +24,7 @@ import BillingPeriodRosterPage from "@/app/settings/organization/periods/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 import type {
   ReferencedPeriod,
   RosterAnomaly,
@@ -736,5 +737,56 @@ describe("Billing period roster page", () => {
     // non-admin issue ANY request other than /billing-periods and stay green.
     // A bounced member must make no call at all.
     expect(vi.mocked(apiFetch)).not.toHaveBeenCalled();
+  });
+
+  // ── TBD-306: decorative marker icons ────────────────────────────────
+  it("renders every marker glyph decorative (the lucide aria-hidden rule)", async () => {
+    mockUser("admin");
+    const straddling = period({
+      id: 3,
+      start_date: "2026-04-01",
+      end_date: "2026-06-30",
+      effective_end: "2026-06-30",
+      counting_through: "2026-06-30",
+      status: "past",
+    });
+    const open = period({
+      id: 1,
+      start_date: "2026-05-01",
+      end_date: "2026-05-31",
+      effective_end: "2026-05-31",
+      // Diverged: renders the extra inline TriangleAlert chip (page line ~632).
+      counting_through: "2026-06-15",
+      status: "open",
+      length_days: 31,
+    });
+    const inverted = period({
+      id: 2,
+      start_date: "2026-06-01",
+      end_date: "2026-05-15",
+      effective_end: "2026-05-15",
+      counting_through: "2026-05-15",
+      status: "invalid",
+    });
+    const anomalies: RosterAnomaly[] = [
+      { kind: "straddling", period_id: 3, anchor_period_id: 1, off_window: false },
+      { kind: "lapsed_open", period_id: 1, effective_end: "2026-05-31", off_window: false },
+      { kind: "inverted", period_id: 2, off_window: false },
+      { kind: "future_kind", off_window: false } as RosterAnomaly,
+    ];
+    serve(response({ periods: [straddling, open, inverted], anomalies }));
+    const { container } = renderWithSWR(<BillingPeriodRosterPage />);
+
+    await waitFor(() => expect(timeline()).toBeInTheDocument());
+
+    // One assertion per glyph, so a tier that stops rendering cannot leave
+    // this fence vacuously green.
+    const icons = Array.from(container.querySelectorAll("svg.lucide"));
+    const classes = icons.map((el) => el.getAttribute("class") ?? "");
+    expect(classes.some((c) => c.includes("lucide-circle-alert"))).toBe(true);
+    expect(classes.some((c) => c.includes("lucide-triangle-alert"))).toBe(true);
+    expect(classes.some((c) => c.includes("lucide-info"))).toBe(true);
+    expect(classes.some((c) => c.includes("lucide-ellipsis"))).toBe(true);
+    for (const icon of icons) expectDecorativeIcon(icon);
   });
 });
