@@ -197,8 +197,9 @@ async def _create_preview(ctx: ToolContext, args) -> Preview:
               "params_json": params, "horizon_months": body.horizon_months, "is_active": True}
     changes = [_change("new:1", f, None, v) for f, v in values.items()]
     changes += [Change("scenarios", "new:1", f, None, v) for f, v in plan.items() if v is not None]
+    kind = f"{body.scenario_type.value} " if "scenario_type" in args.model_fields_set else ""
     return Preview(
-        summary=f"Create a {body.scenario_type.value} plan over {body.horizon_months} months",
+        summary=f"Create a {kind}plan over {body.horizon_months} months",
         changes=changes, context={"currency": plan["currency"]} if plan["currency"] else {},
     )
 

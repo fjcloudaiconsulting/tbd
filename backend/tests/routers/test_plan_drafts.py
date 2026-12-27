@@ -371,7 +371,9 @@ async def test_a_plan_create_takes_plan_fields_and_a_horizon(factory, w):
 async def test_half_of_the_legacy_pair_is_refused(factory, w, missing):
     body = _plan(w["A"]["account"], monthly_budget="100.00")
     with _client(factory, "alice") as alice:
-        for half in ({k: v for k, v in body.items() if k != missing}, {**body, missing: None}):
+        # The explicit nulls too: a legacy client's incomplete pair must not become a plan the org sees.
+        for half in ({k: v for k, v in body.items() if k != missing}, {**body, missing: None},
+                     {"name": "P", missing: None}, {"name": "P", "scenario_type": None, "params": None}):
             res = alice.post("/api/v1/scenarios", json=half)
             assert res.status_code == 422 and "must be sent together" in res.text
         assert alice.get("/api/v1/scenarios").json() == []

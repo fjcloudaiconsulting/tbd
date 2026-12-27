@@ -410,9 +410,11 @@ class ScenarioCreate(_PlanFields):
 
     @model_validator(mode="after")
     def _check_type_matches_params_and_horizon(self):
-        if (self.scenario_type is None) != (self.params is None):
+        # By key, not value: an explicit null is an incomplete legacy pair, not a new plan.
+        legacy = bool({"scenario_type", "params"} & self.model_fields_set)
+        if legacy and (self.scenario_type is None or self.params is None):
             raise ValueError("scenario_type and params must be sent together")
-        if self.params is None:
+        if not legacy:
             # The legacy columns are NOT NULL until TBD-605: an event-less custom scenario.
             self.scenario_type = ScenarioType.CUSTOM
             self.params = CustomParams(scenario_type="custom", label="Plan")

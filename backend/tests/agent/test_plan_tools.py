@@ -248,6 +248,7 @@ async def test_a_plan_is_created_from_a_name_alone(factory, w):
     currency and the legacy placeholder the row gets."""
     a = w["A"]
     out = await _invoke(factory, a["member"], "scenarios_create", {"name": "Sabbatical"})
+    assert "Create a plan over 24 months" in out["summary"]
     named = {c["field"]: c["after"] for c in out["changes"]}
     assert (named["currency"], named["scenario_type"], named["horizon_months"]) == ("EUR", "custom", 24)
     result = (await _confirm(factory, a["member"], out["action_id"]))["result"]
@@ -256,6 +257,9 @@ async def test_a_plan_is_created_from_a_name_alone(factory, w):
     for half in ({"scenario_type": "custom"}, {"params": {"scenario_type": "custom", "label": "x"}}):
         err = await _refused(_invoke(factory, a["member"], "scenarios_create", {"name": "x", **half}))
         assert err.code == "invalid_arguments" and "must be sent together" in err.detail
+    for null in ({"scenario_type": None}, {"params": None}, {"scenario_type": None, "params": None}):
+        err = await _refused(_invoke(factory, a["member"], "scenarios_create", {"name": "x", **null}))
+        assert err.code == "invalid_arguments", null
 
 
 async def test_plan_fields_and_goals_refuse_at_preview_as_the_route_does(factory, w):
