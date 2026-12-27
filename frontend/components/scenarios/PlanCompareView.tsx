@@ -10,10 +10,12 @@
  *   drawn once, neutral and dashed; each plan adds one "With <name>"
  *   line. Colour is never the only distinguisher: each line also has
  *   its own dash pattern, and the legend and table carry the names.
- * - The summary table reads the first FULL month of the reconciliation
- *   (``months[1]``; ``months[0]`` is a partial month) for the yearly
- *   consequence, and the last ``with_plans`` point against the last
- *   ``actual`` point for the end of the horizon.
+ * - The summary table states the yearly consequence exactly as the
+ *   projection panel does (``yearAhead`` on PlanProjection): the total
+ *   ``under_over`` over the next 12 full months, as about-X a month
+ *   and Y over the next year, plus the months that still fall short.
+ *   The end-of-horizon column is the last ``with_plans`` point against
+ *   the last ``actual`` point.
  * - Read-only: "Open" goes back to the plan on /plans.
  */
 
@@ -29,9 +31,10 @@ import {
   YAxis,
 } from "recharts";
 
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatMonthYear } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { chartColor, CHART_SERIES } from "@/lib/chart-colors";
+import { yearAhead } from "@/components/scenarios/PlanProjection";
 import type { Plan, PlanProjectionResponse } from "@/lib/plans";
 
 export interface PlanComparisonResponse {
@@ -226,11 +229,15 @@ export function PlanCompareView({
                 end !== undefined && actualEnd !== undefined
                   ? end - actualEnd
                   : undefined;
-              // months[0] is the partial opening month; the first full
-              // month is months[1], or months[0] when it is all there is.
-              const recon = r.projection.months[1] ?? r.projection.months[0];
-              const underOver = recon ? Number(recon.under_over) : undefined;
-              const annualised = recon ? Math.abs(Number(recon.annualised)) : 0;
+              // The same consequence the projection panel states: the
+              // total over the next 12 full months (months[0] is the
+              // partial current one), as a monthly and a yearly figure.
+              const { total, short, count } = yearAhead(r.projection.months);
+              const cents = Math.round(total * 100);
+              const monthly = count
+                ? formatMoney(Math.abs(total) / count, currency)
+                : "—";
+              const yearly = formatMoney(Math.abs(total), currency);
               const fundedCount = new Set(
                 r.projection.over_funded
                   .filter((o) => o.plan_id === r.plan_id)
@@ -269,12 +276,25 @@ export function PlanCompareView({
                     className="py-2 pr-3 text-text-primary"
                     data-testid={`${testId}-yearly-${r.plan_id}`}
                   >
-                    {underOver === undefined ? (
+                    {count === 0 ? (
                       <span className="text-text-muted">—</span>
-                    ) : underOver >= 0 ? (
-                      <>Leaves {formatMoney(annualised, currency)} a year unallocated</>
+                    ) : cents < 0 ? (
+                      <>Goes over by about {monthly} a month, {yearly} over the next year</>
+                    ) : cents > 0 ? (
+                      <>About {monthly} a month left over, {yearly} over the next year</>
                     ) : (
-                      <>Over-allocated by {formatMoney(annualised, currency)} a year</>
+                      <>Uses exactly what is free over the next year</>
+                    )}
+                    {cents >= 0 && short.length > 0 && (
+                      <span
+                        className="block text-xs text-text-muted"
+                        data-testid={`${testId}-short-${r.plan_id}`}
+                      >
+                        {short.length === 1
+                          ? "One month still falls"
+                          : `${short.length} months still fall`}{" "}
+                        short, starting in {formatMonthYear(short[0].month)}
+                      </span>
                     )}
                     {fundedCount > 0 && (
                       <span
