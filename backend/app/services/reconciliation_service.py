@@ -739,6 +739,64 @@ def _is_bindable_occurrence(tx: Transaction) -> bool:
     )
 
 
+def _is_pending_hand_entry(tx: Transaction) -> bool:
+    """A pending row the user entered: no series, no import, no transfer."""
+    return (
+        tx.status == TransactionStatus.PENDING
+        and tx.recurring_id is None
+        and tx.recurring_origin_id is None
+        and tx.linked_transaction_id is None
+        and tx.bound_bank_tx_id is None
+        and not tx.is_imported
+        and tx.import_batch_id is None
+    )
+
+
+async def _settle_hand_entry_from_bank(
+    db: AsyncSession, *, org_id: int, entry: Transaction, bank_tx: Transaction
+) -> None:
+    """Settle a pending hand entry at the bank row's amount and date (TBD-861).
+
+    The bank row proves the purchase happened. From here it is the match onto a
+    settled entry that was always allowed: the entry carries the money and the
+    caller's membership diff takes the bank row's out. No bind marker, so the
+    user can still edit the entry. ``entry`` is locked by the caller, before the
+    account lock taken here.
+    """
+    from app.services.transaction_service import apply_balance, get_account_for_update
+
+    # Currency lives only on the account.
+    if entry.account_id != bank_tx.account_id:
+        raise ValidationError(
+            "That pending transaction is on a different account.", code="match_account_mismatch",
+        )
+    if entry.type != bank_tx.type:
+        raise ValidationError(
+            "That pending transaction is not the same type (income or expense).",
+            code="match_type_mismatch",
+        )
+    old_amount, old_date = entry.amount, entry.date
+    entry.amount = bank_tx.amount
+    entry.date = min(entry.date, bank_tx.settled_date)  # settled_date is never before date
+    entry.settled_date = bank_tx.settled_date
+    entry.status = TransactionStatus.SETTLED
+    acct = await get_account_for_update(db, entry.account_id, org_id)
+    apply_balance(acct, entry.amount, entry.type)
+    # The only record of the earlier values. Ids, amounts and dates only.
+    logger.info(
+        "reconcile.match_settled_hand_entry",
+        extra={
+            "org_id": org_id,
+            "transaction_id": bank_tx.id,
+            "entry_id": entry.id,
+            "old_amount": str(old_amount),
+            "new_amount": str(entry.amount),
+            "old_date": old_date.isoformat(),
+            "new_date": entry.date.isoformat(),
+        },
+    )
+
+
 async def _settle_occurrence_from_bank(
     db: AsyncSession,
     *,
@@ -942,7 +1000,9 @@ async def _apply_match(
     ``_settle_occurrence_from_bank``. Every other SETTLED target (a non-recurring
     row, a transfer leg, an imported row carrying a ``recurring_id``) and every
     PENDING bank row onto a SETTLED occurrence takes the pre-TBD-755 path
-    unchanged. Four refusals are new: a PENDING target that is not a bindable
+    unchanged. TBD-861: a SETTLED bank row also settles a PENDING row the user
+    entered (``_settle_hand_entry_from_bank``), then matches it as any settled
+    row. Four refusals are new: any other PENDING target that is not a bindable
     occurrence (400 ``match_target_pending``, rulings §5: the bank row would be
     reverted while the target adds nothing), a PENDING bank row onto a PENDING
     occurrence (400 ``match_source_not_settled``), re-pointing a bank row away
@@ -1079,6 +1139,8 @@ async def _apply_match(
         )
     bindable = _is_bindable_occurrence(target)
     source_settled = tx.status == TransactionStatus.SETTLED
+    if source_settled and _is_pending_hand_entry(target):
+        await _settle_hand_entry_from_bank(db, org_id=org_id, entry=target, bank_tx=tx)
     if target.status == TransactionStatus.PENDING and not (bindable and source_settled):
         if bindable:
             raise ValidationError(
@@ -1481,6 +1543,24 @@ async def _reconcile_one(
             f"transaction {tx.id} does not belong to batch {batch.id}"
         )
 
+    # The batch lock serializes requests, but the read above can predate the
+    # wait for it (MySQL REPEATABLE READ snapshot, or an instance already in the
+    # session). Re-read the row, its partner and the match target as they are
+    # now, locked together in id order like every other transaction lock, so a
+    # bank row that was just matched cannot be matched a second time.
+    ids_to_lock = {tx.id, tx.linked_transaction_id, transition.match_with_transaction_id} - {None}
+    locked = await db.scalars(
+        select(Transaction)
+        .where(Transaction.id.in_(sorted(ids_to_lock)), Transaction.org_id == org_id)
+        .order_by(Transaction.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    rows = {row.id: row for row in locked}
+    tx = rows.get(transition.transaction_id)
+    if tx is None:
+        raise NotFoundError("Transaction")
+
     source_state = tx.reconciliation_state
     if source_state == target_state and target_state not in (
         ReconciliationState.EDITED.value,
@@ -1520,18 +1600,14 @@ async def _reconcile_one(
     # -- never resolved inside it, and never passed as ``None`` to mean
     # "unknown". The predicate FAILS OPEN on an unresolvable partner, so a
     # ``None`` on one side of the diff and a resolved row on the other silently
-    # suppresses or duplicates a revert. Resolution is skipped entirely for the
-    # overwhelmingly common unlinked row, so this costs no query in that case.
+    # suppresses or duplicates a revert. It comes from the locked read above.
     from app.services.transaction_filters import contributes_to_cached_balance
 
     source_partner: Transaction | None = None
     if tx.linked_transaction_id is not None:
-        source_partner = await db.scalar(
-            select(Transaction).where(
-                Transaction.id == tx.linked_transaction_id,
-                Transaction.org_id == org_id,
-            )
-        )
+        if tx.linked_transaction_id not in ids_to_lock:
+            raise ConflictError("That transaction just changed; refresh and retry.")
+        source_partner = rows.get(tx.linked_transaction_id)
     source_in_cached_balance = contributes_to_cached_balance(tx, source_partner)
 
     # ── TBD-385: the inbox does not act on a transfer leg ──────────────────
