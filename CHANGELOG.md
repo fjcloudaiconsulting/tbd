@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.316.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.5...v0.316.0) (2026-12-27)
+
+
+### Features
+
+* **agent:** batch create and bulk update as agent tools (TBD-671) ([#1252](https://github.com/fjcloudaiconsulting/tbd/issues/1252)) ([3d89210](https://github.com/fjcloudaiconsulting/tbd/commit/3d89210a976594c0c463b07f7d442f43586f4aee))
+* **agent:** read the plan projection the Plans screens draw (TBD-875) ([#1261](https://github.com/fjcloudaiconsulting/tbd/issues/1261)) ([0b0dbd3](https://github.com/fjcloudaiconsulting/tbd/commit/0b0dbd39da8125643f930ad7470f459b3ddffbd2))
+* **budgets:** bulk-create budgets and guard plan item saves (TBD-881) ([#1274](https://github.com/fjcloudaiconsulting/tbd/issues/1274)) ([5a4093b](https://github.com/fjcloudaiconsulting/tbd/commit/5a4093b61fdc643d908fe68c9b52d145cdadeca3))
+* **plans:** compare plans on the new projection and rewrite the plans help (TBD-871) ([#1258](https://github.com/fjcloudaiconsulting/tbd/issues/1258)) ([97e416d](https://github.com/fjcloudaiconsulting/tbd/commit/97e416d57ae8f8ceb3c620734df84751b6f175a3))
+* **plans:** create a plan without the legacy scenario fields (TBD-869) ([#1255](https://github.com/fjcloudaiconsulting/tbd/issues/1255)) ([39c8a15](https://github.com/fjcloudaiconsulting/tbd/commit/39c8a152cb2e9c8ebc5ca5bc297209c0c0487c59))
+* **plans:** edit shared drafts and confirm lifecycle changes (TBD-603) ([#1257](https://github.com/fjcloudaiconsulting/tbd/issues/1257)) ([df414e4](https://github.com/fjcloudaiconsulting/tbd/commit/df414e458de3e980e595c7e6c229bd988792d952))
+* **plans:** projection panel with the yearly consequence and the long view (TBD-870) ([#1256](https://github.com/fjcloudaiconsulting/tbd/issues/1256)) ([e65a861](https://github.com/fjcloudaiconsulting/tbd/commit/e65a86117055fc842936a6adb121886d8f0ab919))
+
+
+### Bug Fixes
+
+* **auth:** match Google sign-in on Google's stable account id (TBD-778) ([#1262](https://github.com/fjcloudaiconsulting/tbd/issues/1262)) ([3704340](https://github.com/fjcloudaiconsulting/tbd/commit/3704340507728e96738162b404db606294bf335f))
+* **deps:** patch es-toolkit and semver in the frontend lockfile (TBD-865) ([#1249](https://github.com/fjcloudaiconsulting/tbd/issues/1249)) ([9035ed8](https://github.com/fjcloudaiconsulting/tbd/commit/9035ed863d007bd2709f7f0b9930dfaa2b1b0da1))
+* **import:** settle a pending hand entry when a bank row is matched to it (TBD-861) ([#1265](https://github.com/fjcloudaiconsulting/tbd/issues/1265)) ([5493bbc](https://github.com/fjcloudaiconsulting/tbd/commit/5493bbc875369c0871510408baf84e9c33f7f57b))
+* **plans:** count a payment entered by hand once in the lifetime view ([624da34](https://github.com/fjcloudaiconsulting/tbd/commit/624da34d381a507ec6c99add58f9d4fe7a3f7925))
+* **plans:** do not call every month planned when some fall short (TBD-874) ([#1259](https://github.com/fjcloudaiconsulting/tbd/issues/1259)) ([fd01ec8](https://github.com/fjcloudaiconsulting/tbd/commit/fd01ec8652f391f5e5220841287b4b2f23e5bf46))
+* **plans:** explain when starting a plan creates a budget (TBD-879) ([#1267](https://github.com/fjcloudaiconsulting/tbd/issues/1267)) ([c40ad03](https://github.com/fjcloudaiconsulting/tbd/commit/c40ad034c420b06070318db662e7b1609ea4aa68))
+* **plans:** help copy names what starting a shared plan changes (TBD-878) ([#1263](https://github.com/fjcloudaiconsulting/tbd/issues/1263)) ([adb943e](https://github.com/fjcloudaiconsulting/tbd/commit/adb943e0e80fce61983c025de1e4530b9f72686f))
+* **plans:** include later one-off payments in the lifetime view ([624da34](https://github.com/fjcloudaiconsulting/tbd/commit/624da34d381a507ec6c99add58f9d4fe7a3f7925))
+* **plans:** say the projection counts only recurring items and pending payments (TBD-896) ([#1279](https://github.com/fjcloudaiconsulting/tbd/issues/1279)) ([f2e1a0e](https://github.com/fjcloudaiconsulting/tbd/commit/f2e1a0ecbdf30fa244d83e304194f989d00e31e4))
+* **plans:** scope the llms.txt no-touch claim to previews and private simulations (TBD-890) ([#1273](https://github.com/fjcloudaiconsulting/tbd/issues/1273)) ([733681a](https://github.com/fjcloudaiconsulting/tbd/commit/733681ade68db78d096aa22571b138daec0cfc98))
+* **plans:** start deferred loans in their first due month ([624da34](https://github.com/fjcloudaiconsulting/tbd/commit/624da34d381a507ec6c99add58f9d4fe7a3f7925))
+* **plans:** stop charging a started plan's payments twice in the projection (TBD-886) ([#1266](https://github.com/fjcloudaiconsulting/tbd/issues/1266)) ([022bc76](https://github.com/fjcloudaiconsulting/tbd/commit/022bc7658907e0f094f8c15e0d4cd8cf373a3c90))
+* **plans:** stop charging entered loan transfers at payoff ([624da34](https://github.com/fjcloudaiconsulting/tbd/commit/624da34d381a507ec6c99add58f9d4fe7a3f7925))
+
 ## [0.315.5](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.4...v0.315.5) (2026-12-26)
 
 
