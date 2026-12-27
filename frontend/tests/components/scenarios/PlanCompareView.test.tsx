@@ -99,6 +99,24 @@ const PLANS: Plan[] = [
 ];
 
 describe("PlanCompareView", () => {
+  it("states what the projection counts, only once plans are compared", () => {
+    const { unmount } = render(
+      <PlanCompareView results={[]} plans={PLANS} />,
+    );
+    expect(screen.getByTestId("plan-compare-view-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("plan-compare-scope")).toBeNull();
+    unmount();
+
+    render(
+      <PlanCompareView results={[makeResult(1), makeResult(2)]} plans={PLANS} />,
+    );
+    const note = screen.getByTestId("plan-compare-scope");
+    expect(note).toHaveTextContent(
+      "This counts your recurring income and expenses and your pending payments",
+    );
+    expect(note.querySelector("a")).toHaveAttribute("href", "/recurring");
+  });
+
   it("renders one row per plan with end of horizon and the diff vs Actual", () => {
     render(
       <PlanCompareView

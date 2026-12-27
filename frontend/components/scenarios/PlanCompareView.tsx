@@ -35,7 +35,7 @@ import {
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { chartColor, CHART_SERIES } from "@/lib/chart-colors";
-import { yearAhead } from "@/components/scenarios/PlanProjection";
+import { ProjectionScopeNote, yearAhead } from "@/components/scenarios/PlanProjection";
 import type { Plan, PlanProjectionResponse } from "@/lib/plans";
 
 export interface PlanComparisonResponse {
@@ -185,6 +185,7 @@ export function PlanCompareView({
 
   return (
     <section data-testid={testId}>
+      <ProjectionScopeNote testId="plan-compare-scope" />
       <div
         className="mb-4 h-80 w-full"
         data-testid={`${testId}-chart`}

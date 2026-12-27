@@ -37,6 +37,25 @@ export function yearAhead(months: PlanProjectionResponse["months"]) {
   return { total, short: year.filter((m) => Number(m.under_over) < 0), count: year.length };
 }
 
+/** One sentence on what the projection counts, shared by the plan panel and
+ *  the compare page so the wording cannot drift. */
+export function ProjectionScopeNote({
+  testId = "plan-projection-scope",
+}: {
+  testId?: string;
+}) {
+  return (
+    <p className="text-sm text-text-secondary" data-testid={testId}>
+      This counts your recurring income and expenses and your pending payments.
+      Add your salary and regular bills in{" "}
+      <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
+        Recurring
+      </Link>{" "}
+      first, or they are missing here.
+    </p>
+  );
+}
+
 export function PlanProjection({
   projection,
   goals,
@@ -66,14 +85,7 @@ export function PlanProjection({
           </button>
         ))}
       </div>
-      <p className="text-sm text-text-secondary" data-testid="plan-projection-scope">
-        This counts your recurring income and expenses and your pending payments.
-        Add your salary and regular bills in{" "}
-        <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
-          Recurring
-        </Link>{" "}
-        first, or they are missing here.
-      </p>
+      <ProjectionScopeNote />
       <Balance projection={projection} withPlans={withPlans} money={money} />
       {withPlans && <Reconciliation projection={projection} goals={goals} money={money} />}
       {withPlans && projection.lifetime && (
