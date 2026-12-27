@@ -337,3 +337,63 @@ register(route_tool(
     entity=Budget, describe=("category_id", "amount", "period_start"), present=_delete_present,
     cascade=CascadeDisclosure(covers=frozenset(), disclose=_no_cascade),
 ))
+
+
+# ── budgets_create_bulk ───────────────────────────────────────────────────
+
+async def _create_bulk_preview(ctx: ToolContext, args) -> Preview:
+    if args.period_start is not None:
+        period = await _period(ctx, args.period_start, ())
+    else:
+        row = await _open_period(ctx)
+        period = (row.start_date, row.end_date, row.id)
+    ids = [i.category_id for i in args.items]
+    if len(set(ids)) != len(ids):
+        raise ValidationError("Duplicate category_id in items")
+    cats = {
+        c.id: c for c in (await ctx.db.execute(
+            select(Category).where(
+                Category.id.in_(ids), Category.org_id == ctx.org_id
+            )
+        )).scalars().all()
+    }
+    rows = []
+    for i in args.items:
+        cat = cats.get(i.category_id)
+        if cat is None:
+            raise ValidationError("Invalid category")
+        if cat.parent_id is not None:
+            raise ValidationError(
+                "Budgets can only be set for master categories, not subcategories")
+        rows.append((cat.id, i.amount))
+    taken = set((await ctx.db.execute(select(Budget.category_id).where(
+        Budget.org_id == ctx.org_id,
+        Budget.category_id.in_(ids),
+        Budget.period_start == period[0],
+    ))).scalars().all())
+    if taken:
+        raise ToolError(
+            "conflict",
+            f"these categories already have a budget in that period: {sorted(taken)}")
+    currency = await _currency(ctx)
+    return Preview(
+        summary=f"Create {len(rows)} budgets for the period starting {period[0].isoformat()}",
+        changes=_budget_inserts(rows, period, currency, 1),
+        context={"period_start": period[0].isoformat(),
+                 "categories": await _names(ctx, ids)},
+    )
+
+
+register(route_tool(
+    name="budgets_create_bulk", risk="sensitive",
+    router=ROUTER, method="POST", path="/api/v1/budgets/bulk",
+    fields=("period_start", "items"), required=("items",),
+    product_area=BUDGETS, min_role=Role.MEMBER,
+    description=(
+        "Create several budgets at once, all or nothing: one master category "
+        "and amount per item in a billing period (default: the open period). "
+        "If any item fails (unknown or sub category, a duplicate, a budget "
+        f"already there) nothing is written. {CONFIRM}"
+    ),
+    preview=_create_bulk_preview,
+))

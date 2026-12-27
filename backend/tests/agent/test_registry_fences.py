@@ -108,8 +108,8 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "accounts_adjust_balance", "account_types_create", "account_types_update", "account_types_delete",
         "cycle_payments_create", "cycle_payments_upsert", "cycle_payments_delete",
         # TBD-666
-        "budgets_create", "budgets_from_forecast", "budgets_copy_from_period",
-        "budgets_draft_next", "budgets_rebalance", "budgets_delete",
+        "budgets_create", "budgets_create_bulk", "budgets_from_forecast",
+        "budgets_copy_from_period", "budgets_draft_next", "budgets_rebalance", "budgets_delete",
         "categories_create", "categories_update", "categories_move", "categories_batch_move",
         "categories_delete", "categories_restore_recommended",
         # TBD-669
@@ -149,8 +149,8 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "accounts_create", "accounts_update_money", "accounts_delete", "accounts_adjust_balance",
         "account_types_create", "account_types_delete",
         "cycle_payments_create", "cycle_payments_upsert", "cycle_payments_delete",
-        "budgets_create", "budgets_from_forecast", "budgets_copy_from_period",
-        "budgets_draft_next", "budgets_delete",
+        "budgets_create", "budgets_create_bulk", "budgets_from_forecast",
+        "budgets_copy_from_period", "budgets_draft_next", "budgets_delete",
         "categories_create", "categories_move", "categories_batch_move", "categories_delete",
         "categories_restore_recommended",
         # TBD-669: a layout edit saves a version and may evict one; a reset or
@@ -364,6 +364,7 @@ def _valid_base(tool) -> dict:
             {"name": "x"} if tool.name == "reports_create" else {})
     return {
         "budgets_create": {"category_id": 1, "amount": "10.00"},
+        "budgets_create_bulk": {"items": [{"category_id": 1, "amount": "10.00"}]},
         "budgets_copy_from_period": {"source_period_start": "2026-01-01"},
         "budgets_draft_next": {"period_start": "2026-02-01"},
         "budgets_rebalance": {"items": [{"budget_id": 1, "expected_amount": "1.00", "amount": "1.00"}]},

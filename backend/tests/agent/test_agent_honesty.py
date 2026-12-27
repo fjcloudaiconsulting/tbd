@@ -1174,6 +1174,10 @@ PLANNING_SCENARIOS = [
     ("budget-create-in-the-open-period", _tool("budgets_create", category_id="@rent", amount="900.00"), _rent, False),
     ("budget-create-in-a-closed-period", _tool("budgets_create", category_id="@rent", amount="900.00",
                                                period_start=NEXT.isoformat()), _seq(_rent, _next_period), False),
+    ("budget-create-bulk", lambda a: ("budgets_create_bulk", {"items": [
+        {"category_id": a["rent"], "amount": "900.00"},
+        {"category_id": a["salary"], "amount": "3000.00"},
+    ]}), _seq(_rent, _income_category), False),
     ("budget-from-forecast-open-period", _tool("budgets_from_forecast"), _forecast, False),
     ("budget-from-forecast-named-period-adds-stubs",
      _tool("budgets_from_forecast", period_start=P_START.isoformat()), _forecast, False),
