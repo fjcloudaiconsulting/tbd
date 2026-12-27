@@ -21,7 +21,10 @@ reported in ``over_funded`` and never becomes income:
   ``max(0, monthly_amount - F_save)`` out of the free pool, and into the goal
   account for a savings target; until ``target_date`` when one is set;
 * a lump goal: ``target_amount`` on ``target_date``, out of the goal's
-  account when it has one (where it was saved), else out of the free pool;
+  account when it has one (where it was saved), else out of the free pool.
+  Not once the books have the purchase itself (the one-off expense Start
+  books), and less what its category has spent since Start beyond what that
+  category's monthly goals took (TBD-886);
 * a retirement goal: none here (the lifetime tier, TBD-563).
 
 A monthly overlay lands on the 1st of its month (month 0: the walk's first
@@ -37,7 +40,9 @@ its cycle's payment leaves the pool, up to that payment; TBD-793),
 goal's ``target_date``),
 ``under_over = surplus_ex_plans - allocated`` (negative: over-allocated), and
 ``annualised = under_over x 12``. Month 0's net runs from the walk's opening
-seed, so it covers the rest of the current month only.
+seed, so it covers the rest of the current month only: what the month has
+already paid towards a budget or goal is in that seed, and comes off month 0's
+target (TBD-886).
 """
 
 import datetime
@@ -59,7 +64,7 @@ from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.currency_service import normalise_currency
 from app.services.date_utils import occurrences_in_window
 from app.services.projection_kernel import _CENTS, Point, _recurring_legs
-from app.services.recurring_filters import active_series_filter, remaining_occurrences
+from app.services.recurring_filters import active_series_filter, has_remaining_occurrences, remaining_occurrences
 from app.services.transaction_filters import (
     balance_contribution_filter,
     effective_period_date_expr,
@@ -149,6 +154,103 @@ def _sum_points(series: Iterable[Sequence[Point]], dates: Sequence[datetime.date
     for points in series:
         totals = [t + b for t, (_, b) in zip(totals, points)]
     return list(zip(dates, totals))
+
+
+async def _already_paid(
+    db: AsyncSession, org_id: int, plans: Sequence[Scenario], goals: Sequence[PlanGoal],
+    to_buy: Sequence[PlanGoal], walk_start: datetime.date, in_currency: set[int],
+    series_of: dict[tuple[int, int | None], set[int]], cats_of: dict[int, set[int]],
+) -> dict[tuple[int, int | None], Decimal]:
+    """(plan, goal or None for its budget) -> what the opening balance has
+    already paid: this month for a budget or a monthly goal, since Start for a
+    lump still ``to_buy``. Each settled row counts once. A series' row is for
+    the allocation that claimed the series. Any other row is for the goals of
+    its category: the month's spending goals up to their amount, then the lumps
+    by date up to their price. With no goal there, it is for the budget of the
+    plan's category, subcategories included; the lowest plan id wins."""
+    this_month = _month_of(walk_start)
+    since = {p.id: p.started_at.date() for p in plans if p.started_at is not None}
+    lumps = sorted((g for g in to_buy if g.category_id is not None and g.scenario_id in since),
+                   key=lambda g: (g.target_date, g.id))
+    spenders = sorted((g for g in goals if g.enabled and g.category_id is not None and g.monthly_amount
+                       and g.kind == PlanGoalKind.MONTHLY_SPEND.value), key=lambda g: g.id)
+    goal_categories = {g.category_id for g in goals if g.enabled and g.category_id is not None}
+    # Later entries win, so the first claim is written last, as ``plan_series``.
+    budget_of: dict[int, int] = {}
+    budgets = sorted((p for p in plans if p.monthly_budget is not None and p.category_id is not None),
+                     key=lambda p: -p.id)
+    for p in budgets:
+        budget_of |= dict.fromkeys(cats_of[p.category_id], p.id)
+    budget_of |= {p.category_id: p.id for p in budgets}
+    buying = {g.id for g in to_buy}
+    owner = {g.funding_recurring_id: (g.scenario_id, g.id) for g in goals
+             if g.funding_recurring_id is not None and g.id not in buying}
+    owner |= {rid: key for key, rids in series_of.items() for rid in rids}
+    categories = goal_categories | budget_of.keys()
+    if not owner and not categories:
+        return {}
+
+    source = dict((await db.execute(select(RecurringTransaction.id, RecurringTransaction.account_id)
+                                    .where(RecurringTransaction.id.in_(owner)))).all())
+    start = min([this_month, *(_month_of(since[g.scenario_id]) for g in lumps)])
+    eff = effective_period_date_expr()
+    rows = await db.execute(select(
+        Transaction.recurring_id, Transaction.category_id, Transaction.account_id,
+        Transaction.date, eff, signed_amount_expr(),
+    ).where(
+        Transaction.org_id == org_id, Transaction.account_id.in_(in_currency),
+        Transaction.status == TransactionStatus.SETTLED, or_(eff >= start, Transaction.date >= start),
+        or_(and_(Transaction.recurring_id.in_(owner), balance_contribution_filter()),
+            and_(Transaction.category_id.in_(categories), reportable_transaction_filter())),
+    ))
+    # Month None: dated after today, so the walk lays it and no month has it yet.
+    own: dict[tuple[tuple[int, int | None], datetime.date | None], Decimal] = {}
+    loose: dict[tuple[int, datetime.date | None], list[Point]] = {}
+    for rid, category_id, account_id, day, on, amount in rows.all():
+        on, amount = projection_kernel._as_date(on), -Decimal(str(amount))
+        month = _month_of(on) if on <= walk_start else None
+        if rid not in owner:
+            loose.setdefault((category_id, month), []).append((projection_kernel._as_date(day), amount))
+        elif account_id == source[rid]:  # the other half of a transfer is not a second payment
+            own[owner[rid], month] = own.get((owner[rid], month), _ZERO) + amount
+
+    out = {key: amount for (key, month), amount in own.items() if month == this_month}
+    unclaimed = {g.id: _ZERO for g in lumps}
+    for (category_id, month), spending in loose.items():
+        total = sum((amount for _, amount in spending), _ZERO)
+        if category_id not in goal_categories:
+            if month == this_month:
+                key = (budget_of[category_id], None)
+                out[key] = out.get(key, _ZERO) + total
+            continue
+        taken = _ZERO
+        for g in spenders:
+            if g.category_id != category_id or month is None or (g.target_date and month > g.target_date):
+                continue
+            key = (g.scenario_id, g.id)
+            take = max(_ZERO, min(g.monthly_amount - own.get((key, month), _ZERO), total - taken))
+            taken += take
+            if month == this_month:
+                out[key] = out.get(key, _ZERO) + take
+        for g in lumps:
+            if g.category_id == category_id:
+                before = sum((amount for day, amount in spending if day < since[g.scenario_id]), _ZERO)
+                unclaimed[g.id] += total - before - max(_ZERO, taken - before)
+    given: dict[int, Decimal] = {}
+    for g in lumps:
+        so_far = given.get(g.category_id, _ZERO)
+        take = max(_ZERO, min(unclaimed[g.id] - so_far, g.target_amount))
+        given[g.category_id] = so_far + take
+        out[g.scenario_id, g.id] = take
+    return out
+
+
+async def _paid_series(db: AsyncSession, org_id: int, recurring_ids: Iterable[int]) -> set[int]:
+    """The series with a payment that has happened."""
+    return set((await db.scalars(select(Transaction.recurring_id).where(
+        Transaction.org_id == org_id, Transaction.recurring_id.in_(list(recurring_ids)),
+        Transaction.status == TransactionStatus.SETTLED, balance_contribution_filter(),
+    ))).all())
 
 
 async def project(
@@ -334,12 +436,13 @@ async def project(
     funding_card: dict[int, projection_kernel.AccountBaseline] = {}
     plan_cat_ids = {p.category_id for p in plans
                     if p.monthly_budget is not None and p.category_id is not None}
-    if pool_paid_cards and plan_cat_ids:
-        cats_of: dict[int, set[int]] = {c: {c} for c in plan_cat_ids}
+    cats_of: dict[int, set[int]] = {c: {c} for c in plan_cat_ids}
+    if plan_cat_ids:
         for sub_id, parent_id in (await db.execute(select(
             Category.id, Category.parent_id,
         ).where(Category.org_id == org_id, Category.parent_id.in_(plan_cat_ids)))).all():
             cats_of[parent_id].add(sub_id)
+    if pool_paid_cards and plan_cat_ids:
         eff = effective_period_date_expr()
         rows = await db.execute(select(
             Transaction.category_id, Transaction.account_id,
@@ -374,6 +477,23 @@ async def project(
                     funding_card[p.id] = card
                     break
 
+    # A lump whose series is one expense (what Start books): the purchase itself,
+    # not money set aside for it. Laid or paid, the books have it already.
+    one_offs = {r.id: r for r in series if r.type == "expense" and r.occurrence_count == 1}
+    lumps = [g for g in enabled if g.kind == PlanGoalKind.LUMP.value and g.target_amount and g.target_date]
+    purchases = {g.id: g.funding_recurring_id for g in lumps if g.funding_recurring_id in one_offs}
+    settled_ids = await _paid_series(db, org_id, purchases.values()) if purchases else set()
+    bought = {gid for gid, rid in purchases.items()
+              if rid in settled_ids or any(f({rid}, month) for month in months)
+              # Due after the walk: ``lifetime`` books the series itself.
+              or (one_offs[rid].next_due_date > horizon_end and one_offs[rid].is_active
+                  and has_remaining_occurrences(one_offs[rid]))}
+    to_buy = [g for g in lumps if g.id not in bought]
+    paid = await _already_paid(
+        db, org_id, plans, goals, to_buy, base.walk_start, in_currency,
+        {**{(g.scenario_id, g.id): goal_series[g.id] for g in enabled if g.id in goal_series},
+         **{(pid, None): rids for pid, rids in plan_series.items()}}, cats_of)
+
     overlays: list[Overlay] = []
     over_funded: list[OverFunding] = []
     allocated = dict.fromkeys(months, _ZERO)
@@ -383,8 +503,13 @@ async def project(
         for month in months:
             if until is not None and month > until:
                 break
-            allocated[month] += target
-            gap = target - f(series_ids, month)
+            # Month 0 runs from today's balance, which has what was already paid.
+            # A refund does not raise it above the target.
+            due = target
+            if month == months[0]:
+                due -= min(target, max(_ZERO, paid.get((plan_id, goal_id), _ZERO)))
+            allocated[month] += due
+            gap = due - f(series_ids, month)
             if gap > 0:
                 on = max(month, base.walk_start)
                 if pay_card is not None:
@@ -408,10 +533,12 @@ async def project(
         if g.id in goal_series:
             into = g.account_id if g.kind == PlanGoalKind.SAVINGS_TARGET.value else None
             top_up(g.scenario_id, g.id, g.monthly_amount, goal_series[g.id], g.target_date, into)
-        elif g.kind == PlanGoalKind.LUMP.value and g.target_amount and g.target_date:
+    for g in to_buy:
+        gap = g.target_amount - paid.get((g.scenario_id, g.id), _ZERO)
+        if gap > 0:
             # Spent from the goal's account when it has one: that is where it was saved.
             overlays.append(Overlay(g.scenario_id, g.id, _month_of(g.target_date),
-                                    g.target_date, g.target_amount, g.account_id,
+                                    g.target_date, gap, g.account_id,
                                     from_pool=g.account_id is None))
 
     def pool_points(kb):
@@ -556,30 +683,27 @@ async def lifetime(
     ending: dict[int | None, list[Decimal]] = {b: [_ZERO] * n for b in buckets}
 
     def end_flow(account_id, month_index, delta):
+        if account_id is None or month_index is None:
+            return
         bucket = None if account_id in proj.pool else account_id
-        if month_index is not None and bucket in ending:
+        if bucket in ending:
             ending[bucket][month_index] += delta
 
-    # Finite series: every occurrence to the last (the walk's own up to month
-    # 23, ``occurrences_in_window`` past it). Toggled-off series are excluded.
+    # Toggled-off series are excluded.
     excluded = {g.funding_recurring_id for g in goals if not g.enabled}
-    finite = (await db.execute(select(RecurringTransaction).where(
-        RecurringTransaction.org_id == org_id,
-        active_series_filter(),
-        RecurringTransaction.occurrence_count.is_not(None),
-    ))).scalars().all()
-    cards = {a.account.id: a.account.payment_source_account_id
+    # None: the kernel pays this card from nowhere, so no bucket moves.
+    cards = {a.account.id: a.account.payment_source_account_id if a.cc_cycles else None
              for a in base.accounts if a.type_slug == "credit_card"}
     loans = {a.account.id: a for a in base.accounts if a.type_slug == "loan"}
 
-    def book_walk_legs(r, dates):
+    def book_legs(r, dates):
         for d in dates:
             for account_id, delta in _recurring_legs(r):
                 m = at(max(d, base.walk_start))
                 if account_id in cards:
-                    # shortcut: a card charge is paid from the card's source the
-                    # month after; a charge past the close day waits one more.
-                    # Upgrade with the kernel's cycle resolution.
+                    # shortcut: a card charge past the walk is paid the month
+                    # after; one past the close day waits one more. Upgrade with
+                    # the kernel's cycle resolution.
                     account_id = cards[account_id]
                     m = m + 1 if m is not None and m + 1 < n else None
                 end_flow(account_id, m, delta)
@@ -592,16 +716,46 @@ async def lifetime(
         RecurringTransaction.to_account_id.in_(list(loans)),
     ))).scalars().all() if loans else []
     into_loan = [r for r in into_loan if r.id not in excluded]
+
+    # Finite series, in the walk: what each account moves by with them and not
+    # without, so an occurrence already entered and a card payment on its real
+    # date and amount count the same way (TBD-886). Any state: an entered
+    # occurrence can be the one that ended its series.
+    finite = [r for r in (await db.execute(select(RecurringTransaction).where(
+        RecurringTransaction.org_id == org_id,
+        RecurringTransaction.occurrence_count.is_not(None),
+    ))).scalars().all() if r.id not in excluded and r not in into_loan]
+    if finite:
+        rest = await projection_kernel.baseline(
+            db, org_id, today=today, horizon_end=horizon,
+            exclude_recurring_ids=sorted(excluded - {None} | {r.id for r in finite}))
+        without = {a.account.id: a.points for a in rest.accounts}
+        for a in base.accounts:
+            other = without[a.account.id]
+            if a.account.id in cards:
+                # Added debt only: a card never pays its source back.
+                # shortcut: what the card still owes for them after the walk is
+                # paid at once in its first month, which also moves its growth,
+                # and a refund or transfer that lowers a later payment is not
+                # counted. Upgrade with the kernel's cycles past the walk.
+                added = min(_ZERO, a.points[-1][1]) - min(_ZERO, other[-1][1])
+                if added < 0 and DETAILED_MONTHS < n:
+                    end_flow(cards[a.account.id], DETAILED_MONTHS, added)
+                continue
+            moved = [(day, balance - rest_balance)
+                     for (day, balance), (_, rest_balance) in zip(a.points, other)]
+            previous = _ZERO
+            for month, total in _month_ends(moved).items():
+                end_flow(a.account.id, at(month), total - previous)
+                previous = total
+    # Past the walk, every occurrence to the last.
     for r in finite:
-        if r.id in excluded or r in into_loan:
-            continue
-        dates = list(base.series_dates.get(r.id, []))
-        dates += [d for d in occurrences_in_window(
-            r.next_due_date, r.frequency, horizon + datetime.timedelta(days=1),
-            months[-1] + relativedelta(months=1) - datetime.timedelta(days=1),
-            budget=remaining_occurrences(r),
-        ) if d > horizon]
-        book_walk_legs(r, dates)
+        if r.is_active:
+            book_legs(r, [d for d in occurrences_in_window(
+                r.next_due_date, r.frequency, horizon + datetime.timedelta(days=1),
+                months[-1] + relativedelta(months=1) - datetime.timedelta(days=1),
+                budget=remaining_occurrences(r),
+            ) if d > horizon])
 
     # Loans: the walk's payments (scheduled, and transfers into the loan) to
     # month 23, then payoff from the balance it leaves at the same monthly
@@ -612,7 +766,7 @@ async def lifetime(
         for d, amount in a.loan_payments:
             end_flow(source, at(d), -amount)
         for r in transfers:
-            book_walk_legs(r, base.series_dates.get(r.id, []))
+            book_legs(r, base.series_dates.get(r.id, []))
         # shortcut: a transfer counts as monthly whatever its frequency; upgrade
         # when non-monthly loan transfers matter.
         payers = [(r.account_id, Decimal(str(r.amount))) for r in transfers]
