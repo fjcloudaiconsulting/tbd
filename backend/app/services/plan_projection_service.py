@@ -814,6 +814,21 @@ async def lifetime(
                 budget=remaining_occurrences(r),
             ) if d > horizon])
 
+    # series_dates omits entered transfers. Their debits also end at payoff.
+    if into_loan:
+        eff = effective_period_date_expr()
+        debits = await db.execute(select(Transaction.account_id, eff, Transaction.amount).where(
+            Transaction.org_id == org_id,
+            Transaction.recurring_id.in_([r.id for r in into_loan]),
+            Transaction.type == TransactionType.EXPENSE,
+            Transaction.status == TransactionStatus.PENDING,
+            Transaction.is_manual_adjustment.is_(False),
+            non_reverted_transaction_filter(),
+            eff.between(months[12], horizon),
+        ))
+        for account_id, day, amount in debits:
+            end_flow(account_id, at(projection_kernel._as_date(day)), -amount)
+
     # Loans: the walk's payments (scheduled, and transfers into the loan) to
     # month 23, then payoff from the balance it leaves at the same monthly
     # payment and the loan's rate, shared among the payers. The schedule is the
