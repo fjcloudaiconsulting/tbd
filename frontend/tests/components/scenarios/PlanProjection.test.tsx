@@ -94,6 +94,19 @@ describe("PlanProjection", () => {
     expect(screen.getByRole("status")).toHaveTextContent("One month still falls short, starting in Apr 2027");
   });
 
+  it("says every month is planned only when none falls short", () => {
+    const { unmount } = show({ months: months("0.00") });
+    expect(screen.getByRole("status")).toHaveTextContent("Every month is fully planned");
+    unmount();
+    const m = months("0.00");
+    m[3] = month("2027-04-01", "-50.00");
+    m[4] = month("2027-05-01", "50.00");
+    show({ months: m });
+    expect(screen.getByRole("status")).toHaveTextContent("Your plans fit over the year, but not every month");
+    expect(screen.getByRole("status")).toHaveTextContent("One month still falls short, starting in Apr 2027");
+    expect(screen.getByRole("status")).not.toHaveTextContent("Every month is fully planned");
+  });
+
   it("says one-time expenses are outside the monthly figure", () => {
     show({}, { goals: [goal({ kind: "lump" })] });
     expect(screen.getByRole("status")).toHaveTextContent("One-time expenses are not counted here");
