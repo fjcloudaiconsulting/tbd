@@ -106,6 +106,7 @@ async def baseline(
     today: datetime.date,
     horizon_end: datetime.date,
     exclude_recurring_ids: Iterable[int] = (),
+    exclude_one_offs: bool = False,
     window_start: datetime.date | None = None,
     first_period_end: datetime.date | None = None,
 ) -> Baseline:
@@ -123,6 +124,8 @@ async def baseline(
     (no projected occurrences) AND their already-generated PENDING rows,
     wherever those are read (pending deltas, CC ledgers and credits, the loan
     already-paid probe). Settled rows of the series are history and stay.
+    ``exclude_one_offs`` drops the PENDING rows with no series in the same
+    places (TBD-889).
 
     Future-dated SETTLED rows are laid on their own date only inside the
     first period; rows dated after it stay in the seed, the dashboard's
@@ -131,6 +134,8 @@ async def baseline(
     every later month-end reads the same as it would under that convention.
     """
     excluded = sorted(set(exclude_recurring_ids))
+    left_in = ([not_pending_of_series_filter(excluded, or_of_none=exclude_one_offs)]
+               if excluded or exclude_one_offs else [])
     if window_start is None:
         window_start, default_end = await current_window(db, org_id, today=today)
         first_period_end = first_period_end or default_end
@@ -191,7 +196,7 @@ async def baseline(
                     ),
                 ),
             ),
-            *([not_pending_of_series_filter(excluded)] if excluded else []),
+            *left_in,
         )
         .group_by(Transaction.account_id, Transaction.type, eff_date)
     )
@@ -337,7 +342,7 @@ async def baseline(
         # (horizon_end, close_date] that balance_at_close(close_date) needs,
         # silently under-counting outstanding.
         ledger_by_account = await load_cc_ledgers(
-            db, org_id, cc_ids, exclude_pending_recurring_ids=excluded,
+            db, org_id, cc_ids, filters=left_in,
         )
 
         credit_rows = (await db.execute(
@@ -347,7 +352,7 @@ async def baseline(
                    Transaction.linked_transaction_id.is_not(None),
                    Transaction.type == TransactionType.INCOME,
                    balance_contribution_filter(),
-                   *([not_pending_of_series_filter(excluded)] if excluded else []))
+                   *left_in)
         )).all()
         credits_by_account: dict[int, list[tuple]] = {}
         for cid, aid, eff, amt in credit_rows:
@@ -423,7 +428,7 @@ async def baseline(
                    Transaction.type == TransactionType.INCOME,
                    balance_contribution_filter(),
                    and_(eff_date >= window_start, eff_date <= horizon_end),
-                   *([not_pending_of_series_filter(excluded)] if excluded else []))
+                   *left_in)
         )).all()
         loan_paid = [(aid, _as_date(eff), origin, Decimal(str(amt)))
                      for aid, eff, origin, amt in loan_paid_rows]
