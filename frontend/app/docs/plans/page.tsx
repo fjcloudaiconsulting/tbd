@@ -6,7 +6,7 @@ import { readNonce } from "@/lib/nonce";
 import { apexCanonical, apexUrl, pageSocialMeta, siteName } from "@/lib/site";
 
 const description =
-  "How the Plans simulation sandbox works: plan types, verdict colors, the math, and the contribution curve.";
+  "How Plans works: goals in three tiers, Actual vs With plans, the yearly consequence, the lifetime view, comparing plans, and the lifecycle.";
 
 // Canonicalize to the apex host (served on both apex and app subdomain).
 export const metadata: Metadata = {
@@ -72,11 +72,12 @@ const breadcrumbLd = {
 const structuredData = [techArticleLd, breadcrumbLd];
 
 const sections = [
-  { id: "what-is-plans", label: "What is Plans?" },
-  { id: "verdict-colors", label: "The verdict colors" },
-  { id: "math", label: "How the math works" },
-  { id: "how-to-use", label: "How to use Plans" },
-  { id: "curve", label: "The contribution curve" },
+  { id: "what-is-plans", label: "What is a plan?" },
+  { id: "projection", label: "Actual vs With plans" },
+  { id: "lifetime", label: "The lifetime view" },
+  { id: "compare", label: "Compare plans" },
+  { id: "household", label: "Sharing and currency" },
+  { id: "lifecycle", label: "The lifecycle" },
 ];
 
 export default async function PlansDocsPage() {
@@ -108,9 +109,9 @@ export default async function PlansDocsPage() {
             Plans guide
           </h1>
           <p className="mt-2 text-sm text-text-muted">
-            How to model a trip, a purchase, retirement, or a custom life
-            event. Plans is read-only: nothing here touches your real
-            transactions.
+            A plan is a set of goals on a single page, projected over
+            your real books so you can see what committing to them would
+            do, before anything is saved anywhere else.
           </p>
           <nav
             aria-label="On this page"
@@ -137,245 +138,201 @@ export default async function PlansDocsPage() {
 
         <div className="space-y-8 text-text-primary [&_h2]:font-display [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mb-3 [&_h2]:mt-8 [&_h3]:font-display [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mb-2 [&_h3]:mt-6 [&_p]:text-sm [&_p]:leading-relaxed [&_p]:text-text-secondary [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-sm [&_ul]:leading-relaxed [&_ul]:text-text-secondary [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:text-sm [&_ol]:leading-relaxed [&_ol]:text-text-secondary [&_li]:mt-1 [&_code]:rounded [&_code]:bg-surface [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs">
           <section data-testid="plans-docs-section-what">
-            <h2 id="what-is-plans">What is Plans?</h2>
+            <h2 id="what-is-plans">What is a plan?</h2>
             <p>
-              Plans is a simulation sandbox. Nothing here touches your
-              real transactions, accounts, or budgets. You can model
-              life events to see how they play out month by month before
-              you commit to anything.
+              A plan is a named set of goals (a holiday, a car fund, a
+              renovation, retirement) that you try on against your real
+              accounts, recurring items and budgets. Goals come in four
+              kinds: a one-time expense, a monthly expense, a savings
+              target, and retirement.
+            </p>
+            <h3>The three tiers</h3>
+            <p>
+              Every goal sits in one of three tiers:{" "}
+              <strong>Essential</strong>, <strong>Want</strong> and{" "}
+              <strong>Dream</strong>. They group your goals by how
+              much they matter to you. Each tier shows its total, so
+              you can see at a glance what to keep or drop when a plan
+              doesn&#39;t fit. The tiers organise the view; they do not
+              change how money is allocated in the projection.
             </p>
             <p>
-              There are four templates:
-            </p>
-            <ul>
-              <li>
-                <strong>Trip.</strong> Model a single trip&#39;s cost on a
-                start date (transport plus accommodation per night plus
-                a daily budget multiplied by duration). The cost lands
-                in one dip; the rest of the horizon is just your
-                regular cashflow.
-              </li>
-              <li>
-                <strong>Purchase.</strong> Model a one-off purchase
-                (car, house deposit, appliance). The down payment lands
-                on the target date.
-              </li>
-              <li>
-                <strong>Retirement.</strong> Model long-horizon savings.
-                Compound interest, monthly contributions, optional
-                step-function contribution curve, and an inflation-
-                adjusted real-terms overlay on the chart.
-              </li>
-              <li>
-                <strong>Custom.</strong> A fully editable plan type for
-                anything that doesn&#39;t fit the three templates above.
-                You add a list of events to the timeline and the
-                simulator replays them month by month. Five event types
-                are available:
-                <ul>
-                  <li>
-                    <code>income_off</code>: silence your recurring
-                    income for a date range (sabbatical, parental leave,
-                    a planned career break).
-                  </li>
-                  <li>
-                    <code>expense_off</code>: silence recurring expenses
-                    for a date range, optionally scoped to a single
-                    category (cancel the gym while travelling).
-                  </li>
-                  <li>
-                    <code>recurring_on</code>: marker for the future
-                    exclude-recurring base flag. Currently a documented
-                    no-op; the event lands on the plan but the simulator
-                    does not yet alter the baseline.
-                  </li>
-                  <li>
-                    <code>one_off_income</code>: a single income lump on
-                    a given month (bonus, tax refund, gift).
-                  </li>
-                  <li>
-                    <code>one_off_expense</code>: a single expense lump
-                    on a given month (replacement laptop, vet bill).
-                  </li>
-                </ul>
-                Example: plan a 3-month sabbatical by adding an
-                <code>income_off</code> from month 6 to month 9 and
-                watch the chart show the dip and the recovery once
-                income resumes.
-              </li>
-            </ul>
-          </section>
-
-          <section data-testid="plans-docs-section-verdict">
-            <h2 id="verdict-colors">The verdict colors</h2>
-            <p>
-              Every simulated plan gets a verdict: green, yellow, or
-              red. The verdict reads what the chart shows.
-            </p>
-            <ul>
-              <li>
-                <strong>Green.</strong> Your accounts stay healthy and
-                the plan&#39;s end balance is at least 80 percent of where
-                it started (or, for retirement, at least the target).
-              </li>
-              <li>
-                <strong>Yellow.</strong> Either you&#39;ll briefly dip below
-                zero on an account, or the plan eats more than 20
-                percent of your starting net worth. Doable, but not
-                comfortable.
-              </li>
-              <li>
-                <strong>Red.</strong> The plan causes an extended cash
-                crunch, or (for retirement) you&#39;ll fall more than 15
-                percent short of your target. Tune the params and
-                re-simulate.
-              </li>
-            </ul>
-            <p>
-              Below the verdict, the projection panel lists alerts (any
-              month an account dips below zero) and suggestions
-              (&#34;raise monthly contribution by 200 to close the gap&#34;).
-              Suggestions are advisory, never automatic; the plan only
-              changes when you change the params.
+              Each goal has a toggle. Switching a goal on or off only
+              changes the projection in front of you. Nothing is saved
+              and nothing moves on your books, so you can try a goal on
+              and off freely while you decide.
             </p>
           </section>
 
-          <section data-testid="plans-docs-section-math">
-            <h2 id="math">How the math works</h2>
-
-            <h3>Trip and Purchase</h3>
+          <section data-testid="plans-docs-section-projection">
+            <h2 id="projection">Actual vs With plans</h2>
             <p>
-              We project month by month. We start with your account
-              balances as of today, apply your recurring income and
-              expenses plus current budget pace, and drop in the plan&#39;s
-              cashflow events on their scheduled months. For a trip,
-              that&#39;s a single dip on the start month equal to transport
-              plus (accommodation per night times duration) plus (daily
-              budget times duration). For a purchase, it&#39;s the down
-              payment on the target date.
+              The projection covers the next 24 months and draws two
+              lines on one chart:
             </p>
-
-            <h3>Retirement</h3>
+            <ul>
+              <li>
+                <strong>Actual</strong>: where your accounts head on
+                their own, given your recurring income and spending.
+              </li>
+              <li>
+                <strong>With plans</strong>: the same books with the
+                selected plan&#39;s goals funded on top.
+              </li>
+            </ul>
             <p>
-              Retirement uses compound interest, applied monthly. Each
-              month the balance grows by your annual return divided by
-              12, and your monthly contribution is added on top.
+              The gap between the two lines at any month is what the
+              plan costs you there.
             </p>
+            <h3>The yearly consequence</h3>
             <p>
-              We also track the same balance in real (inflation-
-              adjusted) terms so the chart&#39;s red dashed line tells you
-              what your future money would be worth in today&#39;s pounds,
-              euros, or dollars. The formula:
-            </p>
-            <p>
-              <code>
-                real_balance = nominal_balance / ((1 + inflation_rate) ^
-                years)
-              </code>
-            </p>
-            <p>
-              Both annual return and annual inflation are expressed as
-              percentages and converted to monthly factors internally.
-              Common assumptions for long-term diversified stock
-              portfolios range from 5 to 8 percent annually; check
-              your own risk tolerance and historical returns for your
-              asset mix. The European Central Bank targets 2 percent
-              annual inflation; actual long-run averages vary by
-              decade and by country, so use a value that matches your
-              assumptions for the period you are projecting. Your own
-              assumptions are what matters.
-            </p>
-
-            <h3>Smooth with regression</h3>
-            <p>
-              When the engine sees enough recent history, it can fit a
-              straight line through your last 12 months of cashflow and
-              use the trend instead of the raw recurring numbers. This
-              is helpful when your income has been growing or your
-              spending has shifted, and you don&#39;t want a one-off month
-              skewing the projection. The projection panel shows a
-              &#34;Trend-adjusted&#34; badge when this kicks in.
+              Below the chart, the reconciliation totals what your plans
+              do to the next 12 full months, leaving out the rest of
+              the current, partial month. It compares the surplus your
+              books generate before plans with what the plans allocate
+              (the plan&#39;s budget plus each goal&#39;s monthly amount;
+              one-time expenses are not counted there; the chart
+              includes them). The result is stated in words, both
+              directions: when the year ends ahead it is about so much a
+              month <strong>left over</strong>, and a total over the
+              next year; when a plan asks for more than the surplus
+              provides, it <strong>goes over</strong> by about so much a
+              month, and a total over the next year. A year that ends
+              ahead can still have lean months, and those are named too,
+              with the first one they start in.
             </p>
           </section>
 
-          <section data-testid="plans-docs-section-howto">
-            <h2 id="how-to-use">How to use Plans</h2>
-            <ol>
-              <li>
-                Click <strong>+ New plan</strong> and pick a template.
-              </li>
-              <li>
-                Fill in the params. The chart re-simulates as you type
-                (about 400 ms after you stop). Inline validation
-                errors (a curve row missing its start date, for
-                example) skip the re-simulate until you fix them.
-              </li>
-              <li>
-                Read the verdict and the suggestions below the chart.
-              </li>
-              <li>
-                Tweak params (raise the monthly contribution, push the
-                retirement date out, lower the trip&#39;s daily budget) and
-                watch the chart respond.
-              </li>
-              <li>
-                The editor auto-saves as you type (about 400 ms after
-                you stop). Your plan stays in your list under
-                <code>/plans</code>, ready to revisit and edit later.
-                Use the Re-simulate button if you want to refresh the
-                chart with your latest changes without waiting for the
-                debounce.
-              </li>
-              <li>
-                When you have two or more plans, the Compare plans
-                surface lets you put up to three side by side on the
-                same chart.
-              </li>
-            </ol>
+          <section data-testid="plans-docs-section-lifetime">
+            <h2 id="lifetime">The lifetime view</h2>
             <p>
-              The right pane shows the projection; the left pane is the
-              editor. The two stay in sync on every keystroke. Use the
-              Re-simulate button if you want to force a fresh run after
-              switching accounts or after a recurring template change.
+              The lifetime tier stretches the same projection far past
+              24 months: through the year you turn 100 with a birth
+              year, or across the next 40 years on a plain date axis
+              without one. Long goals like retirement read on their own
+              scale.
+            </p>
+            <ul>
+              <li>
+                <strong>Birth year</strong> is optional. With it, the
+                axis shows your age; without it, the axis shows dates.
+              </li>
+              <li>
+                <strong>Expected return %</strong> and{" "}
+                <strong>inflation %</strong> both default to 0, so the
+                baseline shows contributions with no growth and no
+                erosion. Set your own assumptions to see nominal and
+                inflation-adjusted lines diverge.
+              </li>
+              <li>
+                <strong>Depletion</strong> is the first month the
+                projected balance of your everyday accounts (the free
+                pool, not the goal accounts) goes below zero. It is
+                shown as an age when a birth year is set, as a date
+                otherwise.
+              </li>
+              <li>
+                <strong>Required monthly contribution</strong> appears
+                for an enabled goal that has its own account and a
+                target date: what to put in each month to reach a
+                savings target, to cover a one-time expense saved in
+                that account on its date, or to keep a retirement
+                goal&#39;s payouts going from the target date.
+              </li>
+            </ul>
+            <p>
+              This is a projection, not advice. It replays the numbers
+              you give it over your own books; it does not tell you what
+              you should do.
             </p>
           </section>
 
-          <section data-testid="plans-docs-section-curve">
-            <h2 id="curve">The contribution curve (step function)</h2>
+          <section data-testid="plans-docs-section-compare">
+            <h2 id="compare">Compare plans</h2>
             <p>
-              Most people don&#39;t save a flat amount across 30 years.
-              Maybe you save 500 a month now but plan to bump to 1,000
-              a month once your mortgage is paid off, then 1,500 a
-              month when the kids leave school. The contribution curve
-              is how you model that.
+              With two or more plans, Compare puts two or three side by
+              side: each plan is projected on its own over the same
+              books, one &ldquo;With&rdquo; line per plan on the chart.
+              The summary table names the end-of-horizon balance, how
+              much the plan changes your path, and the yearly
+              consequence for each plan. Comparing is read-only and
+              changes nothing about the plans or your data.
+            </p>
+          </section>
+
+          <section data-testid="plans-docs-section-household">
+            <h2 id="household">Sharing and currency</h2>
+            <p>
+              A plan is shared with the household: every member of your
+              organization can see it. Its creator, or an owner or
+              admin, is who changes it.
             </p>
             <p>
-              Each row in the curve table sets a new monthly
-              contribution starting on a given date. Rows must be in
-              chronological order. The base contribution applies before
-              the first row&#39;s date.
+              Plans run in one currency, the organization&#39;s. A plan&#39;s
+              accounts and series must be in that currency, so every
+              figure on the page is directly comparable.
             </p>
-            <h3>Worked example</h3>
+          </section>
+
+          <section data-testid="plans-docs-section-lifecycle">
+            <h2 id="lifecycle">The lifecycle</h2>
             <p>
-              Current age 30, retirement at 65, base monthly
-              contribution 500. Add curve rows:
+              A plan starts as a <strong>draft</strong>: a playground
+              with no side effects outside itself. Its lifecycle is
+              Start, run, Finish, with Delete available in any state.
+            </p>
+            <h3>Start</h3>
+            <p>
+              Starting a plan makes it real. In one step it creates:
             </p>
             <ul>
-              <li>From age 40 (year + 10): 800 per month.</li>
-              <li>From age 50 (year + 20): 1,200 per month.</li>
-            </ul>
-            <p>The projection then runs:</p>
-            <ul>
-              <li>From age 30 to age 40: 500 per month (base).</li>
-              <li>From age 40 to age 50: 800 per month.</li>
-              <li>From age 50 to age 65: 1,200 per month.</li>
+              <li>
+                the plan&#39;s category (a master category, or the one
+                you linked), with a subcategory per enabled goal;
+              </li>
+              <li>
+                a tag named after the plan;
+              </li>
+              <li>
+                the funding series: savings and retirement goals get a
+                recurring monthly transfer into the goal&#39;s account, a
+                one-time expense gets a single expense on its date, and
+                a monthly expense gets a monthly expense series;
+              </li>
+              <li>
+                a Budget on the plan&#39;s category for the current period
+                and every later period that already exists, but only
+                when the plan has a monthly budget or at least one
+                expense goal (one-time or monthly); a plan of only
+                savings and retirement goals gets none;
+              </li>
+              <li>
+                a frozen baseline projection: the plan as drafted, so
+                later months can be read against where it started.
+              </li>
             </ul>
             <p>
-              If you fill in a curve row&#39;s amount but not its date, the
-              form shows an inline validation error and the auto re-
-              simulate pauses until you fix it. The error is intentional;
-              it stops a half-typed row from getting saved against your
-              plan.
+              A started plan is <strong>Active</strong>. Editing it is
+              discouraged and asks for a confirmation first, and only
+              some fields can still change, never a goal&#39;s account or
+              its funding series, and a started goal cannot be disabled.
+            </p>
+            <h3>Finish</h3>
+            <p>
+              Finishing an active plan winds it down: it stops the
+              funding series and drops the plan&#39;s Budgets in periods
+              after the current one. The current Budget and everything
+              before it stay as history, and a finished plan is a
+              read-only record.
+            </p>
+            <h3>Delete</h3>
+            <p>
+              Deleting works in any state. It removes the plan and its
+              goals. For a started plan it first does what Finish does
+              (stops the series and drops future Budgets), then removes
+              the plan itself. Past Budgets, transactions and accounts
+              are kept, and the category and tag the plan made stay
+              behind as ordinary ones you can reuse or remove.
             </p>
           </section>
         </div>
