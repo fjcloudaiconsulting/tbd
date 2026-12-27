@@ -2,10 +2,13 @@ import enum
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.session_state import ascii_id
 
 
 # Single source of truth for the avatar_url length ceiling. The DB column,
@@ -57,6 +60,7 @@ class Organization(Base):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("google_sub", name="uq_users_google_sub"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[int] = mapped_column(
@@ -137,6 +141,14 @@ class User(Base):
     # check kicks in. Default True so every existing row stays on the
     # normal change-password path.
     password_set: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="1")
+    # Google's stable account id (OIDC ``sub``). Google sign-in matches on it;
+    # NULL means "not linked yet", and the next sign-in with this row's email
+    # links it (``auth._link_google_sub``).
+    #
+    # Cleared when a mailbox proof starts the credentials over: an email change,
+    # a password reset by link, a reactivation through an invitation. Kept on
+    # deactivation, so an admin's Reactivate does not open the row to a new link.
+    google_sub: Mapped[str | None] = mapped_column(ascii_id(255), nullable=True)
     # Single-use, 5-minute step-up proof issued by the SSO step-up
     # callback (POST /api/v1/auth/sso-stepup/initiate → callback), stored
     # as `f"{action}:{sha256(token)}"` so it authorizes ONE action (TBD-390)

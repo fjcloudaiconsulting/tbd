@@ -228,6 +228,7 @@ def _patch_httpx(monkeypatch, *, userinfo_email: str) -> None:
                 200,
                 {
                     "email": userinfo_email,
+                    "id": "100000000000000000001",
                     "verified_email": True,
                     "given_name": "Existing",
                     "family_name": "User",

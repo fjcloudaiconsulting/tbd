@@ -14,7 +14,7 @@ import httpx
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, Cookie, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, null, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
@@ -2559,6 +2559,10 @@ async def reset_password(
     # account has working local credentials but the row still claims
     # no password has ever been chosen. (Finding 2 from PR #138.)
     user.password_set = True
+    # The mailbox proof starts the credentials over, the Google link included:
+    # the next Google sign-in with this email links again. ``null()``, not
+    # None: it is written even when the row was loaded before it was linked.
+    user.google_sub = null()
     user.password_changed_at = cutoff
     user.sessions_invalidated_at = cutoff
     # Opens the 72-hour window in which the email-code MFA fallback is
@@ -2745,6 +2749,9 @@ async def _promote_pending_email(
     user.email = pending_email
     user.pending_email = None
     user.email_verified = True
+    # The Google link belonged to the old address; the next Google sign-in with
+    # the new one links again. ``null()`` as in ``reset_password``.
+    user.google_sub = null()
     # Identity changed, so every token minted under the OLD address dies.
     #
     # ⚠ NOT FLOORED to whole seconds. Every validator compares with a strict
@@ -3085,9 +3092,11 @@ async def resend_verification_public(
 # ── MFA ─────────────────────────────────────────────────────────────────────
 
 
-async def _resolve_mfa_user(mfa_token: str, db: AsyncSession) -> tuple[User, str]:
-    """Validate an MFA challenge token; return the user and the challenge's
-    ``jti``.
+async def _resolve_mfa_user(
+    mfa_token: str, db: AsyncSession
+) -> tuple[User, str, str | None]:
+    """Validate an MFA challenge token; return the user, the challenge's
+    ``jti`` and the Google id still to be linked, if any.
 
     Before any code is looked at (BE-02), refuses a user who has used their
     second-factor failure budget (429 until the window ends) and a challenge
@@ -3125,7 +3134,7 @@ async def _resolve_mfa_user(mfa_token: str, db: AsyncSession) -> tuple[User, str
         )
     if exhausted:
         raise HTTPException(status_code=401, detail=attempts.MFA_CHALLENGE_SPENT_DETAIL)
-    return user, jti
+    return user, jti, payload.get("google_sub")
 
 
 EMAIL_FALLBACK_OFF_DETAIL = (
@@ -3202,6 +3211,31 @@ async def _second_factor_passed(user_id: int, jti: str) -> None:
         raise _attempt_store_unavailable() from exc
     if not claimed:
         raise HTTPException(status_code=401, detail="Invalid or expired MFA token")
+
+
+async def _finish_google_link(
+    db: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    request: Request,
+    user: User,
+    google_sub: str | None,
+) -> None:
+    """Link the Google account whose sign-in started this challenge, now that
+    the second factor has passed. The caller commits, after the session exists.
+
+    A 401 when the row changed since: no session, and the rollback gives a used
+    recovery code back."""
+    if google_sub is None:
+        return
+    email = user.email  # The rollback below expires ``user``.
+    if await _link_google_sub(db, user, google_sub):
+        return
+    await db.rollback()
+    await _record_google_callback_failure(
+        session_factory, request=request, reason="account_mismatch", actor_email=email
+    )
+    raise HTTPException(status_code=401, detail="Invalid or expired MFA token")
 
 
 async def _issue_tokens(
@@ -3489,6 +3523,63 @@ def _google_token_body_detail(tokens: dict[str, Any] | None) -> dict[str, Any]:
     if isinstance(error, str) and error:
         detail["google_error"] = error[:64]
     return detail
+
+
+_GOOGLE_SUB_RE = re.compile(r"[\x21-\x7e]{1,255}")
+
+
+def _google_subject(payload: dict[str, Any]) -> str | None:
+    """Google's stable account id, or None when the body has no usable one.
+
+    The v2 userinfo endpoint calls it ``id``; it is the OIDC ``sub``: at most
+    255 ASCII characters, case-sensitive. Never coerced from another type: a
+    link must rest on the exact value Google sent.
+    """
+    value = _google_str_field(payload, "id")
+    return value if _GOOGLE_SUB_RE.fullmatch(value) else None
+
+
+async def _find_google_user(db: AsyncSession, subject: str, email: str) -> User | None:
+    """The user linked to this Google account, else the one with its email."""
+    return await db.scalar(select(User).where(User.google_sub == subject)) or await db.scalar(
+        select(User).where(User.email == email)
+    )
+
+
+def _google_sign_in_refusal(user: User | None, subject: str, email: str) -> str | None:
+    """Why this Google account may not sign in to ``user`` (None: a new
+    account), or None when it may."""
+    if user is None or user.google_sub != subject:
+        # Found by email, or not at all. DB-01: an accent-insensitive lookup
+        # must not sign in the wrong user.
+        if not google_sign_in_allowed(email, user.email if user else None):
+            return "email_unsupported"
+        if user is not None and user.google_sub is not None:
+            return "account_mismatch"
+    if user is not None and not user.is_active:
+        return "deactivated"
+    return None
+
+
+async def _link_google_sub(db: AsyncSession, user: User, subject: str) -> bool:
+    """Store Google's id on an unlinked row; the caller commits.
+
+    Conditional, because ``user`` was read earlier: False when the row has
+    since been linked to another id, moved to another email or deactivated.
+    The caller must then roll back and refuse.
+    """
+    result = await db.execute(
+        update(User)
+        .where(
+            User.id == user.id,
+            User.email == user.email,
+            User.is_active.is_(True),
+            or_(User.google_sub.is_(None), User.google_sub == subject),
+        )
+        .values(google_sub=subject)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 SSO_NONCE_COOKIE = "oauth_nonce"
@@ -4202,7 +4293,7 @@ async def mfa_verify(
 ):
     """Verify TOTP code during login to complete authentication."""
     await _require_session_store()
-    user, challenge_jti = await _resolve_mfa_user(body.mfa_token, db)
+    user, challenge_jti, google_sub = await _resolve_mfa_user(body.mfa_token, db)
 
     if not user.totp_secret:
         raise HTTPException(status_code=400, detail="MFA not configured")
@@ -4225,8 +4316,10 @@ async def mfa_verify(
         )
         raise HTTPException(status_code=401, detail="Invalid TOTP code")
     await _second_factor_passed(user.id, challenge_jti)
+    await _finish_google_link(db, session_factory, request=request, user=user, google_sub=google_sub)
 
     tokens = await _issue_tokens(user, response, db)
+    await db.commit()  # The Google link, if any. Before the audit, which has an FK to the row.
     await _record_login_success(
         session_factory, user=user, request=request, method="mfa_totp"
     )
@@ -4244,7 +4337,7 @@ async def mfa_recovery(
 ):
     """Use a recovery code during login to complete authentication."""
     await _require_session_store()
-    user, challenge_jti = await _resolve_mfa_user(body.mfa_token, db)
+    user, challenge_jti, google_sub = await _resolve_mfa_user(body.mfa_token, db)
 
     if not user.recovery_codes:
         raise HTTPException(status_code=400, detail="No recovery codes available")
@@ -4269,6 +4362,7 @@ async def mfa_recovery(
         )
         raise HTTPException(status_code=401, detail="Invalid recovery code")
     await _second_factor_passed(user_id, challenge_jti)
+    await _finish_google_link(db, session_factory, request=request, user=user, google_sub=google_sub)
 
     tokens = await _issue_tokens(user, response, db)
     await db.commit()
@@ -4287,7 +4381,7 @@ async def mfa_email_code(
     db: AsyncSession = Depends(get_db),
 ):
     """Send a one-time code to the user's email as MFA fallback."""
-    user, _jti = await _resolve_mfa_user(body.mfa_token, db)
+    user, _jti, _google_sub = await _resolve_mfa_user(body.mfa_token, db)
     _require_email_fallback(user)
 
     # Generate 6-digit numeric code
@@ -4314,7 +4408,7 @@ async def mfa_email_verify(
 ):
     """Verify an email-based MFA code to complete authentication."""
     await _require_session_store()
-    user, challenge_jti = await _resolve_mfa_user(body.mfa_token, db)
+    user, challenge_jti, google_sub = await _resolve_mfa_user(body.mfa_token, db)
     # Checked again here: a code mailed before the fallback was turned off
     # must not complete a sign-in after it (BE-03).
     _require_email_fallback(user)
@@ -4364,8 +4458,10 @@ async def mfa_email_verify(
     if not first_use:
         raise HTTPException(status_code=401, detail="Invalid or expired email code")
     await _second_factor_passed(user.id, challenge_jti)
+    await _finish_google_link(db, session_factory, request=request, user=user, google_sub=google_sub)
 
     tokens = await _issue_tokens(user, response, db)
+    await db.commit()  # The Google link, if any. Before the audit, which has an FK to the row.
     await _record_login_success(
         session_factory, user=user, request=request, method="mfa_email"
     )
@@ -4769,15 +4865,19 @@ async def google_callback(
         return _google_error_redirect("unverified")
     first_name = _google_str_field(google_user, "given_name")
     last_name = _google_str_field(google_user, "family_name")
+    subject = _google_subject(google_user)
+    if subject is None:
+        # Without the id we cannot tell which Google account this is.
+        await _record_google_callback_failure(
+            session_factory, request=request, reason="no_subject", actor_email=email
+        )
+        return _google_error_redirect("userinfo")
 
-    # Check if user already exists by email
-    lookup = select(User).where(User.email == email)
-    user = (await db.execute(lookup)).scalar_one_or_none()
+    user = await _find_google_user(db, subject, email)
     _phase("db_user_lookup_ok")
 
-    # DB-01: an accent-insensitive lookup must not sign in the wrong user.
-    email_allowed = google_sign_in_allowed(email, user.email if user else None)
-    setup_candidate = email_allowed and user is None and await _is_first_user_setup(db)
+    failure_reason = _google_sign_in_refusal(user, subject, email)
+    setup_candidate = failure_reason is None and user is None and await _is_first_user_setup(db)
     if setup_candidate and not _setup_token_exempt():
         return _google_error_redirect("setup_required")
 
@@ -4785,14 +4885,14 @@ async def google_callback(
         if setup_candidate:
             db = await bootstrap.enter_async_context(_bootstrap_lock(db))
             # Another setup might have created this account while we waited.
-            user = (await db.execute(lookup)).scalar_one_or_none()
-            email_allowed = google_sign_in_allowed(email, user.email if user else None)
+            user = await _find_google_user(db, subject, email)
+            failure_reason = _google_sign_in_refusal(user, subject, email)
 
-        failure_reason = None
-        if not email_allowed:
-            failure_reason = "email_unsupported"
-        elif user is not None and not user.is_active:
-            failure_reason = "deactivated"
+        # First sign-in of an existing user: link the id once. With MFA on, the
+        # link waits for the second factor: the challenge below carries the id.
+        needs_link = failure_reason is None and user is not None and user.google_sub is None
+        if needs_link and not user.mfa_enabled and not await _link_google_sub(db, user, subject):
+            failure_reason = "account_mismatch"
         if failure_reason:
             await db.rollback()
             await bootstrap.aclose()  # The refusal audit uses a separate session.
@@ -4874,6 +4974,7 @@ async def google_callback(
                 org_id=org.id,
                 username=username,
                 email=email,
+                google_sub=subject,
                 first_name=first_name,
                 last_name=last_name,
                 avatar_url=_safe_avatar_url(_google_str_field(google_user, "picture")),
@@ -4913,7 +5014,9 @@ async def google_callback(
         await wait_out_cutoff(user)  # BE-04, as in ``login``
 
         if user.mfa_enabled:
-            mfa_token = create_mfa_challenge_token(user.id)
+            mfa_token = create_mfa_challenge_token(
+                user.id, google_sub=subject if needs_link else None
+            )
             # FE-03. The challenge rides in the callback page's FRAGMENT, never a
             # query string: a fragment is not sent to any server, so it stays out
             # of access logs, Referer headers and the CSP report sink. The page
@@ -4954,9 +5057,8 @@ async def google_callback(
         # ``_issue_refresh_session`` has succeeded, commit the user +
         # trial so they survive past this handler.
         #
-        # The existing-user branch (lines ~1565-1571 above) already
-        # committed any mutated-profile changes earlier, so this second
-        # commit is a no-op for it.
+        # The existing-user branch already committed any profile change
+        # earlier; for it, this commits a first Google link, if any.
         await db.commit()
         _phase("db_commit_ok")
 
@@ -5044,13 +5146,14 @@ async def google_callback(
     #
     # ⚠ That was NOT an escalation and the PR body should not claim it was: a
     # PAT holder gets back a consent URL string, and converting it to a token
-    # needs BOTH a Google consent bound to the user's verified email AND the
+    # needs BOTH a Google consent bound to the user's linked Google account id
+    # (the verified email when none is stored) AND the
     # matching ``oauth_state`` cookie -- which lands on the caller's own
     # response, not the victim's browser. Those fail closed in opposite
     # directions for an attacker and for a phished victim. The reason to gate
     # it is that ``test_interactive_session_enumeration`` claims to enumerate
     # this surface COMPLETELY, and the claim was false while the issuer was
-    # missing; the day the callback's email or cookie binding is loosened,
+    # missing; the day the callback's account or cookie binding is loosened,
     # this becomes the load-bearing path.
     dependencies=[Depends(require_interactive_session), Depends(load_rate_limit_overrides)],
 )
@@ -5132,9 +5235,9 @@ async def sso_stepup_callback(
       - state is shaped `stepup:{user_id}:{nonce}:{action}`; `user_id` is
         the target user (looked up directly from the DB) and `action` must
         be a `STEPUP_ACTIONS` key
-      - the Google account that completed the consent has the same
-        verified email as that user (no swapping accounts at the
-        consent screen)
+      - the Google account that completed the consent is the one linked to
+        that user, or has the same verified email when none is linked yet
+        (no swapping accounts at the consent screen)
 
     On success, writes a proof scoped to `action` + 5min expiry onto the
     `users` row (``issue_stepup``) and redirects to the action's page with
@@ -5440,11 +5543,20 @@ async def sso_stepup_callback(
         raw = google_user.get("email_verified", False)
     if not bool(raw):
         return await _stepup_failure("unverified", actor_email=google_email or user.email)
-    if not google_email or google_email != user.email.strip().lower():
-        # The user must complete the step-up with the same Google
-        # identity attached to this account. Otherwise this would let
-        # an attacker who initiated step-up for someone else's user_id
-        # swap the email by consenting on their own Google account.
+    # The user must complete the step-up with the Google account attached to
+    # this account: the linked id when there is one (its email may have changed
+    # since), else the same email. Nothing is linked here, only at sign-in.
+    if user.google_sub is not None:
+        if _google_subject(google_user) != user.google_sub:
+            return await _stepup_failure(
+                "account_mismatch",
+                ui_code="email_mismatch",
+                actor_email=google_email or user.email,
+            )
+    elif not google_email or google_email != user.email.strip().lower():
+        # Otherwise this would let an attacker who initiated step-up for
+        # someone else's user_id swap the email by consenting on their own
+        # Google account.
         return await _stepup_failure("email_mismatch", actor_email=google_email or user.email)
 
     actor_user_id = user.id

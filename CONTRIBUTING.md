@@ -264,6 +264,8 @@ For the full router-by-router and service-by-service map, see the live file tree
 
 ### SSO password security
 
+**Which account a Google sign-in opens.** Google's stable account id is stored in `users.google_sub` and matched first; the email only links a user who has none yet, once (with MFA on, after the second factor). An email match with a different stored id is refused (`account_mismatch`), and a step-up needs the linked account. An email change, a password reset by link and a reactivation through an invitation clear the id, so the next Google sign-in links again; deactivation keeps it (TBD-778).
+
 Google-SSO users have `password_set=False` until they explicitly set a password. To prevent a hijacked SSO session from silently attaching a password:
 
 - **First password set** requires a Google **step-up** verification. The user re-authenticates with the same Google account, the backend issues a 5-minute single-use step-up token, and only then accepts the password write.
@@ -401,8 +403,8 @@ Exactly **31** `(method, path)` pairs reach a handler without `get_current_user`
 | `POST /api/v1/auth/mfa/recovery` | Short-lived `mfa_token` from the first login leg. |
 | `POST /api/v1/auth/mfa/email-code` | Short-lived `mfa_token` from the first login leg. |
 | `POST /api/v1/auth/mfa/email-verify` | Short-lived `mfa_token` from the first login leg. |
-| `GET /api/v1/auth/google/callback` | Browser redirect from Google carrying `code` + `state`. A top-level navigation has no `Authorization` header; identity is bound by the state cookie and the provider's verified email. |
-| `GET /api/v1/auth/sso-stepup/callback` | Browser redirect from Google. Identity is bound by the httpOnly `oauth_state` cookie issued at `/sso-stepup/initiate`, which *does* require authentication, and re-checked against the Google account's verified email; the return target is an allowlisted key, never a caller-supplied URL. |
+| `GET /api/v1/auth/google/callback` | Browser redirect from Google carrying `code` + `state`. A top-level navigation has no `Authorization` header; identity is bound by the state cookie and Google's stable account id; the verified email only makes the first link. |
+| `GET /api/v1/auth/sso-stepup/callback` | Browser redirect from Google. Identity is bound by the httpOnly `oauth_state` cookie issued at `/sso-stepup/initiate`, which *does* require authentication, and re-checked against the user's linked Google account id, or the verified email when none is stored; the return target is an allowlisted key, never a caller-supplied URL. |
 | `POST /api/v1/orgs/invitations/preview` | The invitee has no account yet, so there is no credential to present. Gated by a signed, 7-day, email-bound invitation JWT, sent in the request body so it never sits in a URL (TBD-738); every failure mode returns one uniform `410` so the response cannot distinguish "not yours" from "does not exist". |
 | `POST /api/v1/orgs/invitations/accept` | Creates the account, so it necessarily runs before the caller has one. The signed invitation JWT is the credential: `org_id` and `role` are read from the locked DB row and never from the request body, the role can never be OWNER, and the token is consumed single-use under `SELECT ... FOR UPDATE`. |
 | `POST /api/v1/webhooks/mailgun` | HMAC signature-verified against the signing key on every call. Not open, just not bearer-authenticated. |

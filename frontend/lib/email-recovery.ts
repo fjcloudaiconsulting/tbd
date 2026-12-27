@@ -18,12 +18,13 @@ export const EMAIL_RECOVERY_NOTICE =
   "This does not verify the account. A confirmation link is sent to the new " +
   "address; the account stays locked out until the user opens it and enters their password.";
 
-// The second-order consequence the DoD was silent about. Google sign-in
-// matches on `users.email`, so promoting a new address also changes which
-// Google identity can sign in to this account.
+// The second-order consequence the DoD was silent about. Promoting a new
+// address clears `users.google_sub`, so it also changes which Google identity
+// can sign in to this account.
 export const EMAIL_RECOVERY_SSO_NOTICE =
   "Changing the address also changes which Google account can sign in here: " +
-  "Google sign-in matches on the account's email address.";
+  "once the new address is confirmed, any linked Google account is unlinked, " +
+  "and the next Google sign-in with the new address links again.";
 
 // Backend floor: `reason: str = Field(min_length=4, max_length=200)`.
 // `reason` is REQUIRED because there is no user consent anywhere in this

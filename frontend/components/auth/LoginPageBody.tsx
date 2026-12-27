@@ -42,6 +42,9 @@ const SSO_ERROR_COPY: Record<string, string> = {
   deactivated:
     "This account is deactivated. Contact support if this is unexpected.",
   no_email: "Google didn't return an email for this account.",
+  // The profile is linked to a different Google account with the same email.
+  account_mismatch:
+    "This Google account isn't the one linked to your profile. Use the Google account you signed in with before, or reset your password to sign in without it.",
   email_unsupported:
     "This Google account's email address uses accented letters or an international domain name, which aren't supported. Try another Google account.",
   cancelled:

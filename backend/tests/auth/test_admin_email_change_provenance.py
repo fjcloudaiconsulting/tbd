@@ -226,6 +226,7 @@ async def _verify_via_google(factory, client, target_id, org_id, monkeypatch) ->
                 200,
                 {
                     "email": current,
+                    "id": "100000000000000000001",
                     "verified_email": True,
                     "given_name": "Dana",
                     "family_name": "Doe",

@@ -105,12 +105,13 @@ INTERACTIVE_ONLY_ROUTES: list[tuple[str, str]] = [
     # TBD-346. The ISSUER of the step-up proof, not a consumer of it. Every
     # consumer is already gated, so a PAT could reach only this one link of
     # the chain -- and could not redeem what it started, because the Google
-    # consent is bound to the user's verified email and the state cookie lands
-    # on the caller's own response, not the victim's browser. It is listed
-    # here because this roster claims to enumerate the account-takeover
-    # surface COMPLETELY: leaving the issuer off made that claim false, and
-    # the day anyone loosens the callback's email or cookie binding it becomes
-    # the load-bearing path.
+    # consent is bound to the user's linked Google account id (the verified
+    # email when none is stored) and the state cookie lands on the caller's own
+    # response, not the victim's browser. It is listed here because this
+    # roster claims to enumerate the account-takeover surface COMPLETELY:
+    # leaving the issuer off made that claim false, and the day anyone loosens
+    # the callback's account or cookie binding it becomes the load-bearing
+    # path.
     ("POST", "/api/v1/auth/sso-stepup/initiate"),    # sso_stepup_initiate
     ("POST", "/api/v1/admin/users/merge"),           # merge_users (destructive)
     ("DELETE", "/api/v1/admin/users/1"),             # delete_user
