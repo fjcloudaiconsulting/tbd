@@ -86,7 +86,8 @@ import httpx
 import jwt
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -642,6 +643,23 @@ async def test_f3_leg7_state_branch_writes_no_row(
     assert name == "auth.oauth.callback.unverified_state", logged
     assert payload["state_ok"] is False, payload
     assert payload["reason"] == "state", payload
+    assert payload["route"] == path, payload  # which of the two callbacks it was
+
+
+def test_f3_the_callback_log_has_the_route_template_not_the_path_or_ip(log_lines):
+    """Neither callback route has a path parameter today, so only a made-up scope can
+    tell the template from the concrete path."""
+    request = Request({
+        "type": "http", "method": "GET", "scheme": "http", "server": ("t", 80),
+        "path": "/cb/zq-path-marker", "query_string": b"state=zq-query-marker", "headers": [],
+        "client": ("203.0.113.9", 1234), "route": APIRoute("/cb/{item}", lambda: None),
+    })
+
+    auth_module._log_unverified_callback(request, reason="state", state_ok=False)
+
+    ((_name, payload),) = _callback_events(log_lines)
+    assert payload["route"] == "/cb/{item}", payload
+    assert "zq-" not in str(payload) and "203.0.113.9" not in str(payload), payload
 
 
 @pytest.mark.parametrize("path,event_type,qkey,base", CALLBACKS)

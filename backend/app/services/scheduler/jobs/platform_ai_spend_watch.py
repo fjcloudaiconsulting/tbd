@@ -22,7 +22,7 @@ import httpx
 from opentelemetry import metrics, trace
 from sqlalchemy import func, select
 
-from app import state_db, tracing
+from app import logs, state_db, tracing
 from app.config import settings
 from app.database import async_session
 from app.models.ai_usage_ledger import AIUsageLedger
@@ -145,7 +145,7 @@ async def _spikes(session_factory, now: datetime.datetime) -> None:
         await _put(db, SPIKE_DAY_KEY, day.isoformat())
         await db.commit()  # commit before logging: a failed commit must not alarm twice
         for extra in spikes:
-            logger.error("platform_ai_spend.spike", extra=extra)
+            logger.error("platform_ai_spend.spike", extra={**logs.safe_extra(extra)})
             PLATFORM_AI_EVENTS.add(1, {"event": "spike", "scope": extra["scope"]})
 
 

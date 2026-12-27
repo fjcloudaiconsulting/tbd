@@ -598,7 +598,7 @@ async def update_billing_cycle(
                 "actor_user_id": actor_user_id,
                 "target_org_id": actor_org_id,
                 "outcome": outcome,
-                **payload,
+                **logs.safe_extra(payload),
             },
         )
         await audit_service.record_audit_event(
@@ -1169,8 +1169,8 @@ async def close_period(
                 "actor_user_id": actor_user_id,
                 "target_org_id": actor_org_id,
                 "outcome": outcome,
-                # `message` is reserved by LogRecord and belongs in the audit detail.
-                **{k: v for k, v in payload.items() if k != "message"},
+                # Drops `message`: reserved by LogRecord, it belongs in the audit detail.
+                **logs.safe_extra(payload),
             },
         )
         await audit_service.record_audit_event(

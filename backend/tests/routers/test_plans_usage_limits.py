@@ -10,12 +10,13 @@ from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
+from starlette.requests import Request
 
 from app.models import Base
 from app.models.audit_event import AuditEvent
 from app.models.subscription import Plan
 from app.models.user import Organization, Role, User
-from app.routers.plans import router as plans_router
+from app.routers.plans import _audit_plan, router as plans_router
 from app.security import hash_password
 from app.services.exceptions import ValidationError
 from app.services.plan_service import canonicalize_usage_limits
@@ -272,6 +273,27 @@ async def test_platform_limits_are_superadmin_only_on_plan_writes(session_factor
         assert c.post(f"/api/v1/plans/{src}/duplicate",
                       json={"name": "C", "slug": "c"}).status_code == 201
         assert c.put(f"/api/v1/plans/{pid}", json={"usage_limits": PLATFORM}).status_code == 200
+
+
+# ── audit helper ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_reserved_key_in_the_detail_never_skips_the_audit(session_factory, log_lines):
+    """The log line comes before the audit write: a detail key that is a LogRecord
+    attribute must not raise there. The audit row keeps the whole detail."""
+    await _seed(session_factory)
+    detail = {"plan_id": 3, "name": "Pro", "args": [1], "msg": "hello"}
+    request = Request({"type": "http", "headers": [], "client": ("testclient", 1)})
+
+    await _audit_plan(session_factory, request, event_type="admin.plan.updated",
+                      actor_id=1, actor_email="root@platform.io", detail=detail)
+
+    (row,) = await _audit(session_factory, "admin.plan.updated")
+    assert row.detail == detail
+    (line,) = [ln for ln in log_lines() if ln["msg"] == "admin.plan.updated"]
+    assert (line["actor_user_id"], line["plan_id"]) == (1, 3)
+    assert "name" not in line and "args" not in line
 
 
 # ── deactivate ─────────────────────────────────────────────────────────────

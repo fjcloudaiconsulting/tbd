@@ -39,7 +39,7 @@ async def _audit_plan(
         event_type,
         extra={
             "actor_user_id": actor_id,
-            **detail,
+            **logs.safe_extra(detail),
         },
     )
     await audit_service.record_audit_event(

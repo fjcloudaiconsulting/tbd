@@ -113,13 +113,16 @@ class RequestContextMiddleware:
         try:
             await self.app(scope, receive, send_with_header)
         finally:
-            fields: dict[str, object] = {
-                "method": scope["method"] if scope["method"] in METHODS else "_OTHER",
-                "status": status,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-            }
-            # The router sets scope["route"] on this same dict; absent when nothing matched.
-            if route := getattr(scope.get("route"), "path", None):
-                fields["route"] = route
             level = logging.DEBUG if scope["path"] in tracing.HEALTH_PATHS else logging.INFO
-            access_logger.log(level, "request", extra=fields)
+            access_logger.log(
+                level,
+                "request",
+                extra={
+                    "method": scope["method"] if scope["method"] in METHODS else "_OTHER",
+                    "status": status,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    # The router sets scope["route"] on this same dict; None (left out of the
+                    # line) when nothing matched.
+                    "route": getattr(scope.get("route"), "path", None) or None,
+                },
+            )

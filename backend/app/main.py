@@ -587,7 +587,7 @@ def _log_client_error(request, status: int, detail) -> None:
             "status": status,
             "method": request.method,
             "route": getattr(route, "path", None),
-            **fields,
+            **logs.safe_extra(fields),
         },
     )
 

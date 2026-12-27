@@ -91,6 +91,7 @@ from multiprocessing.connection import Connection
 import logging
 from fastapi import HTTPException
 
+from app import logs
 from app.config import settings
 from app.services.import_parser import ParseError, ParsedRow, check_amount_in_range
 
@@ -677,5 +678,5 @@ async def parse_ofx(
             ),
         )
 
-    logger.info("import.ofx.parsed", extra={"bytes": len(file_bytes), **meta})
+    logger.info("import.ofx.parsed", extra={"bytes": len(file_bytes), **logs.safe_extra(meta)})
     return rows
