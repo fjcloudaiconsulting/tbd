@@ -944,6 +944,47 @@ def _row(kb, account_id):
     return next(a for a in kb.accounts if a.account.id == account_id)
 
 
+@pytest.mark.parametrize("exclude_food", [False, True])
+async def test_excluding_one_offs_reads_as_if_they_were_never_entered(db_session, exclude_food):
+    """TBD-889. A purchase, a card charge, and transfers into the card and the
+    loan, all entered by hand: left out, every account walks as with the rows
+    deleted. Wrong implementation: one of the four reads still sees them. A
+    generated row stays unless its own series is excluded."""
+    seed = await _two_accounts(db_session)
+    await _bill_card(db_session, seed)
+    await _amortise_loan(db_session, seed, owed=Decimal("10000.00"))
+    org_id, june = seed["org_id"], datetime.date(2026, 6, 15)
+    food = await db_session.scalar(select(RecurringTransaction).where(RecurringTransaction.org_id == org_id))
+    cat = await db_session.get(Category, food.category_id)
+    main, card, loan = [await db_session.get(Account, seed[k]) for k in ("main", "card", "loan")]
+    by_hand = [_tx(org_id, main, cat, "70.00", june), _tx(org_id, card, cat, "90.00", datetime.date(2026, 6, 2))]
+    for into, amount, on in ((card, "60.00", datetime.date(2026, 5, 15)), (loan, "250.00", june)):
+        legs = [_tx(org_id, main, cat, amount, on),
+                _tx(org_id, into, cat, amount, on, kind=TransactionType.INCOME)]
+        db_session.add_all(legs)
+        await db_session.flush()
+        legs[0].linked_transaction_id, legs[1].linked_transaction_id = legs[1].id, legs[0].id
+        by_hand += legs
+    generated = _tx(org_id, main, cat, "35.00", june, recurring_id=food.id)
+    db_session.add_all([*by_hand, generated])
+    await db_session.commit()
+
+    kw = dict(today=TODAY, horizon_end=datetime.date(2026, 9, 30), window_start=P_START,
+              exclude_recurring_ids=[food.id] if exclude_food else [])
+    entered = _points_by_account(await projection_kernel.baseline(db_session, org_id, **kw))
+    left_out = _points_by_account(await projection_kernel.baseline(
+        db_session, org_id, exclude_one_offs=True, **kw))
+    for row in by_hand:
+        row.linked_transaction_id = None
+    await db_session.flush()
+    for row in by_hand:
+        await db_session.delete(row)
+    await db_session.commit()
+    deleted = _points_by_account(await projection_kernel.baseline(db_session, org_id, **kw))
+    assert left_out == deleted
+    assert all(entered[seed[k]] != deleted[seed[k]] for k in ("main", "card", "loan"))  # anti-vacuity
+
+
 @pytest.mark.parametrize("fixed, expected", [
     # Full balance: May owes 500, the 100 transfer pays part, and nothing is
     # left for June once May's payment and transfer are in.

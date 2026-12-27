@@ -3,9 +3,11 @@ depletion age and the required monthly contribution."""
 import datetime
 from decimal import Decimal
 
+import pytest
 from dateutil.relativedelta import relativedelta
 
-from app.models import Account, AccountType, Organization
+from app.models import Account, AccountType, Organization, Transaction
+from app.models.transaction import TransactionStatus, TransactionType
 from app.services import plan_projection_service as pps
 from app.services.loan_service import compute_pmt
 from tests.services import test_plan_projection_service as base
@@ -229,27 +231,69 @@ async def test_card_instalments_end_in_the_pool(db_session):
     assert all(f == 0 for f in flows[24:120])
 
 
-async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session):
-    books = await _books(db_session)
+async def _loan(db_session, books, first_month=0):
     loan_t = AccountType(org_id=books["org_id"], name="Loan", slug="loan", is_system=True)
     db_session.add(loan_t)
     await db_session.flush()
-    first = datetime.date(2026, 5, 15)
+    first = datetime.date(2026, 5, 15) + relativedelta(months=first_month)
     loan = Account(
-        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-5000.00"),
-        opening_balance=D("-5000.00"), currency="EUR", is_default=False,
-        payment_source_account_id=books["main"], principal_amount=D("5000.00"),
-        interest_rate_apr=D("0.00"), term_months=50,
+        org_id=books["org_id"], name="Loan", account_type_id=loan_t.id, balance=D("-4000.00"),
+        opening_balance=D("-4000.00"), currency="EUR", is_default=False,
+        payment_source_account_id=books["main"], principal_amount=D("4000.00"),
+        interest_rate_apr=D("0.00"), term_months=40,
         origination_date=first - relativedelta(months=1), first_payment_date=first,
     )
     db_session.add(loan)
+    await db_session.flush()
+    return loan
+
+
+@pytest.mark.parametrize("first_month", [24, 30])
+async def test_loan_starting_after_the_walk_is_repaid_from_its_first_due_month(db_session, first_month):
+    books = await _books(db_session)
+    await _loan(db_session, books, first_month)
     await db_session.commit()
-    await _transfer(db_session, books["org_id"], books["main"], loan.id, amount="100.00",
-                    next_due=datetime.date(2026, 5, 10))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows == [D("-100") if first_month <= m < first_month + 40 else D("0") for m in range(480)]
+
+
+@pytest.mark.parametrize("payout_month, first_month", [
+    (0, 1), (2, 3), (14, 15), (23, 24), (29, 30), (30, 30),
+])
+async def test_loan_repaid_after_pending_payout(db_session, payout_month, first_month):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books, first_month=first_month)
+    loan.balance = loan.opening_balance = D("0")
+    await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "loan", "main", "4000.00",
+                            on=TODAY + relativedelta(months=payout_month))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    expected = [D("0")] * 480
+    expected[first_month:first_month + 40] = [D("-100")] * 40
+    expected[payout_month] += D("4000")
+    assert flows == expected
+
+
+async def test_early_payment_reduces_a_deferred_loan_without_starting_its_schedule(db_session):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books, first_month=30)
+    await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", "400.00",
+                            on=TODAY + relativedelta(months=29))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows[24:29] == [D("0")] * 5
+    assert flows[29:] == [D("-400")] + [D("-100")] * 36 + [D("0")] * 414
+
+
+@pytest.mark.parametrize("entered_month", [None, 12, 15, 23])
+async def test_a_loan_paid_by_a_transfer_stops_at_payoff(db_session, entered_month):
+    books = await _books(db_session)
+    loan = await _loan(db_session, books)
+    series = await _transfer(db_session, books["org_id"], books["main"], loan.id, next_due=TODAY)
+    if entered_month is not None:
+        await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", "100.00",
+                                on=TODAY + relativedelta(months=entered_month), series=series)
     result = await _lifetime(db_session, books)
     flows = _flows(result.nominal, D("1000.00"), D("0"))
-    assert any(f < 0 for f in flows[24:40])
-    assert all(f == 0 for f in flows[60:200])
+    assert flows == [D("-100")] * 40 + [D("0")] * 440
 
 
 async def test_the_target_month_is_a_contribution_month(db_session):
@@ -258,6 +302,169 @@ async def test_the_target_month_is_a_contribution_month(db_session):
         books["org_id"], kind="savings_target", account_id=books["savings"],
         target_amount=D("1000.00"), target_date=datetime.date(2026, 6, 30))])
     assert result.required == [pps.GoalRequirement(10, D("500.00"))]
+
+
+# ── one-off pending rows (TBD-889) ───────────────────────────────────────────
+
+MONTH_15 = datetime.date(2027, 8, 12)
+
+
+def _row(books, account, amount, *, kind=TransactionType.EXPENSE, on=MONTH_15, series=None):
+    """A pending row; entered by hand unless it is a payment of ``series``."""
+    return Transaction(
+        org_id=books["org_id"], account_id=books[account], category_id=books["food"], description="x",
+        amount=D(amount), type=kind, status=TransactionStatus.PENDING, date=on, recurring_id=series)
+
+
+async def _transfer_by_hand(db, books, source, dest, amount, *, on=MONTH_15, series=None):
+    legs = [_row(books, source, amount, on=on, series=series),
+            _row(books, dest, amount, kind=TransactionType.INCOME, on=on, series=series)]
+    db.add_all(legs)
+    await db.flush()
+    legs[0].linked_transaction_id, legs[1].linked_transaction_id = legs[1].id, legs[0].id
+    await db.commit()
+
+
+async def _main_pays_the_card(db, books):
+    card = await db.get(Account, books["card"])
+    card.close_day, card.payment_day, card.payment_day_relative_month = 25, 1, 1
+    card.payment_source_account_id = books["main"]
+    await db.commit()
+
+
+def _at(values, *months):
+    return [values[m] for m in months]
+
+
+@pytest.mark.parametrize("kind, after", [(TransactionType.EXPENSE, 400), (TransactionType.INCOME, 1600)])
+async def test_a_payment_entered_by_hand_counts_once(db_session, kind, after):
+    """Wrong implementation: a twelfth of it repeats every month after the walk."""
+    books = await _books(db_session)
+    db_session.add(_row(books, "main", "600.00", kind=kind))
+    await db_session.commit()
+    result = await _lifetime(db_session, books)
+    assert _at(result.nominal, 14, 15, 23, 24, 25, 60, -1) == [1000] + [after] * 6
+
+
+async def test_both_halves_of_a_transfer_entered_by_hand_count_once(db_session):
+    books = await _books(db_session)
+    await _transfer_by_hand(db_session, books, "main", "savings", "600.00")
+    goal = _goal(books["org_id"], account_id=books["savings"])
+    result = await _lifetime(db_session, books, goals=[goal])
+    assert _at(result.nominal, 14, 15, 23, 24, 25, -1) == [1000] + [400] * 5
+    assert _at(result.goal_accounts[books["savings"]], 14, 15, 23, 24, 25, -1) == [0] + [600] * 5
+
+
+@pytest.mark.parametrize("paid, on, ends", [
+    (False, MONTH_15, [1000, 1000, 1000, 1000]),
+    (True, MONTH_15, [400, 400, 400, 400]),
+    # After the last close the walk pays: the payment falls in month 24.
+    (True, datetime.date(2028, 4, 27), [1000, 400, 400, 400]),
+])
+async def test_a_card_charge_entered_by_hand_counts_once_when_the_card_is_paid(db_session, paid, on, ends):
+    books = await _books(db_session)
+    if paid:
+        await _main_pays_the_card(db_session, books)
+    # Without it the unpaid case would pass on a projection that never moves.
+    db_session.add_all([_row(books, "card", "600.00", on=on), _row(books, "main", "120.00")])
+    await db_session.commit()
+    result = await _lifetime(db_session, books)
+    assert _at(result.nominal, 23, 24, 25, -1) == [end - 120 for end in ends]
+
+
+async def test_a_series_with_no_end_stays_in_the_average_next_to_a_payment_entered_by_hand(db_session):
+    """Its entered payment is part of the habit. Wrong implementation: every
+    pending row left out, series or not."""
+    books = await _books(db_session)
+    series = _series(books["org_id"], books["main"], books["food"], "10.00", datetime.date(2026, 5, 12))
+    db_session.add(series)
+    await db_session.flush()
+    db_session.add_all([_row(books, "main", "10.00", series=series.id), _row(books, "main", "600.00")])
+    await db_session.commit()
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows == [D("-610") if m == 15 else D("-10") for m in range(480)]
+
+
+async def test_a_card_payment_entered_by_hand_does_not_end_the_cards_monthly_payment(db_session):
+    """It replaces the payment the walk makes for a subscription on the card."""
+    books = await _books(db_session)
+    await _main_pays_the_card(db_session, books)
+    db_session.add(_series(books["org_id"], books["card"], books["food"], "50.00", datetime.date(2026, 5, 20)))
+    await _transfer_by_hand(db_session, books, "main", "card", "50.00", on=datetime.date(2027, 8, 1))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    assert flows[2:] == [D("-50")] * 478
+
+
+@pytest.mark.parametrize("by_hand, amount, ends", [
+    ([30], "400.00", 37),  # beyond the walk, replaces one scheduled payment
+    ([15], "400.00", 37),  # 100 of schedule and 300 extra
+    (range(24), "100.00", 40),  # the walk schedules none; the loan still goes on after it
+])
+async def test_a_loan_payment_entered_by_hand_ends_with_the_loan(db_session, by_hand, amount, ends):
+    """It stands in for that month's scheduled payment, which comes back when
+    the row is left out. Wrong implementation: that payment kept as a habit."""
+    books = await _books(db_session)
+    loan = await _loan(db_session, books)
+    for m in by_hand:
+        await _transfer_by_hand(db_session, {**books, "loan": loan.id}, "main", "loan", amount,
+                                on=MONTH_15 + relativedelta(months=m - 15))
+    flows = _flows((await _lifetime(db_session, books)).nominal, D("1000.00"), D("0"))
+    # 4,000 in all, 100 in every month not paid by hand.
+    assert flows == [-D(amount) if m in by_hand else D("-100") if m < ends else D("0") for m in range(480)]
+
+
+@pytest.mark.parametrize("kind, after", [(TransactionType.EXPENSE, 400), (TransactionType.INCOME, 1600)])
+async def test_late_payment_counts_once_in_its_month(db_session, kind, after):
+    books = await _books(db_session)
+    on = TODAY + relativedelta(months=30)
+    db_session.add(_row(books, "main", "600", kind=kind, on=on))
+    await db_session.commit()
+    result = await _lifetime(db_session, books)
+    assert _at(result.nominal, 23, 24, 29, 30, 31, -1) == [1000] * 3 + [after] * 3
+
+
+async def test_late_transfer_moves_both_buckets_once(db_session):
+    books = await _books(db_session)
+    await _transfer_by_hand(db_session, books, "main", "savings", "600",
+                            on=TODAY.replace(day=1) + relativedelta(months=24))
+    goal = _goal(books["org_id"], account_id=books["savings"])
+    result = await _lifetime(db_session, books, goals=[goal])
+    assert _at(result.nominal, 23, 24, 25, -1) == [1000, 400, 400, 400]
+    assert _at(result.goal_accounts[books["savings"]], 23, 24, 25, -1) == [0, 600, 600, 600]
+
+
+@pytest.mark.parametrize("paid, day, due", [(True, 12, 31), (True, 27, 32), (False, 12, None)])
+async def test_late_card_purchase_only_moves_the_payer_when_due(db_session, paid, day, due):
+    books = await _books(db_session)
+    if paid:
+        await _main_pays_the_card(db_session, books)
+    db_session.add(_row(books, "card", "600", on=TODAY.replace(day=day) + relativedelta(months=30)))
+    await db_session.commit()
+    result = await _lifetime(db_session, books)
+    assert result.nominal == [400 if due and m >= due else 1000 for m in range(len(result.months))]
+
+
+async def test_late_card_payment_reduces_the_amount_due(db_session):
+    books = await _books(db_session)
+    await _main_pays_the_card(db_session, books)
+    on = TODAY + relativedelta(months=30)
+    db_session.add(_row(books, "card", "600", on=on))
+    await _transfer_by_hand(db_session, books, "main", "card", "200", on=on.replace(day=27))
+    result = await _lifetime(db_session, books)
+    assert _at(result.nominal, 29, 30, 31, -1) == [1000, 800, 400, 400]
+
+
+async def test_late_payment_uses_the_estimated_date_and_skips_reverted_rows(db_session):
+    books = await _books(db_session)
+    on = TODAY + relativedelta(months=30)
+    due = _row(books, "main", "100", on=on)
+    due.settled_date = on + relativedelta(months=1)
+    skipped = _row(books, "main", "200", on=on)
+    skipped.reconciliation_state = "skipped"
+    db_session.add_all([due, skipped])
+    await db_session.commit()
+    result = await _lifetime(db_session, books)
+    assert _at(result.nominal, 30, 31, -1) == [1000, 900, 900]
 
 
 async def test_an_org_without_accounts_projects_flat(db_session):

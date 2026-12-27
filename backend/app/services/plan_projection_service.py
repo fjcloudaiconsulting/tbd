@@ -58,7 +58,7 @@ from app.models.category import Category
 from app.models.recurring import RecurringTransaction
 from app.models.scenario import PlanGoal, PlanGoalKind, Scenario
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
-from app.services import projection_kernel
+from app.services import cc_forecast_service, projection_kernel
 from app.services.cc_cycle_service import resolve_cycle_for_account
 from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.currency_service import normalise_currency
@@ -628,12 +628,58 @@ def _grow(start: Decimal, flows: Sequence[Decimal], r: Decimal) -> list[Decimal]
     return out
 
 
-def _loan_payoff(owed: Decimal, payment: Decimal, apr: Decimal | None, months: int) -> list[Decimal]:
+async def _late_payments(
+    db: AsyncSession, org_id: int, start: datetime.date, end: datetime.date,
+    cards: dict[int, int | None], by_id: dict[int, projection_kernel.AccountBaseline],
+) -> list[tuple[int, datetime.date, Decimal]]:
+    """One-off pending legs beyond the daily walk. Only a card's payer moves cash."""
+    if start > end:
+        return []
+    eff = effective_period_date_expr()
+    rows = await db.execute(select(
+        Transaction.id, Transaction.account_id, eff, signed_amount_expr(), Transaction.linked_transaction_id,
+    ).where(
+        Transaction.org_id == org_id, Transaction.status == TransactionStatus.PENDING,
+        Transaction.recurring_id.is_(None), Transaction.is_manual_adjustment.is_(False),
+        non_reverted_transaction_filter(), eff.between(start, end),
+    ))
+    payments = []
+    ledgers: dict[int, list[Point]] = {}
+    credits: dict[int, list[tuple]] = {}
+    for tid, aid, day, delta, linked in rows:
+        day = projection_kernel._as_date(day)
+        if aid not in cards:
+            payments.append((aid, day, delta))
+        elif cards[aid] is not None:
+            ledgers.setdefault(aid, []).append((day, delta))
+            if linked is not None and delta > 0:
+                credits.setdefault(aid, []).append((tid, day, delta))
+    if ledgers:
+        overrides = await projection_kernel.cc_payment_amounts(db, list(ledgers))
+        for aid, ledger in ledgers.items():
+            # The walk's closing debt is already accounted for in lifetime.
+            for day, amount in cc_forecast_service.synthesize_account_cc_payments(
+                by_id[aid].account, p_start=start, p_end=end, opening_balance=_ZERO,
+                ledger=ledger, credits=credits.get(aid, []), per_cycle_amounts=overrides,
+            ):
+                payments.append((cards[aid], day, -amount))
+    return payments
+
+
+def _loan_payoff(
+    owed: Decimal, payment: Decimal, apr: Decimal | None, months: int, entered: dict[int, Decimal],
+    first_due: int,
+) -> list[Decimal]:
     """Payments, month by month, until ``owed`` is paid: interest first, the last one short."""
-    r, out = _monthly_rate(apr or _ZERO), []
+    r, out = _monthly_rate(apr or _ZERO), [_ZERO] * first_due
+    # An early payment reduces the principal before any interest is due.
+    owed -= sum((amount for k, amount in entered.items() if k < first_due), _ZERO)
     while owed > 0 and len(out) < months:
         owed += owed * r
-        pay = min(payment, owed)
+        # A manual transfer has already debited its payer and replaces this instalment.
+        paid = entered.get(len(out), _ZERO)
+        owed -= paid
+        pay = _ZERO if paid else min(payment, owed)
         owed -= pay
         out.append(pay)
     return out
@@ -657,7 +703,8 @@ async def lifetime(
     24 each bucket (the free pool, each goal account) moves by its months
     12..23 average net with its ENDING flows taken out, plus the ending flows
     still running that month: finite series to their last occurrence, loans
-    to payoff, goal overlays to their target date, lumps in their month.
+    to payoff, goal overlays to their target date, lumps in their month. A
+    pending row with no series is an ending flow of its own month (TBD-889).
     Growth compounds from month 0, on non-liability balances only (the pool
     and goal accounts), so month 24 has no kink. Annual rates compound
     monthly at pct / 12, as ``scenario_engine._required_monthly_to_close_gap``. Retirement goals draw their
@@ -717,66 +764,110 @@ async def lifetime(
     ))).scalars().all() if loans else []
     into_loan = [r for r in into_loan if r.id not in excluded]
 
-    # Finite series, in the walk: what each account moves by with them and not
-    # without, so an occurrence already entered and a card payment on its real
-    # date and amount count the same way (TBD-886). Any state: an entered
-    # occurrence can be the one that ended its series.
+    # Finite series and pending rows with no series (TBD-889), in the walk: what
+    # each account moves by with them and not without, so an occurrence already
+    # entered and a card payment on its real date and amount count the same way
+    # (TBD-886). Any state: an entered occurrence can be the one that ended its
+    # series.
     finite = [r for r in (await db.execute(select(RecurringTransaction).where(
         RecurringTransaction.org_id == org_id,
         RecurringTransaction.occurrence_count.is_not(None),
     ))).scalars().all() if r.id not in excluded and r not in into_loan]
-    if finite:
-        rest = await projection_kernel.baseline(
-            db, org_id, today=today, horizon_end=horizon,
-            exclude_recurring_ids=sorted(excluded - {None} | {r.id for r in finite}))
-        without = {a.account.id: a.points for a in rest.accounts}
-        for a in base.accounts:
-            other = without[a.account.id]
-            if a.account.id in cards:
-                # Added debt only: a card never pays its source back.
-                # shortcut: what the card still owes for them after the walk is
-                # paid at once in its first month, which also moves its growth,
-                # and a refund or transfer that lowers a later payment is not
-                # counted. Upgrade with the kernel's cycles past the walk.
-                added = min(_ZERO, a.points[-1][1]) - min(_ZERO, other[-1][1])
-                if added < 0 and DETAILED_MONTHS < n:
-                    end_flow(cards[a.account.id], DETAILED_MONTHS, added)
-                continue
-            moved = [(day, balance - rest_balance)
-                     for (day, balance), (_, rest_balance) in zip(a.points, other)]
-            previous = _ZERO
-            for month, total in _month_ends(moved).items():
-                end_flow(a.account.id, at(month), total - previous)
-                previous = total
+    rest = await projection_kernel.baseline(
+        db, org_id, today=today, horizon_end=horizon, exclude_one_offs=True,
+        exclude_recurring_ids=sorted(excluded - {None} | {r.id for r in finite}))
+    without = {a.account.id: a for a in rest.accounts}
+    for a in base.accounts:
+        other = without[a.account.id].points
+        if a.account.id in cards:
+            # Added debt only: a card never pays its source back.
+            # shortcut: what the card still owes for them after the walk is
+            # paid at once in its first month, which also moves its growth,
+            # and a refund or transfer that lowers a later payment is not
+            # counted. Upgrade with the kernel's cycles past the walk.
+            added = min(_ZERO, a.points[-1][1]) - min(_ZERO, other[-1][1])
+            if added < 0 and DETAILED_MONTHS < n:
+                end_flow(cards[a.account.id], DETAILED_MONTHS, added)
+            continue
+        moved = [(day, balance - rest_balance)
+                 for (day, balance), (_, rest_balance) in zip(a.points, other)]
+        previous = _ZERO
+        for month, total in _month_ends(moved).items():
+            end_flow(a.account.id, at(month), total - previous)
+            previous = total
+    last = months[-1] + relativedelta(months=1) - datetime.timedelta(days=1)
+    owed = {aid: -a.end_balance for aid, a in loans.items()}
+    entered: dict[int, dict[int, Decimal]] = {}
+    for aid, day, delta in await _late_payments(
+        db, org_id, horizon + datetime.timedelta(days=1), last, cards, by_id,
+    ):
+        m = index[_month_of(day)]
+        if aid in loans and delta < 0:
+            # A pending payout can fund the loan after the walk, even in its first due month.
+            deferred = loans[aid].deferred_loan_payment
+            if deferred and day <= deferred[0]:
+                owed[aid] -= delta
+        elif aid in loans and delta > 0:
+            payments = entered.setdefault(aid, {})
+            k = m - DETAILED_MONTHS
+            payments[k] = payments.get(k, _ZERO) + delta
+        else:
+            end_flow(aid, m, delta)
+
     # Past the walk, every occurrence to the last.
     for r in finite:
         if r.is_active:
             book_legs(r, [d for d in occurrences_in_window(
                 r.next_due_date, r.frequency, horizon + datetime.timedelta(days=1),
-                months[-1] + relativedelta(months=1) - datetime.timedelta(days=1),
+                last,
                 budget=remaining_occurrences(r),
             ) if d > horizon])
 
+    # series_dates omits entered transfers. Their debits also end at payoff.
+    if into_loan:
+        eff = effective_period_date_expr()
+        debits = await db.execute(select(Transaction.account_id, eff, Transaction.amount).where(
+            Transaction.org_id == org_id,
+            Transaction.recurring_id.in_([r.id for r in into_loan]),
+            Transaction.type == TransactionType.EXPENSE,
+            Transaction.status == TransactionStatus.PENDING,
+            Transaction.is_manual_adjustment.is_(False),
+            non_reverted_transaction_filter(),
+            eff.between(months[12], horizon),
+        ))
+        for account_id, day, amount in debits:
+            end_flow(account_id, at(projection_kernel._as_date(day)), -amount)
+
     # Loans: the walk's payments (scheduled, and transfers into the loan) to
     # month 23, then payoff from the balance it leaves at the same monthly
-    # payment and the loan's rate, shared among the payers.
+    # payment and the loan's rate, shared among the payers. The second run
+    # restores instalments replaced by hand, but can also omit the loan payout.
     for loan_id, a in loans.items():
         transfers = [r for r in into_loan if r.to_account_id == loan_id]
         source = a.account.payment_source_account_id
-        for d, amount in a.loan_payments:
+        scheduled = without[loan_id].loan_payments
+        for d, amount in scheduled:
             end_flow(source, at(d), -amount)
         for r in transfers:
             book_legs(r, base.series_dates.get(r.id, []))
         # shortcut: a transfer counts as monthly whatever its frequency; upgrade
         # when non-monthly loan transfers matter.
         payers = [(r.account_id, Decimal(str(r.amount))) for r in transfers]
-        if a.loan_payments and source is not None:
-            payers.append((source, max(p for _, p in a.loan_payments)))
+        first_due = 0
+        instalments = scheduled + a.loan_payments
+        if instalments and source is not None:
+            payers.append((source, max(p for _, p in instalments)))
+        elif not transfers and a.deferred_loan_payment:
+            day, amount = a.deferred_loan_payment
+            if day > last:
+                continue
+            first_due = index[_month_of(day)] - DETAILED_MONTHS
+            payers.append((source, amount))
         payment = sum((p for _, p in payers), _ZERO)
         if payment <= 0:
             continue
-        payoff = _loan_payoff(-a.points[-1][1], payment, a.account.interest_rate_apr,
-                              n - DETAILED_MONTHS)
+        payoff = _loan_payoff(owed[loan_id], payment, a.account.interest_rate_apr,
+                              n - DETAILED_MONTHS, entered.get(loan_id, {}), first_due)
         for k, pay in enumerate(payoff):
             for account_id, share in payers:
                 end_flow(account_id, DETAILED_MONTHS + k, -pay * share / payment)

@@ -12,10 +12,11 @@ what the forecast bills for the same card and close date.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.transaction import Transaction
@@ -23,7 +24,6 @@ from app.services import cc_forecast_service as ccf
 from app.services.transaction_filters import (
     balance_contribution_filter,
     effective_period_date_expr,
-    not_pending_of_series_filter,
     signed_amount_expr,
 )
 
@@ -34,7 +34,7 @@ async def load_cc_ledgers(
     account_ids: list[int],
     up_to: date | None = None,
     *,
-    exclude_pending_recurring_ids: list[int] | None = None,
+    filters: Sequence[ColumnElement[bool]] = (),
 ) -> dict[int, list[tuple[date, Decimal]]]:
     """Signed cash-basis ledger per account, batched across ``account_ids``.
 
@@ -60,8 +60,8 @@ async def load_cc_ledgers(
     dropped before ``balance_at_close`` ever sees them. ``statement_outstanding``
     satisfies this trivially: it passes its own ``close_date`` as ``up_to``.
 
-    ``exclude_pending_recurring_ids`` drops the generated PENDING charges of
-    those series (``projection_kernel``'s ``exclude_recurring_ids``).
+    ``filters`` are extra clauses on the rows: the pending ones
+    ``projection_kernel`` leaves out.
 
     Returns ``{}`` for an empty ``account_ids`` (no accounts to batch).
     """
@@ -74,11 +74,10 @@ async def load_cc_ledgers(
         Transaction.org_id == org_id,
         Transaction.account_id.in_(account_ids),
         balance_contribution_filter(),
+        *filters,
     ]
     if up_to is not None:
         conditions.append(eff_date <= up_to)
-    if exclude_pending_recurring_ids:
-        conditions.append(not_pending_of_series_filter(exclude_pending_recurring_ids))
     rows = (
         await db.execute(
             select(Transaction.account_id, eff_date.label("eff"), signed.label("signed"))
