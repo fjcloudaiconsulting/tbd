@@ -393,6 +393,9 @@ class _PlanFields(BaseModel):
 class ScenarioCreate(_PlanFields):
     """Create payload for ``POST /api/v1/scenarios``.
 
+    ``name``, with any plan fields, creates a plan (TBD-869). ``scenario_type``
+    and ``params``, sent together, are the legacy shape.
+
     The discriminated union pins ``params`` to exactly the shape that
     matches ``scenario_type``. Mismatching the two returns a 422 from
     Pydantic before the router ever runs.
@@ -401,12 +404,22 @@ class ScenarioCreate(_PlanFields):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=NAME_MIN_LENGTH, max_length=NAME_MAX_LENGTH)
-    scenario_type: ScenarioType
-    params: ScenarioParams
+    scenario_type: Optional[ScenarioType] = None
+    params: Optional[ScenarioParams] = None
     horizon_months: int = Field(default=24, ge=HORIZON_MIN_MONTHS)
 
     @model_validator(mode="after")
     def _check_type_matches_params_and_horizon(self):
+        # By key, not value: an explicit null is an incomplete legacy pair, not a new plan.
+        legacy = bool({"scenario_type", "params"} & self.model_fields_set)
+        if legacy and (self.scenario_type is None or self.params is None):
+            raise ValueError("scenario_type and params must be sent together")
+        if not legacy:
+            # The legacy columns are NOT NULL until TBD-605: an event-less custom scenario.
+            self.scenario_type = ScenarioType.CUSTOM
+            self.params = CustomParams(scenario_type="custom", label="Plan")
+            # Counted as sent, so ``apply_plan_fields`` makes the row a plan in the org's currency.
+            self.model_fields_set.add("currency")
         # Discriminator enforces type<->params shape match, but the
         # outer scenario_type field is the source of truth on the row.
         # Pin them so a future schema tweak can't drift them apart.

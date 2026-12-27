@@ -1439,6 +1439,7 @@ FORECAST_PLAN_SCENARIOS = [
     ("scenario-create-with-plan-fields", lambda a: ("scenarios_create", {
         "name": "Lisbon", "scenario_type": "trip", "params": _resolve(a, _TRIP), "monthly_budget": "500.00",
         "return_pct": "4.00", "funding_account_id": a["acct"]}), _none, False),
+    ("scenario-create-from-a-name", _tool("scenarios_create", name="Lisbon"), _none, False),
     ("scenario-update-plan-fields", _tool("scenarios_update", scenario_id="@scn", category_id="@c1",
                                           inflation_pct="2.50"), _own_plan, False),
     ("plan-goal-create", _tool("plan_goal_create", scenario_id="@scn", name="Car", tier="want",
@@ -1976,7 +1977,7 @@ async def test_ta9_every_write_tool_tells_the_truth(factory, w, windows, monkeyp
     if sid.startswith("prefs-"):
         assert [c["field"] for c in changes] == (
             ["email_org_activity"] if sid == "prefs-turn-one-off" else list(PREFS_ON))
-    if sid == "scenario-create-with-plan-fields":
+    if sid in ("scenario-create-with-plan-fields", "scenario-create-from-a-name"):
         assert named[("scenarios", "currency")] == "EUR"  # the org's scope, named though not sent
     if sid == "category-restore-recommended":
         parents = [c["after"] for c in changes if c["field"] == "parent_id"]

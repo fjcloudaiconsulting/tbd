@@ -7,6 +7,8 @@ the scenario create and update.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import func, select, update
 
@@ -241,6 +243,25 @@ async def test_a_created_plan_belongs_to_the_caller(factory, w):
     assert registry.get_tool("scenarios_create").min_role == Role.MEMBER
 
 
+async def test_a_plan_is_created_from_a_name_alone(factory, w):
+    """TBD-869, the agent path: the route's shape, its preview naming the
+    currency and the legacy placeholder the row gets."""
+    a = w["A"]
+    out = await _invoke(factory, a["member"], "scenarios_create", {"name": "Sabbatical"})
+    assert "Create a plan over 24 months" in out["summary"]
+    named = {c["field"]: c["after"] for c in out["changes"]}
+    assert (named["currency"], named["scenario_type"], named["horizon_months"]) == ("EUR", "custom", 24)
+    result = (await _confirm(factory, a["member"], out["action_id"]))["result"]
+    assert (result["status"], result["currency"], result["scenario_type"]) == ("draft", "EUR", "custom")
+    assert json.loads(named["params_json"]["untrusted"]) == {"scenario_type": "custom", "label": "Plan", "events": []}
+    for half in ({"scenario_type": "custom"}, {"params": {"scenario_type": "custom", "label": "x"}}):
+        err = await _refused(_invoke(factory, a["member"], "scenarios_create", {"name": "x", **half}))
+        assert err.code == "invalid_arguments" and "must be sent together" in err.detail
+    for null in ({"scenario_type": None}, {"params": None}, {"scenario_type": None, "params": None}):
+        err = await _refused(_invoke(factory, a["member"], "scenarios_create", {"name": "x", **null}))
+        assert err.code == "invalid_arguments", null
+
+
 async def test_plan_fields_and_goals_refuse_at_preview_as_the_route_does(factory, w):
     """FENCE (TBD-601 checks). Wrong implementation: a preview promising a
     plan the route refuses: another currency, a link in another org, no
@@ -270,6 +291,8 @@ async def test_plan_fields_and_goals_refuse_at_preview_as_the_route_does(factory
                        ("plan_goal_delete", {"scenario_id": a["scn"], "goal_id": a["goal"]})):
         assert (await _refused(_invoke(factory, a["member"], tool, args))).code == "conflict", tool
     err = await _refused(_invoke(factory, a["member"], "scenarios_create", {**create, "monthly_budget": "10.00"}))
+    assert err.detail == plan_draft_service.NO_CURRENCY_SCOPE
+    err = await _refused(_invoke(factory, a["member"], "scenarios_create", {"name": "P"}))
     assert err.detail == plan_draft_service.NO_CURRENCY_SCOPE
     # no plan fields: a legacy scenario, no currency resolved (as the route)
     out = await _invoke(factory, a["member"], "scenarios_create", create)

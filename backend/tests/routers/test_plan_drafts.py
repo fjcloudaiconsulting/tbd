@@ -174,7 +174,7 @@ def _every_route_call(pid: int, gid: int) -> list[tuple[str, str, dict | None]]:
     base = f"/api/v1/scenarios/{pid}"
     return [
         ("GET", "/api/v1/scenarios", None),
-        ("POST", "/api/v1/scenarios", {}),
+        ("POST", "/api/v1/scenarios", {"name": "x"}),
         ("GET", base, None),
         ("PATCH", base, {"name": "x"}),
         ("DELETE", base, None),
@@ -321,6 +321,8 @@ async def test_an_org_without_a_currency_scope_is_refused(factory, w):
     with _client(factory, "dave") as dave:
         res = dave.post("/api/v1/scenarios", json=_plan(lg["account"], monthly_budget="100.00"))
         assert res.status_code == 422 and res.json()["detail"] == NO_CURRENCY_SCOPE
+        res = dave.post("/api/v1/scenarios", json={"name": "P"})
+        assert res.status_code == 422 and res.json()["detail"] == NO_CURRENCY_SCOPE
         # A plain scenario still works in a multi-currency org.
         assert dave.post("/api/v1/scenarios", json=_plan(lg["account"])).status_code == 201
     pid, _ = await _seed_plan(factory, lg, "dave", legacy=True)
@@ -333,6 +335,48 @@ async def test_an_org_without_a_currency_scope_is_refused(factory, w):
             dave.post(f"/api/v1/scenarios/{pid}/goals", json=_GOAL),
         ):
             assert res.status_code == 422 and res.json()["detail"] == NO_CURRENCY_SCOPE
+
+
+async def test_a_name_alone_creates_a_plan_the_org_sees_and_projects(factory, w):
+    """FENCE (TBD-869). Wrong implementation: a create without plan fields
+    leaving ``currency`` NULL, a legacy row only its creator sees."""
+    with _client(factory, "alice") as alice:
+        res = alice.post("/api/v1/scenarios", json={"name": "Sabbatical"})
+        assert res.status_code == 201, res.text
+        plan = res.json()
+        assert (plan["name"], plan["status"], plan["currency"]) == ("Sabbatical", "draft", "EUR")
+        # The legacy placeholder is a valid scenario: the legacy routes still take the row.
+        assert (plan["scenario_type"], plan["horizon_months"]) == ("custom", 24)
+        base = f"/api/v1/scenarios/{plan['id']}"
+        assert alice.patch(base, json={"params": plan["params_json"]}).status_code == 200
+        assert alice.post(f"{base}/simulate").status_code == 200
+    with _client(factory, "bob") as bob:
+        assert [p["id"] for p in bob.get("/api/v1/scenarios").json()] == [plan["id"]]
+        res = bob.get(f"/api/v1/scenarios/projection?plan_id={plan['id']}")
+        assert res.status_code == 200, res.text
+
+
+async def test_a_plan_create_takes_plan_fields_and_a_horizon(factory, w):
+    a = w["A"]
+    with _client(factory, "alice") as alice:
+        plan = alice.post("/api/v1/scenarios", json={
+            "name": "P", "monthly_budget": "300.00", "tag_id": a["tag"], "horizon_months": 36}).json()
+        assert (plan["currency"], plan["monthly_budget"], plan["tag_id"], plan["horizon_months"]) == (
+            "EUR", "300.00", a["tag"], 36)
+        for bad in ({"horizon_months": 121}, {"currency": "USD"}, {"tag_id": w["B"]["tag"]}):
+            assert alice.post("/api/v1/scenarios", json={"name": "P", **bad}).status_code == 422, bad
+
+
+@pytest.mark.parametrize("missing", ["scenario_type", "params"])
+async def test_half_of_the_legacy_pair_is_refused(factory, w, missing):
+    body = _plan(w["A"]["account"], monthly_budget="100.00")
+    with _client(factory, "alice") as alice:
+        # The explicit nulls too: a legacy client's incomplete pair must not become a plan the org sees.
+        for half in ({k: v for k, v in body.items() if k != missing}, {**body, missing: None},
+                     {"name": "P", missing: None}, {"name": "P", "scenario_type": None, "params": None}):
+            res = alice.post("/api/v1/scenarios", json=half)
+            assert res.status_code == 422 and "must be sent together" in res.text
+        assert alice.get("/api/v1/scenarios").json() == []
 
 
 @pytest.mark.parametrize("field,key", [

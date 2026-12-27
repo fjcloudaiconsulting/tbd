@@ -197,8 +197,9 @@ async def _create_preview(ctx: ToolContext, args) -> Preview:
               "params_json": params, "horizon_months": body.horizon_months, "is_active": True}
     changes = [_change("new:1", f, None, v) for f, v in values.items()]
     changes += [Change("scenarios", "new:1", f, None, v) for f, v in plan.items() if v is not None]
+    kind = f"{body.scenario_type.value} " if "scenario_type" in args.model_fields_set else ""
     return Preview(
-        summary=f"Create a {body.scenario_type.value} plan over {body.horizon_months} months",
+        summary=f"Create a {kind}plan over {body.horizon_months} months",
         changes=changes, context={"currency": plan["currency"]} if plan["currency"] else {},
     )
 
@@ -277,9 +278,10 @@ async def _rebudget(ctx: ToolContext, row: Scenario, monthly_budget, extra: tupl
 register(route_tool(
     name="scenarios_create", risk="sensitive", result=_ai_untrusted, router=ROUTER, method="POST", path="/api/v1/scenarios",
     fields=("name", "scenario_type", "params", "horizon_months", *PLAN_FIELDS),
-    required=("name", "scenario_type", "params"),
+    required=("name",),
     lean=("params",), product_area=PLANS, min_role=Role.MEMBER,
-    description=f"Create a plan (a what-if scenario; horizon_months default 24). {PARAMS} {PLAN} {CONFIRM}",
+    description=(f"Create a plan: name, with any plan fields. A typed what-if scenario also takes scenario_type "
+                 f"and params, together (horizon_months default 24). {PARAMS} {PLAN} {CONFIRM}"),
     preview=_create_preview,
 ))
 register(route_tool(
