@@ -150,10 +150,9 @@ _delete_with_cascade = _delete_preview(
 
 
 async def _preview_delete(ctx: ToolContext, args: TagIdArgs) -> Preview:
-    preview = await _delete_with_cascade(ctx, args)
-    if len(actions._canonical(actions._preview_dict(preview)).encode()) > actions.MAX_PREVIEW_BYTES:
-        raise ToolError("payload_too_large", "Too many links to preview. Delete the tag in the app.")
-    return preview
+    return actions.listed_in_full(
+        await _delete_with_cascade(ctx, args), "Too many links to preview. Delete the tag in the app.",
+    )
 
 
 async def _delete(ctx: ToolContext, args: TagIdArgs):

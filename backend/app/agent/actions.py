@@ -189,6 +189,14 @@ def _preview_dict(pv: Preview) -> dict[str, Any]:
     }))
 
 
+def listed_in_full(pv: Preview, detail: str) -> Preview:
+    """``pv``, or a refusal saying ``detail`` if it is over the cap: for a tool
+    whose rows are each the person's to read, so never summarised."""
+    if len(_canonical(_preview_dict(pv)).encode()) > MAX_PREVIEW_BYTES:
+        raise ToolError("payload_too_large", detail)
+    return pv
+
+
 def _row_key(c: dict[str, Any]) -> tuple[str, str]:
     return c["entity"], _canonical(c["id"])
 

@@ -28,6 +28,7 @@ from decimal import Decimal
 from pydantic import Field
 from sqlalchemy import select
 
+from app.agent.actions import listed_in_full
 from app.agent.registry import Change, Preview, ToolContext, ToolError, ToolSpec, register
 from app.agent.route_tool import _disclose, _session_factory, refusals
 from app.agent.sensitive_tools import (
@@ -101,6 +102,7 @@ class BatchCreateArgs(BatchTransactionsRequest):
 
 
 _CREATED = ("account_id", "category_id", "description", "amount", "type", "status", "date", "settled_date")
+TOO_MANY = "Too many rows to list in one preview. Send fewer rows per call."
 
 
 async def _batch_preview(ctx: ToolContext, args: BatchCreateArgs) -> Preview:
@@ -132,11 +134,11 @@ async def _batch_preview(ctx: ToolContext, args: BatchCreateArgs) -> Preview:
         )
     money = await _balance_changes(ctx, deltas)
     rules = await _rule_changes(ctx, ((r.transaction.description, r.transaction.category_id) for r in args.rows))
-    return Preview(
+    return listed_in_full(Preview(
         summary=f"Create {len(args.rows)} transactions",
         changes=changes + money + rules,
         warnings=([MONEY] if money else []) + ([RULES] if rules else []),
-    )
+    ), TOO_MANY)
 
 
 async def _batch_execute(ctx: ToolContext, args: BatchCreateArgs) -> dict:

@@ -19,7 +19,7 @@ from app.models.transaction import Transaction, TransactionStatus
 from app.services import tag_service, transaction_batch_service, transaction_service
 from app.services.exceptions import ConflictError, ValidationError
 from tests.agent.test_actions import (  # noqa: F401  (fixtures)
-    MCP, P_START, _confirm, _invoke, _refused, engine, factory, w,
+    MCP, P_START, _confirm, _invoke, _refused, _rows, engine, factory, w,
 )
 from tests.agent.test_agent_honesty import (  # noqa: F401  (fixtures)
     BEFORE, DAY, _add, _batch_rows, _bulk, _done_preview, _ids, _income_category, _mixed_rows, _savings, _seq,
@@ -227,12 +227,25 @@ async def test_a_dozen_settled_rows_fit_one_batch(factory, w):  # noqa: F811
     _, args = _batch_rows({**a, "savings": a["acct"], "salary": a["c1"]})
     row = args["rows"][0]["transaction"]
     rows = [{"row_number": k, "transaction": {**row, "description": f"{chr(65 + k)} supermarket purchase in town"}}
-            for k in range(1, 21)]
-    out = await _invoke(factory, a["member"], BATCH, {"rows": rows[:12]})
+            for k in range(1, 13)]
+    out = await _invoke(factory, a["member"], BATCH, {"rows": rows})
     assert "summaries" not in out and sum(c["field"] == "amount" for c in out["changes"]) == 12
+
+
+@pytest.mark.parametrize("status", ["settled", "pending"])
+async def test_a_batch_too_long_to_list_is_refused_not_summarised(factory, w, status):  # noqa: F811
+    """FENCE. Wrong implementation: leaving the size to ``actions``, which
+    counts new pending rows past the cap: the card then names 6 of the 20
+    rows the confirm writes."""
+    a = w["A"]
+    _, args = _batch_rows({**a, "savings": a["acct"], "salary": a["c1"]})
+    row = {**args["rows"][0]["transaction"], "status": status}
+    rows = [{"row_number": k, "transaction": {**row, "description": f"Shop {k}"}} for k in range(1, 21)]
+    before = await _tables(factory)
     err = await _refused(_invoke(factory, a["member"], BATCH, {"rows": rows}))
-    # New rows are never summarised, so the preview is what is too large.
-    assert (err.code, err.detail) == ("payload_too_large", "preview exceeds the size limit")
+    assert (err.code, err.detail) == ("payload_too_large", bulk_tools.TOO_MANY)
+    assert await _rows(factory) == []
+    assert await _tables(factory) == before
 
 
 # ── one transaction per confirm ───────────────────────────────────────────
