@@ -235,6 +235,20 @@ async def resolve_period_for_read(
     return period
 
 
+async def planning_period_end(
+    db: AsyncSession, org_id: int, period: BillingPeriod,
+) -> datetime.date:
+    """End of one planning cycle, without stretching a lapsed cycle to today."""
+    end = await period_effective_end(db, org_id, period)
+    if end is not None:
+        return end
+    # No later row yet. Use the same boundary as ensure_future_periods,
+    # including a change of billing day since this period opened.
+    following = await plan_future_periods(db, org_id, period.start_date, count=1)
+    next_start = following[0][0] if following else period.start_date + relativedelta(months=1)
+    return next_start - datetime.timedelta(days=1)
+
+
 async def resolve_suggestion_period(
     db: AsyncSession, org_id: int, period_start: datetime.date | None,
     *, today: datetime.date,

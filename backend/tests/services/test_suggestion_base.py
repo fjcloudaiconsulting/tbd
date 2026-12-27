@@ -211,15 +211,18 @@ async def test_a_period_left_open_too_long_counts_what_was_spent_until_today(ses
     assert (item.calculated_amount, item.committed_amount) == (D("310.00"), D("950.00"))
 
 
-async def test_a_changed_cycle_day_leaves_no_gap_before_the_next_period(session_factory):
-    """Wrong implementation: one month from the open period's start. The next
-    period starts on the new cycle day, so the days between were in neither."""
-    seed = await _seed(session_factory)
+@pytest.mark.parametrize(("old_day", "new_day"), [(1, 15), (15, 1)])
+async def test_cycle_change_counts_each_payment_in_exactly_one_period(session_factory, old_day, new_day):
+    """The open period may be shorter or longer than a month. Check both
+    planned and committed amounts before and after the next row exists."""
+    seed = await _seed(session_factory, months_back=())
     groceries = seed["cats"]["groceries"]
+    current = CURRENT_MONTH_START.replace(day=old_day)
+    next_start = NEXT_PERIOD_START.replace(day=new_day)
     async with session_factory() as db:
-        (await db.get(Organization, 1)).billing_cycle_day = 15
+        (await db.scalar(select(BillingPeriod))).start_date = current
+        (await db.get(Organization, 1)).billing_cycle_day = new_day
         await db.commit()
-    next_start = NEXT_PERIOD_START.replace(day=15)
     await _add(session_factory, *(Transaction(
         org_id=1, account_id=seed["account_id"], category_id=groceries, description="x", amount=D(amount),
         type=TransactionType.EXPENSE, status=TransactionStatus.PENDING, date=on, settled_date=on)
@@ -227,17 +230,23 @@ async def test_a_changed_cycle_day_leaves_no_gap_before_the_next_period(session_
 
     async def read():
         return [await base(session_factory, start)
-                for base in (_budgets, _forecast) for start in (CURRENT_MONTH_START, next_start)]
+                for base in (_budgets, _forecast) for start in (current, next_start)]
 
     before = await _counts(session_factory)
     unsaved = await read()
     assert await _counts(session_factory) == before
     assert [[r.committed_amount for r in base.suggestions] for base in unsaved] == [
         [D("950.00")], [D("400.00")], [D("950.00")], [D("400.00")]]
-    assert [base.suggestions[0].calculated_amount for base in unsaved[:2]] == [D("950.00"), D("400.00")]
+    assert [base.suggestions[0].calculated_amount for base in unsaved] == [D("950.00"), D("400.00")] * 2
     async with session_factory() as db:
         await ensure_future_periods(db, 1)
     assert await read() == unsaved
+
+    # A preview must agree with the rows the two write paths actually save.
+    for apply in (forecast_plan_service.populate_from_sources, forecast_plan_service.refresh_from_sources):
+        async with session_factory() as db:
+            plan = await apply(db, 1, period_start=current)
+        assert [item.planned_amount for item in plan.items] == [D("950.00")]
 
 
 async def test_the_budget_figure_is_never_below_the_existing_draft(session_factory):
