@@ -264,6 +264,8 @@ For the full router-by-router and service-by-service map, see the live file tree
 
 ### SSO password security
 
+**Which account a Google sign-in opens.** Google's stable account id is stored in `users.google_sub` and matched first; the email only links a user who has none yet, once (with MFA on, after the second factor). An email match with a different stored id is refused (`account_mismatch`), and a step-up needs the linked account. An email change, a password reset by link and a reactivation through an invitation clear the id, so the next Google sign-in links again; deactivation keeps it (TBD-778).
+
 Google-SSO users have `password_set=False` until they explicitly set a password. To prevent a hijacked SSO session from silently attaching a password:
 
 - **First password set** requires a Google **step-up** verification. The user re-authenticates with the same Google account, the backend issues a 5-minute single-use step-up token, and only then accepts the password write.

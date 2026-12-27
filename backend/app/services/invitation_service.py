@@ -29,7 +29,7 @@ from __future__ import annotations
 import datetime
 from app._time import utcnow_naive
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, null, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -457,6 +457,9 @@ async def accept_invitation(
         existing.is_active = True
         existing.role = inv.role
         existing.password_hash = await run_bcrypt(hash_password, password)
+        # The invite proved the mailbox again and replaces the credentials, the
+        # Google link included. ``null()`` as in ``auth.reset_password``.
+        existing.google_sub = null()
         # Whole-second session cutoff. The router mints an access token and
         # a refresh session immediately after this returns, and both stamp
         # "iat": int(now.timestamp()) — floored to a whole second. Every

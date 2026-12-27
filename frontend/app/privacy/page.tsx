@@ -33,7 +33,7 @@ export const metadata: Metadata = {
 };
 
 const EFFECTIVE_DATE = "October 5, 2026";
-const LAST_UPDATED = "October 25, 2026";
+const LAST_UPDATED = "December 27, 2026";
 
 export default function PrivacyPolicyPage() {
   return (
@@ -75,9 +75,9 @@ export default function PrivacyPolicyPage() {
               <li>
                 <strong>Credentials:</strong> a bcrypt hash of your password
                 (we never store the password itself). For Google sign-in, we
-                store the verified email address Google provides. If you
-                enable two-factor authentication, we store an encrypted TOTP
-                secret and hashed recovery codes.
+                store the verified email address and the account ID Google
+                provides. If you enable two-factor authentication, we store an
+                encrypted TOTP secret and hashed recovery codes.
               </li>
               <li>
                 <strong>Financial data you enter:</strong> accounts you
@@ -172,8 +172,8 @@ export default function PrivacyPolicyPage() {
               <li>
                 <strong>Google</strong> (optional, if you choose
                 &ldquo;Sign in with Google&rdquo;): we receive your email,
-                name, and profile picture from Google after you authorize
-                the sign-in.
+                name, profile picture, and account ID from Google after you
+                authorize the sign-in.
               </li>
               <li>
                 <strong>Google</strong> (Analytics, on our public marketing

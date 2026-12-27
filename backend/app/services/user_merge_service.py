@@ -25,6 +25,9 @@ The same-org constraint is intentional. Merging across orgs would
 silently transfer ownership of admin permissions and audit trails
 to a different tenant — that needs an org-membership-transfer
 workflow we don't have yet. Out of scope here.
+
+Sign-in credentials never move to the target: the source's password and
+linked Google account (``google_sub``) go with its row.
 """
 from __future__ import annotations
 

@@ -230,6 +230,7 @@ def _mock_google_callback_dependencies(
                 200,
                 {
                     "email": google_email,
+                    "id": "100000000000000000001",
                     "verified_email": google_verified,
                     "given_name": given_name,
                     "family_name": family_name,

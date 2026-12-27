@@ -292,6 +292,7 @@ def _patch_httpx(
                 if userinfo_payload is not None
                 else {
                     "email": "alice@acme.io",
+                    "id": "100000000000000000001",
                     "verified_email": True,
                     "given_name": "Alice",
                     "family_name": "A",
@@ -431,6 +432,7 @@ async def test_unverified_email_redirects_with_unverified_code(
         monkeypatch,
         userinfo_payload={
             "email": "unverified@example.com",
+            "id": "100000000000000000001",
             "verified_email": False,
             "given_name": "U",
             "family_name": "V",
@@ -471,6 +473,7 @@ async def test_deactivated_user_redirects_with_deactivated_code(
         monkeypatch,
         userinfo_payload={
             "email": "deactivated@acme.io",
+            "id": "100000000000000000001",
             "verified_email": True,
             "given_name": "D",
             "family_name": "E",
@@ -530,6 +533,7 @@ async def test_no_email_from_google_redirects_with_no_email_code(
     _patch_httpx(
         monkeypatch,
         userinfo_payload={
+            "id": "100000000000000000001",
             "verified_email": True,
             "given_name": "N",
             "family_name": "E",
@@ -1437,6 +1441,7 @@ async def test_non_string_email_lands_on_the_no_email_branch(
         monkeypatch,
         userinfo_payload={
             "email": bad_email,
+            "id": "100000000000000000001",
             "verified_email": True,
             "given_name": "N",
             "family_name": "E",
@@ -1508,6 +1513,7 @@ async def test_non_string_profile_fields_do_not_break_the_callback(
         monkeypatch,
         userinfo_payload={
             "email": "alice@acme.io",
+            "id": "100000000000000000001",
             "verified_email": True,
             "given_name": 99,
             "family_name": 100,

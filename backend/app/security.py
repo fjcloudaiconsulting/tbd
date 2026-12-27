@@ -347,11 +347,14 @@ def signup_mail_key(email: str) -> str:
 MFA_CHALLENGE_TTL_SECONDS = 5 * 60
 
 
-def create_mfa_challenge_token(user_id: int) -> str:
+def create_mfa_challenge_token(user_id: int, *, google_sub: str | None = None) -> str:
     """Create a short-lived token for MFA challenge (5 minutes).
 
     The ``jti`` makes it single-use (BE-02): the second-factor routes claim it
     in ``used_tokens`` on success, and burn it after too many wrong codes.
+
+    ``google_sub`` is set when a Google sign-in still has to link the account:
+    the second-factor routes store it once the second factor has passed.
     """
     now = datetime.now(timezone.utc)
     payload = {
@@ -361,6 +364,8 @@ def create_mfa_challenge_token(user_id: int) -> str:
         "iat": int(now.timestamp()),
         "exp": now + timedelta(seconds=MFA_CHALLENGE_TTL_SECONDS),
     }
+    if google_sub is not None:
+        payload["google_sub"] = google_sub
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 

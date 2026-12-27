@@ -662,6 +662,7 @@ async def test_google_callback_emits_legacy_cleanup(
         async def get(self, *args, **kwargs):
             return _FakeResponse(200, {
                 "email": "alice@acme.io",
+                "id": "100000000000000000001",
                 "verified_email": True,
                 "given_name": "Alice",
                 "family_name": "A",

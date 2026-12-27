@@ -257,7 +257,7 @@ def _patch_google(monkeypatch, email: str) -> None:
             return _FakeResponse(200, {"access_token": "fake-google-token"})
 
         async def get(self, *a: Any, **kw: Any) -> _FakeResponse:
-            return _FakeResponse(200, {"email": email, "verified_email": True,
+            return _FakeResponse(200, {"id": "100000000000000000001", "email": email, "verified_email": True,
                                        "given_name": "Bob", "family_name": "Smith"})
 
     monkeypatch.setattr(auth_module.httpx, "AsyncClient", _FakeClient)

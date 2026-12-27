@@ -869,6 +869,22 @@ jobs:
             exit 1
           fi
 
+      # TBD-778. The Google id column is ascii_bin, and the link is a
+      # conditional UPDATE whose matched-row count and row lock SQLite does not
+      # reproduce. A skip is red, as above.
+      - name: Run the Google id fences against MySQL
+        working-directory: backend
+        env:
+          GOOGLE_SUB_MYSQL_URL: ${{ env.DATABASE_URL }}
+          GOOGLE_SUB_MYSQL_REQUIRED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/auth/test_google_sub_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/google-sub.log
+          if grep -q '^SKIPPED' /tmp/google-sub.log; then
+            echo "a Google id fence did not run"
+            exit 1
+          fi
+
       # TBD-665. The agent's account money edit locks the account in its
       # confirm's re-preview and writes it through the handler's atomic path;
       # the fence shows the write runs under that lock without waiting on it,
