@@ -148,23 +148,14 @@ export default async function PlansDocsPage() {
             </p>
             <h3>The three tiers</h3>
             <p>
-              Every goal sits in one of three tiers, so the important
-              things are funded first:
+              Every goal sits in one of three tiers —{" "}
+              <strong>Essential</strong>, <strong>Want</strong> and{" "}
+              <strong>Dream</strong> — which group your goals by how
+              much they matter to you. Each tier shows its total, so
+              you can see at a glance what to keep or drop when a plan
+              doesn&#39;t fit. The tiers organise the view; they do not
+              change how money is allocated in the projection.
             </p>
-            <ul>
-              <li>
-                <strong>Essential.</strong> The non-negotiables. These
-                are allocated before anything else.
-              </li>
-              <li>
-                <strong>Want.</strong> Goals you care about but could
-                flex — funded after the essentials.
-              </li>
-              <li>
-                <strong>Dream.</strong> Stretch goals, funded with
-                whatever is left.
-              </li>
-            </ul>
             <p>
               Each goal has a toggle. Switching a goal on or off only
               changes the projection in front of you — nothing is saved
@@ -209,9 +200,11 @@ export default async function PlansDocsPage() {
           <section data-testid="plans-docs-section-lifetime">
             <h2 id="lifetime">The lifetime view</h2>
             <p>
-              The lifetime tier stretches the same projection across
-              your horizon — decades instead of 24 months — so long
-              goals like retirement read on their own scale.
+              The lifetime tier stretches the same projection far past
+              24 months — through the year you turn 100 with a birth
+              year, or across the next 40 years on a plain date axis
+              without one — so long goals like retirement read on their
+              own scale.
             </p>
             <ul>
               <li>
@@ -226,13 +219,19 @@ export default async function PlansDocsPage() {
                 inflation-adjusted lines diverge.
               </li>
               <li>
-                <strong>Depletion age</strong> is the age at which the
-                projected balance runs out, when it does.
+                <strong>Depletion</strong> is the first month the
+                projected balance of your everyday accounts — the free
+                pool, not the goal accounts — goes below zero. It is
+                shown as an age when a birth year is set, as a date
+                otherwise.
               </li>
               <li>
-                <strong>Required monthly contribution</strong> is what
-                each savings or retirement goal needs per month to hit
-                its target on its date.
+                <strong>Required monthly contribution</strong> appears
+                for an enabled goal that has its own account and a
+                target date: what to put in each month to reach a
+                savings target, to cover a one-time expense saved in
+                that account on its date, or to keep a retirement
+                goal&#39;s payouts going from the target date.
               </li>
             </ul>
             <p>
