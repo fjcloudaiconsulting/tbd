@@ -5146,13 +5146,14 @@ async def google_callback(
     #
     # ⚠ That was NOT an escalation and the PR body should not claim it was: a
     # PAT holder gets back a consent URL string, and converting it to a token
-    # needs BOTH a Google consent bound to the user's verified email AND the
+    # needs BOTH a Google consent bound to the user's linked Google account id
+    # (the verified email when none is stored) AND the
     # matching ``oauth_state`` cookie -- which lands on the caller's own
     # response, not the victim's browser. Those fail closed in opposite
     # directions for an attacker and for a phished victim. The reason to gate
     # it is that ``test_interactive_session_enumeration`` claims to enumerate
     # this surface COMPLETELY, and the claim was false while the issuer was
-    # missing; the day the callback's email or cookie binding is loosened,
+    # missing; the day the callback's account or cookie binding is loosened,
     # this becomes the load-bearing path.
     dependencies=[Depends(require_interactive_session), Depends(load_rate_limit_overrides)],
 )
