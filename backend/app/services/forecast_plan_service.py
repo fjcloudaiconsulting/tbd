@@ -1206,9 +1206,18 @@ async def bulk_upsert(
     *, today: datetime.date | None = None,
 ) -> ForecastPlanResponse:
     """Bulk add/update multiple plan items at once."""
+    # TBD-881: lock the plan row, then re-read it and its items under the
+    # lock — two concurrent saves can no longer both pass the
+    # ``expected_amount`` check. A missing id matches nothing here and
+    # _get_plan keeps today's 404.
+    await db.execute(
+        select(ForecastPlan.id)
+        .where(ForecastPlan.id == plan_id, ForecastPlan.org_id == org_id)
+        .with_for_update()
+    )
     plan = await _get_plan(db, org_id, plan_id)
+    await db.refresh(plan, ["status", "items"], with_for_update=True)
     _require_draft(plan)
-    await db.refresh(plan, ["items"])
 
     granularity = await get_forecast_input_granularity(db, org_id)
     sub_mode = granularity == FORECAST_GRANULARITY_SUBCATEGORY
@@ -1297,7 +1306,17 @@ async def bulk_upsert(
             db.add(new_item)
             existing_map[key] = new_item  # track to handle duplicates in same request
 
-    await db.commit()
+    # A single-item add doesn't take the plan lock: a concurrent insert of
+    # the same (category, type) hits the unique item key here. Same 409 as
+    # the stale-write check itself.
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError(
+            "Plan items changed since the suggestion was shown",
+            code="forecast_item_changed",
+        )
     await db.refresh(plan, ["billing_period", "items"])
     return await _build_response(db, org_id, plan, today=today)
 

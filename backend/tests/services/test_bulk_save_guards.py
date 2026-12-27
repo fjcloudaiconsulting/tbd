@@ -269,3 +269,56 @@ async def test_a_duplicate_category_in_the_request_is_refused(session_factory):
             )
     async with session_factory() as db:
         assert len((await db.scalars(select(Budget))).all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_integrity_error_with_a_competing_budget_names_it(session_factory, monkeypatch):
+    """The concurrent create landed between the check and the commit: the
+    post-rollback re-read finds it and the refusal is the same 409."""
+    from sqlalchemy.exc import IntegrityError
+
+    seed = await _seed(session_factory)
+
+    async def competing_insert():
+        async with session_factory() as other:
+            other.add(Budget(
+                org_id=seed["org_id"], category_id=seed["fun_id"],
+                amount=Decimal("80.00"), period_start=seed["period_start"],
+            ))
+            await other.commit()
+        raise IntegrityError("INSERT INTO budgets ...", {}, Exception("Duplicate entry"))
+
+    async with session_factory() as db:
+        monkeypatch.setattr(db, "commit", competing_insert)
+        with pytest.raises(ConflictError) as exc:
+            await budget_service.create_budgets_bulk(
+                db, seed["org_id"],
+                _body(BudgetCreate(category_id=seed["fun_id"], amount=Decimal("80.00"))),
+                today=datetime.date(2026, 5, 10),
+            )
+    assert exc.value.code == "budget_exists"
+    assert str(seed["fun_id"]) in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_an_integrity_error_without_a_competing_budget_is_invalid(session_factory, monkeypatch):
+    """Nothing now exists (say the category went away): same refusal the
+    up-front category check gives."""
+    from sqlalchemy.exc import IntegrityError
+
+    seed = await _seed(session_factory)
+
+    async def boom():
+        raise IntegrityError("INSERT INTO budgets ...", {}, Exception("Duplicate entry"))
+
+    async with session_factory() as db:
+        monkeypatch.setattr(db, "commit", boom)
+        with pytest.raises(ValidationError) as exc:
+            await budget_service.create_budgets_bulk(
+                db, seed["org_id"],
+                _body(BudgetCreate(category_id=seed["fun_id"], amount=Decimal("80.00"))),
+                today=datetime.date(2026, 5, 10),
+            )
+    assert "Invalid category" in str(exc.value)
+    async with session_factory() as db:
+        assert len((await db.scalars(select(Budget))).all()) == 1

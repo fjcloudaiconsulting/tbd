@@ -300,18 +300,33 @@ async def create_budgets_bulk(
         )
         for item in body.items
     ]
+    # Bound before the commit: a rollback expires ``period``, and the
+    # except branch below must not lazy-load it.
+    period_start = period.start_date
     db.add_all(budgets)
     # A concurrent create between the existence check and the commit hits
-    # uq_budget_org_cat_period: same 409 as the check itself.
+    # uq_budget_org_cat_period. After the rollback, re-read what exists:
+    # the concurrent budget is a 409 naming it; anything else (say a
+    # category deleted meanwhile) is the same validation error the
+    # up-front check gives.
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise ConflictError(
-            f"Budgets already exist for categories {sorted(set(requested))} "
-            "in this period",
-            code="budget_exists",
-        )
+        existing = (await db.execute(
+            select(Budget.category_id).where(
+                Budget.org_id == org_id,
+                Budget.category_id.in_(requested),
+                Budget.period_start == period_start,
+            )
+        )).scalars().all()
+        if existing:
+            raise ConflictError(
+                f"Budgets already exist for categories {sorted(set(existing))} "
+                "in this period",
+                code="budget_exists",
+            )
+        raise ValidationError("Invalid category")
 
     window_end = await period_spend_window_end(db, org_id, period, today=today)
     currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
