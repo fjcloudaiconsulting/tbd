@@ -13,6 +13,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import CustomDashboard from "@/components/dashboard/CustomDashboard";
 import type { CategoryMatch, SpendingByCategoryResponse } from "@/components/dashboard/DashboardDataProvider";
 import { donutSlices } from "@/lib/dashboard/donut-slices";
+import { resolveChartFilterName } from "@/lib/dashboard/chart-filter-label";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
 import { fetchAll } from "@/lib/pagination";
 import { formatLocalDate, maskMoneyText, projectedPeriodEnd, todayISO } from "@/lib/format";
@@ -850,22 +851,25 @@ function LegacyDashboard() {
   );
 
   // ── Chart-filter label (TBD-221) ──────────────────────────────────────────
-  // The badge reads its name off the rollup rows already in memory, so the
-  // label and the slice it describes have ONE source of truth. Budget and
+  // The badge reads its name off the chart data already in memory, so the
+  // label and the tile it describes have ONE source of truth. Budget and
   // Forecast bars can filter a category with no settled spend this period and
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
-  // the NUMBER always comes from the server. A master with spend only on its
-  // subcategories is still named, by its slice's `parent_name` (TBD-339).
-  // Two same-named categories rendering one label is deliberately TBD-326.
-  const chartFilterName = useMemo(() => {
-    if (chartFilter === null) return null;
-    return (
-      donutDataRaw.find((d) => d.categoryId === chartFilter)?.name
-      ?? dashBudgets.find((b) => b.category_id === chartFilter)?.category_name
-      ?? forecastExpenseItems.find((it) => it.category_id === chartFilter)?.category_name
-      ?? null
-    );
-  }, [chartFilter, donutDataRaw, dashBudgets, forecastExpenseItems]);
+  // the NUMBER always comes from the server. The spending legend shows masters
+  // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
+  // subcategory: TBD-326 qualifies the badge as "Name (Master)" when another
+  // subcategory shares that name. The filter itself stays keyed on
+  // `chartFilter`, the category id.
+  const chartFilterName = useMemo(
+    () =>
+      resolveChartFilterName(chartFilter, {
+        donutData: donutDataRaw,
+        dashBudgets,
+        forecastExpenseItems,
+        categories,
+      }),
+    [chartFilter, donutDataRaw, dashBudgets, forecastExpenseItems, categories],
+  );
   // A slice is selected only by a SUBTREE filter on its id: a forecast bar's
   // exact filter on the same master is a different (90.00 vs 250.00) set.
   const isDonutSelected = (id: number) => chartFilter === id && chartFilterMatch === "subtree";
