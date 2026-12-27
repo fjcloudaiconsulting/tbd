@@ -6,6 +6,8 @@ actual vs planned for each line item.
 """
 
 import datetime
+from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -578,123 +580,35 @@ async def populate_from_sources(
     )
 
 
-async def plan_populate(
-    db: AsyncSession, org_id: int, period: BillingPeriod, items: list[ForecastPlanItem],
-    *, today: datetime.date | None = None,
-    pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
-) -> tuple[list[tuple[int, ForecastItemType, Decimal, ItemSource]], dict]:
-    """The read-only decision half of :func:`populate_from_sources` (TBD-668):
-    the ``(category_id, type, planned_amount, source)`` rows populate would add
-    to a plan holding ``items`` in ``period``, and the currency scope it used.
-    Writes nothing; the agent's preview names exactly these rows."""
-    out: list[tuple[int, ForecastItemType, Decimal, ItemSource]] = []
-    # Existing (category_id, type_str) combos — always use strings for consistency
-    existing_keys: set[tuple[int, str]] = {(i.category_id, i.type.value) for i in items}
+@dataclass(frozen=True)
+class GroupSources:
+    """One group's three amounts for one period, never combined here."""
+    recurring: Decimal  # R
+    own_rows: Decimal  # B'
+    history: Decimal  # H'
 
-    p_start = period.start_date
-    p_end = period.end_date or (p_start + relativedelta(months=1) - datetime.timedelta(days=1))
 
-    # TBD-325 PR 2: resolved ONCE for this entry point and threaded into ALL
-    # FOUR sources below (history, recurring templates, current period, and
-    # the period's generated rows -- TBD-764, which share the current-period
-    # select and its clause) AND into ``_build_response`` at the bottom, so
-    # the suggestion and the actuals it is rendered against are in the same
-    # money.
-    #
-    # ⚠ "four", not "two". An earlier cut said two and scoped two; the
-    # recurring source was the one it missed, and a persisted cross-currency
-    # ``planned_amount`` is the result. If you add a fifth source, scope it.
-    currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
+async def compute_group_sources(
+    db: AsyncSession, org_id: int,
+    p_start: datetime.date, p_end: datetime.date,
+    *, group_key: Callable[[int], int], currency_scope: dict | None,
+    today: datetime.date,
+) -> dict[tuple[int, str], GroupSources]:
+    """What the books say about each ``(group, type)`` in ``[p_start, p_end]``:
+    its recurring obligations, its own rows and its average recent month.
+
+    ``group_key`` maps a category id to the group it counts in. To leave a
+    category out of a group, map it to another one: a sub already rolled into
+    its master cannot be taken out of the result (an average does not
+    subtract). Read-only.
+    """
     currency_clause = org_currency_filter(org_id, currency_scope)
-
-    # ── Pre-fetch category → master mapping ──
-    cat_result = await db.execute(
-        select(Category.id, Category.parent_id).where(Category.org_id == org_id)
-    )
-    cat_to_master: dict[int, int] = {}
-    for cid, pid in cat_result.all():
-        cat_to_master[cid] = pid if pid else cid
-
-    # ── Granularity-aware grouping (spec R2) ──
-    # master mode (default): roll every transaction/recurring up to its
-    #   master, producing master-level items (legacy behavior).
-    # subcategory mode: group by the transaction's OWN subcategory, so a
-    #   master's forecast is built from per-sub items. Transactions tagged
-    #   directly to a master stay at the master id (they have no sub to fall
-    #   into) and become the master's own item, which sums with its subs.
-    granularity = await get_forecast_input_granularity(db, org_id)
-    sub_mode = granularity == FORECAST_GRANULARITY_SUBCATEGORY
-
-    def group_key(cat_id: int) -> int:
-        if sub_mode:
-            return cat_id
-        return cat_to_master.get(cat_id, cat_id)
-
-    # Double-planning guard for populate.
-    #
-    # Master mode: a master item rolls up ALL its subs' history, so next to a
-    # sub item it would plan that sub's spend twice. Seeded from the
-    # persisted plan and updated as candidates are added.
-    #
-    # Subcategory mode (TBD-466 review): a master item may be a master-mode
-    # rollup carried across a mode switch or a copy, so it can already hold
-    # its subs' spend. It claims its subtree for a type, and its subs are not
-    # suggested, only if BOTH hold:
-    #   (i)  the master item exists when this run starts (for refresh: it
-    #        SURVIVED refresh's delete), and
-    #   (ii) NO sub item under that (master, type) existed before the run
-    #        (for refresh: before its delete). A master next to subs is the
-    #        summing kind, and its subs must come back on refresh.
-    # ``source`` cannot tell a rollup apart: edit, upsert, bulk and copy all
-    # write MANUAL and refresh keeps MANUAL, so the rule ignores source.
-    # Master candidates are never skipped here, and items created DURING this
-    # run block nothing (they cover only their own leaf).
-    #
-    # Accepted costs, both erring toward the visible:
-    #   - a hand-added master item with no subs stops populate from suggesting
-    #     that master's subs. That plans less, and the user can still add the
-    #     subs by hand.
-    #   - Escape 1: a rolled-up M carried into subcategory mode stops claiming
-    #     once the user hand-adds a sub under it; M renders as "(other)", so
-    #     the user can see it.
-    claimed_master: set[tuple[int, str]] = set()
-    claimed_sub: set[tuple[int, str]] = set()
-    for i in items:
-        m = cat_to_master.get(i.category_id, i.category_id)
-        if i.category_id == m:
-            claimed_master.add((m, i.type.value))
-        else:
-            claimed_sub.add((m, i.type.value))
-    # Snapshots, before this run adds anything.
-    seeded_master = frozenset(claimed_master)
-    if pre_existing_sub_pairs is None:
-        pre_existing_sub_pairs = frozenset(claimed_sub)
-
-    def would_conflict(cat_id: int, type_value: str) -> bool:
-        """True if adding (cat_id, type) would plan the same spend twice."""
-        m = cat_to_master.get(cat_id, cat_id)
-        key = (m, type_value)
-        if sub_mode:
-            return (
-                cat_id != m
-                and key in seeded_master
-                and key not in pre_existing_sub_pairs
-            )
-        if cat_id == m:
-            return key in claimed_sub
-        return key in claimed_master
-
-    def claim(cat_id: int, type_value: str) -> None:
-        m = cat_to_master.get(cat_id, cat_id)
-        key = (m, type_value)
-        if cat_id == m:
-            claimed_master.add(key)
-        else:
-            claimed_sub.add(key)
 
     # ── TBD-764: ONE computation per group ──
     #
     #     planned = R + max(H', B')
+    #
+    # This function returns the three; ``plan_populate`` adds them up.
     #
     #   R  = the group's recurring obligations in the period: its materialised
     #        occurrences (rows with ``recurring_id`` set, any status, by
@@ -816,8 +730,6 @@ async def plan_populate(
     r_totals: dict[tuple[int, str], Decimal] = {}
     for r in recurring_items:
         key = (group_key(r.category_id), type_str(r.type))
-        if key in existing_keys:
-            continue
 
         # TBD-275: this WAS a hand-rolled duplicate of ``occurrences_in_window``
         # -- same fast-forward, same collect, same origin, its own subtly
@@ -895,7 +807,6 @@ async def plan_populate(
     # divisor below, or auto-populate would under-plan next/future periods
     # (TBD-849 review; same anchor as budget_draft's lookback_upper). For a
     # current or past period history_end == p_start, unchanged.
-    today = today or datetime.date.today()
     history_end = min(p_start, today.replace(day=1))
     history_floor = history_end - relativedelta(months=lookback_months)
     # The last calendar month of the history window — the divisor's end.
@@ -1021,35 +932,163 @@ async def plan_populate(
         for row in kept:
             months[row[3]] += row[2]
 
+    sources: dict[tuple[int, str], GroupSources] = {}
+    for key in dict.fromkeys([*r_totals, *b_totals, *hist_monthly]):
+        # Pure-history signals need 2+ data months in the active run to
+        # avoid one-off noise; the current period's own rows (B') need no
+        # such gate. The run/span rules live in spending_service.trend_average
+        # so every trailing-average surface agrees on them.
+        res = spending_service.trend_average(
+            hist_monthly.get(key, {}), (window_last.year, window_last.month),
+            lookback_months,
+        )
+        sources[key] = GroupSources(
+            recurring=r_totals.get(key, Decimal("0")),
+            own_rows=b_totals.get(key, Decimal("0")),
+            history=(
+                res[0].quantize(Decimal("0.01"))
+                if res is not None and res[1] >= 2 else Decimal("0")
+            ),
+        )
+    return sources
+
+
+async def plan_populate(
+    db: AsyncSession, org_id: int, period: BillingPeriod, items: list[ForecastPlanItem],
+    *, today: datetime.date | None = None,
+    pre_existing_sub_pairs: frozenset[tuple[int, str]] | None = None,
+) -> tuple[list[tuple[int, ForecastItemType, Decimal, ItemSource]], dict]:
+    """The read-only decision half of :func:`populate_from_sources` (TBD-668):
+    the ``(category_id, type, planned_amount, source)`` rows populate would add
+    to a plan holding ``items`` in ``period``, and the currency scope it used.
+    Writes nothing; the agent's preview names exactly these rows."""
+    out: list[tuple[int, ForecastItemType, Decimal, ItemSource]] = []
+    # Existing (category_id, type_str) combos — always use strings for consistency
+    existing_keys: set[tuple[int, str]] = {(i.category_id, i.type.value) for i in items}
+
+    p_start = period.start_date
+    p_end = period.end_date or (p_start + relativedelta(months=1) - datetime.timedelta(days=1))
+
+    # TBD-325 PR 2: resolved ONCE for this entry point and threaded into ALL
+    # FOUR sources of ``compute_group_sources`` (history, recurring templates,
+    # current period, and the period's generated rows -- TBD-764, which share
+    # the current-period select and its clause) AND into ``_build_response``
+    # at the bottom of ``populate_from_sources``, so the suggestion and the
+    # actuals it is rendered against are in the same money.
+    #
+    # ⚠ "four", not "two". An earlier cut said two and scoped two; the
+    # recurring source was the one it missed, and a persisted cross-currency
+    # ``planned_amount`` is the result. If you add a fifth source, scope it.
+    currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
+
+    # ── Pre-fetch category → master mapping ──
+    cat_result = await db.execute(
+        select(Category.id, Category.parent_id).where(Category.org_id == org_id)
+    )
+    cat_to_master: dict[int, int] = {}
+    for cid, pid in cat_result.all():
+        cat_to_master[cid] = pid if pid else cid
+
+    # ── Granularity-aware grouping (spec R2) ──
+    # master mode (default): roll every transaction/recurring up to its
+    #   master, producing master-level items (legacy behavior).
+    # subcategory mode: group by the transaction's OWN subcategory, so a
+    #   master's forecast is built from per-sub items. Transactions tagged
+    #   directly to a master stay at the master id (they have no sub to fall
+    #   into) and become the master's own item, which sums with its subs.
+    granularity = await get_forecast_input_granularity(db, org_id)
+    sub_mode = granularity == FORECAST_GRANULARITY_SUBCATEGORY
+
+    def group_key(cat_id: int) -> int:
+        if sub_mode:
+            return cat_id
+        return cat_to_master.get(cat_id, cat_id)
+
+    # Double-planning guard for populate.
+    #
+    # Master mode: a master item rolls up ALL its subs' history, so next to a
+    # sub item it would plan that sub's spend twice. Seeded from the
+    # persisted plan and updated as candidates are added.
+    #
+    # Subcategory mode (TBD-466 review): a master item may be a master-mode
+    # rollup carried across a mode switch or a copy, so it can already hold
+    # its subs' spend. It claims its subtree for a type, and its subs are not
+    # suggested, only if BOTH hold:
+    #   (i)  the master item exists when this run starts (for refresh: it
+    #        SURVIVED refresh's delete), and
+    #   (ii) NO sub item under that (master, type) existed before the run
+    #        (for refresh: before its delete). A master next to subs is the
+    #        summing kind, and its subs must come back on refresh.
+    # ``source`` cannot tell a rollup apart: edit, upsert, bulk and copy all
+    # write MANUAL and refresh keeps MANUAL, so the rule ignores source.
+    # Master candidates are never skipped here, and items created DURING this
+    # run block nothing (they cover only their own leaf).
+    #
+    # Accepted costs, both erring toward the visible:
+    #   - a hand-added master item with no subs stops populate from suggesting
+    #     that master's subs. That plans less, and the user can still add the
+    #     subs by hand.
+    #   - Escape 1: a rolled-up M carried into subcategory mode stops claiming
+    #     once the user hand-adds a sub under it; M renders as "(other)", so
+    #     the user can see it.
+    claimed_master: set[tuple[int, str]] = set()
+    claimed_sub: set[tuple[int, str]] = set()
+    for i in items:
+        m = cat_to_master.get(i.category_id, i.category_id)
+        if i.category_id == m:
+            claimed_master.add((m, i.type.value))
+        else:
+            claimed_sub.add((m, i.type.value))
+    # Snapshots, before this run adds anything.
+    seeded_master = frozenset(claimed_master)
+    if pre_existing_sub_pairs is None:
+        pre_existing_sub_pairs = frozenset(claimed_sub)
+
+    def would_conflict(cat_id: int, type_value: str) -> bool:
+        """True if adding (cat_id, type) would plan the same spend twice."""
+        m = cat_to_master.get(cat_id, cat_id)
+        key = (m, type_value)
+        if sub_mode:
+            return (
+                cat_id != m
+                and key in seeded_master
+                and key not in pre_existing_sub_pairs
+            )
+        if cat_id == m:
+            return key in claimed_sub
+        return key in claimed_master
+
+    def claim(cat_id: int, type_value: str) -> None:
+        m = cat_to_master.get(cat_id, cat_id)
+        key = (m, type_value)
+        if cat_id == m:
+            claimed_master.add(key)
+        else:
+            claimed_sub.add(key)
+
+    sources = await compute_group_sources(
+        db, org_id, p_start, p_end, group_key=group_key,
+        currency_scope=currency_scope, today=today or datetime.date.today(),
+    )
+
     # ── One item per group ──
     # Insertion order only keeps the run deterministic; the guards below do
     # not depend on it (``would_conflict`` reads the seeded snapshots, and in
     # master mode every candidate is a master).
-    candidates = dict.fromkeys([*r_totals, *b_totals, *hist_monthly])
-    for key in candidates:
+    for key, src in sources.items():
         if key in existing_keys:
             continue
         grp_id, tx_type = key
         # Skip groups that would double-plan a leftover sub (or master).
         if would_conflict(grp_id, tx_type):
             continue
-        r_total = r_totals.get(key, Decimal("0"))
-        # Pure-history signals need 2+ data months in the active run to
-        # avoid one-off noise; the current period's own rows (B') need no
-        # such gate. The run/span rules live in spending_service.trend_average
-        # so every trailing-average surface agrees on them.
-        months = hist_monthly.get(key, {})
-        res = spending_service.trend_average(
-            months, (window_last.year, window_last.month), lookback_months
-        )
-        h_avg = res[0].quantize(Decimal("0.01")) if res is not None and res[1] >= 2 else Decimal("0")
-        planned = r_total + max(h_avg, b_totals.get(key, Decimal("0")))
+        planned = src.recurring + max(src.history, src.own_rows)
         if planned <= 0:
             continue
 
         out.append((
             grp_id, ForecastItemType(tx_type), planned,
-            ItemSource.RECURRING if r_total > 0 else ItemSource.HISTORY,
+            ItemSource.RECURRING if src.recurring > 0 else ItemSource.HISTORY,
         ))
         existing_keys.add(key)
         claim(grp_id, tx_type)

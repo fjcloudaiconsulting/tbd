@@ -1,8 +1,8 @@
 /**
- * Smoke test for /docs/plans, the in-app Plans guide added with the
- * UX polish PR (2026-05-22). Verifies the page renders, all five
- * documented sections are present, and the link from /docs back to
- * the guide is wired.
+ * Smoke test for /docs/plans, the Plans guide rewritten for the new
+ * projection API in TBD-871. Verifies the page renders, the sections
+ * covering tiers, projection, lifetime, compare, household and
+ * lifecycle are present, and the SEO/JSON-LD pattern holds.
  */
 import { render, screen } from "@testing-library/react";
 
@@ -27,42 +27,77 @@ vi.mock("@/lib/nonce", () => ({
 }));
 
 describe("/docs/plans", () => {
-  it("renders the page heading and all five sections", async () => {
+  it("renders the page heading and all six sections", async () => {
     render(await PlansDocsPage());
     expect(
       screen.getByRole("heading", { name: /plans guide/i, level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("plans-docs-section-what")).toBeInTheDocument();
-    expect(screen.getByTestId("plans-docs-section-verdict")).toBeInTheDocument();
-    expect(screen.getByTestId("plans-docs-section-math")).toBeInTheDocument();
-    expect(screen.getByTestId("plans-docs-section-howto")).toBeInTheDocument();
-    expect(screen.getByTestId("plans-docs-section-curve")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-docs-section-projection")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-docs-section-lifetime")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-docs-section-compare")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-docs-section-household")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-docs-section-lifecycle")).toBeInTheDocument();
   });
 
-  it("includes the contribution curve worked example", async () => {
+  it("names the three tiers and explains goal toggles change nothing saved", async () => {
     render(await PlansDocsPage());
-    // The math example mentions specific figures that the product
-    // owner approved in the spec; pin them so they don't drift.
-    const curveSection = screen.getByTestId("plans-docs-section-curve");
-    expect(curveSection.textContent).toMatch(/age 30/i);
-    expect(curveSection.textContent).toMatch(/age 40/i);
-    expect(curveSection.textContent).toMatch(/800/);
-    expect(curveSection.textContent).toMatch(/1,200/);
+    const section = screen.getByTestId("plans-docs-section-what");
+    expect(section.textContent).toMatch(/Essential/);
+    expect(section.textContent).toMatch(/Want/);
+    expect(section.textContent).toMatch(/Dream/);
+    expect(section.textContent).toMatch(/nothing is saved/i);
   });
 
-  it("explains the verdict colors", async () => {
+  it("explains Actual vs With plans and the yearly consequence in both directions", async () => {
     render(await PlansDocsPage());
-    const section = screen.getByTestId("plans-docs-section-verdict");
-    expect(section.textContent).toMatch(/green/i);
-    expect(section.textContent).toMatch(/yellow/i);
-    expect(section.textContent).toMatch(/red/i);
-    expect(section.textContent).toMatch(/80 percent/i);
+    const section = screen.getByTestId("plans-docs-section-projection");
+    expect(section.textContent).toMatch(/Actual/);
+    expect(section.textContent).toMatch(/With plans/);
+    expect(section.textContent).toMatch(/left over/i);
+    expect(section.textContent).toMatch(/goes over/i);
+    expect(section.textContent).toMatch(/12 full months/i);
   });
 
-  it("explains the smoothed-with-regression option in the math section", async () => {
+  it("covers the lifetime view and calls it a projection, not advice", async () => {
     render(await PlansDocsPage());
-    const section = screen.getByTestId("plans-docs-section-math");
-    expect(section.textContent).toMatch(/regression/i);
+    const section = screen.getByTestId("plans-docs-section-lifetime");
+    expect(section.textContent).toMatch(/birth year/i);
+    expect(section.textContent).toMatch(/depletion/i);
+    expect(section.textContent).toMatch(/monthly contribution/i);
+    expect(section.textContent).toMatch(/projection, not advice/i);
+  });
+
+  it("covers compare, household sharing and the single currency", async () => {
+    render(await PlansDocsPage());
+    const compare = screen.getByTestId("plans-docs-section-compare");
+    expect(compare.textContent).toMatch(/two or three/i);
+    const household = screen.getByTestId("plans-docs-section-household");
+    expect(household.textContent).toMatch(/every member/i);
+    expect(household.textContent).toMatch(/one currency/i);
+  });
+
+  it("documents the lifecycle: Start, edit with confirmation, Finish, Delete", async () => {
+    render(await PlansDocsPage());
+    const section = screen.getByTestId("plans-docs-section-lifecycle");
+    // Start's side effects.
+    expect(section.textContent).toMatch(/master category/i);
+    expect(section.textContent).toMatch(/tag/i);
+    expect(section.textContent).toMatch(/funding series/i);
+    expect(section.textContent).toMatch(/baseline/i);
+    // Started-plan edits.
+    expect(section.textContent).toMatch(/confirmation/i);
+    // Finish and Delete.
+    expect(section.textContent).toMatch(/read-only/i);
+    expect(section.textContent).toMatch(/any state/i);
+    expect(section.textContent).toMatch(/past Budgets, transactions and accounts/i);
+  });
+
+  it("names no subscription tier and no lifecycle actions that do not exist", async () => {
+    render(await PlansDocsPage());
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/\bPro\b|\bpaid\b|\bfree tier\b|\bPremium\b/i);
+    expect(text).not.toMatch(/\bPause\b|\bResume\b|\bArchive\b|\bRestore\b/);
   });
 
   it("links back to the Plans page and the docs home from the footer", async () => {

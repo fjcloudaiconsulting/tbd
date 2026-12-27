@@ -197,9 +197,10 @@ export default async function DocsPage() {
                 dashboard to show what the period is on track for.
               </li>
               <li>
-                <strong>Plans.</strong> A separate simulation sandbox
-                for one-off life events (trip, purchase, retirement).
-                Plans never touch your real transactions. See the{" "}
+                <strong>Plans.</strong> Sets of goals you try against
+                your real books: a draft changes nothing, and starting
+                a plan creates real categories, a tag, recurring series
+                and budgets. See the{" "}
                 <Link
                   href="/docs/plans"
                   className="underline hover:text-text-primary"
