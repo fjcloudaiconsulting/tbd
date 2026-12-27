@@ -8,8 +8,12 @@ the scenario create and update.
 from __future__ import annotations
 
 import json
+from datetime import date
+from decimal import Decimal
 
 import pytest
+from dateutil.relativedelta import relativedelta
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select, update
 
 from app.agent import registry
@@ -17,9 +21,10 @@ from app.agent.registry import ToolRegistrationError, ToolSpec
 from app.config import settings as app_settings
 from app.models.forecast_plan import ForecastPlan, ForecastPlanItem, PlanStatus
 from app.models import Organization
-from app.models.scenario import Scenario, ScenarioStatus, ScenarioType
+from app.models.scenario import PlanGoal, PlanGoalKind, PlanGoalTier, Scenario, ScenarioStatus, ScenarioType
 from app.models.user import User
-from app.services import feature_service, plan_draft_service
+from app.routers import scenarios as scenarios_router
+from app.services import agent_chat, feature_service, plan_draft_service
 from app.services.feature_gate import Feature
 from app.services.feature_service import get_entitlements as real_get_entitlements
 from app.models.user import Role
@@ -140,6 +145,81 @@ async def test_simulate_offers_only_the_analytic_engine(factory, w):
     await _own_plan(factory, a)
     err = await _refused(_invoke(factory, a["member"], "scenarios_simulate",
                                  {"scenario_id": a["scn"], "engine": "ai_enhanced"}))
+    assert err.code == "invalid_arguments"
+
+
+async def _projected_plans(f, a):
+    """Two plans, one with a savings goal into its own account."""
+    await _savings(f, a)
+    a["p1"], a["p2"] = await _ids(f, _draft(a, "Fund", funding_account_id=a["acct"], birth_year=1990),
+                                  _draft(a, "Empty"))
+    [a["goal"]] = await _ids(f, PlanGoal(
+        org_id=a["org"], scenario_id=a["p1"], tier=PlanGoalTier.WANT, name="Pot", kind=PlanGoalKind.SAVINGS_TARGET,
+        monthly_amount=Decimal("20.00"), target_amount=Decimal("5000.00"), account_id=a["savings"],
+        target_date=date.today() + relativedelta(months=30)))
+
+
+def _month_ends(series):
+    last = {day[:7]: day for day, _ in series}
+    return [[day, balance] for day, balance in series if last[day[:7]] == day]
+
+
+async def test_the_projection_tools_answer_with_the_routes_figures(factory, w):
+    """FENCE (TBD-875). Wrong implementations: the old engine (blind to goals),
+    a dropped toggle or assumption, a month's first balance for its last, the
+    lifetime's arrays thinned out of step, and any write."""
+    a = w["A"]
+    await _projected_plans(factory, a)
+    async with factory() as db:
+        before = await _snap(await db.connection())
+
+    async def route(fn, **kw):
+        async with factory() as db:
+            out = await fn.__wrapped__(request=None, current_user=await db.get(User, a["member"]), db=db, **kw)
+            return jsonable_encoder(out)
+
+    query = dict(off=[], on=[], lifetime=False, birth_year=None, return_pct=None, inflation_pct=None)
+    seen = []
+    for extra in ({}, {"off": [a["goal"]]}, {"lifetime": True, "birth_year": 1985, "return_pct": Decimal("4")}):
+        want = await route(scenarios_router.project_plans, **{**query, "plan_id": [a["p1"], a["p2"]], **extra})
+        got = await _invoke(factory, a["member"], "plans_project",
+                            {"plan_id": [a["p1"], a["p2"]], **jsonable_encoder(extra)})
+        for k in ("actual", "with_plans"):
+            assert got[k] == _month_ends(want[k]), k
+        assert got["goal_accounts"] == {k: _month_ends(v) for k, v in want["goal_accounts"].items()}
+        for k in ("currency", "months", "overlays", "over_funded"):
+            assert got[k] == want[k], k
+        seen.append(got["with_plans"])
+    assert seen[0] != seen[1]  # the toggle counts
+    life, full = got["lifetime"], want["lifetime"]
+    at = [full["months"].index(m) for m in life["months"]]
+    assert at == [*range(0, len(full["months"]), 12)] + (
+        [] if (len(full["months"]) - 1) % 12 == 0 else [len(full["months"]) - 1])
+    for k in ("ages", "nominal", "real"):
+        assert life[k] == [full[k][i] for i in at], k
+    assert life["goal_accounts"] == {k: [v[i] for i in at] for k, v in full["goal_accounts"].items()}
+    for k in ("depletion_month", "depletion_age", "required"):
+        assert life[k] == full[k], k
+    # whole in the chat: past the cap the longest list is cut
+    assert len(json.dumps(got)) < agent_chat.MAX_TOOL_RESULT_CHARS < len(json.dumps(want))
+
+    want = await route(scenarios_router.compare_plan_projections, plan_id=[a["p1"], a["p2"]])
+    got = await _invoke(factory, a["member"], "plans_compare", {"plan_id": [a["p1"], a["p2"]]})
+    assert [(c["plan_id"], c["projection"]["with_plans"]) for c in got] == [
+        (c["plan_id"], _month_ends(c["projection"]["with_plans"])) for c in want]
+    assert got[0]["projection"]["with_plans"] != got[1]["projection"]["with_plans"]
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("tool", ["plans_project", "plans_compare"])
+async def test_the_projection_tools_refuse_what_the_routes_refuse(factory, w, tool):
+    a, b = w["A"], w["B"]
+    await _projected_plans(factory, a)
+    await _own_plan(factory, a)  # legacy: no currency
+    err = await _refused(_invoke(factory, b["member"], tool, {"plan_id": [a["p1"]]}))
+    assert err.code == "not_found" and "Fund" not in str(err.data)
+    err = await _refused(_invoke(factory, a["member"], tool, {"plan_id": [a["p1"], a["scn"]]}))
     assert err.code == "invalid_arguments"
 
 

@@ -115,6 +115,8 @@ const TOOL_LABELS: Record<string, string> = {
   plan_goal_delete: "Delete a plan goal",
   plans_finish: "Finish a plan",
   plans_start: "Start a plan",
+  plans_project: "Projected plans",
+  plans_compare: "Compared plans",
   tags_create: "Create a tag",
   tags_rename: "Rename a tag",
   tags_delete: "Delete a tag",

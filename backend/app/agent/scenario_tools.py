@@ -14,6 +14,10 @@ projection on the row; the tool runs the same analytic engine and returns the
 projection without writing it. ``ai_enhanced`` is not offered: it calls an AI
 provider, which no agent tool reaches.
 
+``plans_project`` and ``plans_compare`` (TBD-875) read the projection the Plans
+screens draw. Simulate and compare above run the old engine, which knows
+nothing of a plan's goals.
+
 Finish (``plans_finish``, TBD-604) is a hand-written tool over the route's
 handler: the route takes a raw ``Request`` for its rate limit.
 """
@@ -21,11 +25,12 @@ from __future__ import annotations
 
 import datetime
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Literal
 
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.agent.recurring_tools import TEMPLATE, _removal
@@ -113,7 +118,7 @@ async def _simulate(ctx: ToolContext, args: SimulateArgs) -> dict:
 register(ToolSpec(
     name="scenarios_simulate", risk="read", args=SimulateArgs, product_area=PLANS, min_role=Role.MEMBER,
     mirrors_route=("POST", "/api/v1/scenarios/{scenario_id}/simulate"),
-    description="Project a plan's account balances month by month (saves nothing).",
+    description="Project a legacy what-if scenario month by month (saves nothing). Ignores goals: for a plan use plans_project.",
     run=_simulate, route_limit=R.simulate_scenario,
 ))
 
@@ -132,24 +137,84 @@ async def _compare(ctx: ToolContext, args: CompareArgs) -> dict:
 register(ToolSpec(
     name="scenarios_compare", risk="read", args=CompareArgs, product_area=PLANS, min_role=Role.MEMBER,
     mirrors_route=("POST", "/api/v1/scenarios/compare"),
-    description="Project 1 to 3 plans at one horizon, side by side.",
+    description="Project 1 to 3 legacy what-if scenarios side by side. Ignores goals: for plans use plans_compare.",
     run=_compare, route_limit=R.compare_scenarios,
 ))
 
 
+class ProjectArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: list[int] = Field(min_length=1, max_length=R.MAX_PROJECTED_PLANS)
+    off: list[int] = Field(default=[], max_length=100, description="Goal ids to leave out, for this answer only.")
+    on: list[int] = Field(default=[], max_length=100, description="Goal ids to count, for this answer only.")
+    lifetime: bool = False
+    birth_year: int | None = Field(default=None, ge=1900)
+    return_pct: Decimal | None = Field(default=None, ge=-100, le=100)
+    inflation_pct: Decimal | None = Field(default=None, ge=-100, le=100)
+
+
+def _condensed(projection: dict) -> dict:
+    """The route's figures at each month's end, and the lifetime's once a year:
+    the daily series of one plan alone would overflow the chat's result cap."""
+    def month_ends(series: list) -> list:
+        return list({day[:7]: [day, balance] for day, balance in series}.values())
+
+    out = {**projection, "actual": month_ends(projection["actual"]),
+           "with_plans": month_ends(projection["with_plans"]),
+           "goal_accounts": {k: month_ends(v) for k, v in projection["goal_accounts"].items()}}
+    if life := projection["lifetime"]:
+        last = len(life["months"]) - 1
+        keep = sorted({*range(0, last + 1, 12), last})
+        out["lifetime"] = {
+            **life, **{k: [life[k][i] for i in keep] for k in ("months", "ages", "nominal", "real")},
+            "goal_accounts": {k: [v[i] for i in keep] for k, v in life["goal_accounts"].items()},
+        }
+    return out
+
+
+async def _plans_project(ctx: ToolContext, args: ProjectArgs) -> dict:
+    with refusals():  # the handler past its rate-limit decorator: it writes nothing
+        out = await R.project_plans.__wrapped__(
+            request=None, current_user=ctx.user, db=ctx.db, **{k: getattr(args, k) for k in ProjectArgs.model_fields})
+    return _condensed(out.model_dump(mode="json"))
+
+
+register(ToolSpec(
+    name="plans_project", risk="read", args=ProjectArgs, product_area=PLANS, min_role=Role.MEMBER,
+    mirrors_route=("GET", "/api/v1/scenarios/projection"),
+    description=(
+        "Project plans together over 24 months, as the Plans page does: actual against with_plans "
+        "(month-end balances), each month's under or over allocation and over-funded goals. With "
+        "lifetime: yearly balances, when the money runs out and the monthly amount each goal needs."
+    ),
+    run=_plans_project, route_limit=R.project_plans,
+))
+
+
+class PlansCompareArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: list[int] = Field(min_length=1, max_length=3)  # as many as the Plans page compares
+
+
+async def _plans_compare(ctx: ToolContext, args: PlansCompareArgs) -> list[dict]:
+    with refusals():  # the handler past its rate-limit decorator: it writes nothing
+        out = await R.compare_plan_projections.__wrapped__(
+            request=None, plan_id=args.plan_id, current_user=ctx.user, db=ctx.db)
+    return [{"plan_id": c.plan_id, "projection": _condensed(c.projection.model_dump(mode="json"))} for c in out]
+
+
+register(ToolSpec(
+    name="plans_compare", risk="read", args=PlansCompareArgs, product_area=PLANS, min_role=Role.MEMBER,
+    mirrors_route=("GET", "/api/v1/scenarios/projection/compare"),
+    description=(
+        "Project 1 to 3 plans over 24 months, each on its own (month-end balances). Compare a plan with "
+        "its own actual: each leaves out that plan's goal accounts."
+    ),
+    run=_plans_compare, route_limit=R.compare_plan_projections,
+))
+
+
 # ── create, update, delete ────────────────────────────────────────────────
-
-PARAMS = (
-    "params: {scenario_type, ...} with that type's fields: trip {destination, start_date, duration_days, "
-    "currency, transport_cost, accommodation_per_night, daily_budget, source_account_id, one_off_extras "
-    "[{label, amount, on_date}]}; purchase {subtype, label, target_date, currency, total_price, "
-    "down_payment, down_payment_account_id, financing? {principal, annual_rate_pct, term_months, "
-    "first_payment_date, payment_account_id}}; retirement {target_retirement_date, currency, "
-    "monthly_contribution, contribution_account_id, target_balance, annual_return_pct, inflation_pct?, "
-    "contribution_curve? [{from, monthly}]}; custom {label, events [{type: income_off|expense_off|"
-    "recurring_on|one_off_income|one_off_expense, month or from_month/to_month, ...}]}."
-)
-
 
 PLAN = (
     "Plan fields (optional): currency (must be the organization's), monthly_budget, birth_year, "
@@ -280,8 +345,8 @@ register(route_tool(
     fields=("name", "scenario_type", "params", "horizon_months", *PLAN_FIELDS),
     required=("name",),
     lean=("params",), product_area=PLANS, min_role=Role.MEMBER,
-    description=(f"Create a plan: name, with any plan fields. A typed what-if scenario also takes scenario_type "
-                 f"and params, together (horizon_months default 24). {PARAMS} {PLAN} {CONFIRM}"),
+    description=(f"Create a plan: name, with any plan fields; then add its goals (plan_goal_create). Leave out "
+                 f"scenario_type, params and horizon_months: they make a legacy what-if scenario. {PLAN} {CONFIRM}"),
     preview=_create_preview,
 ))
 register(route_tool(
@@ -290,7 +355,7 @@ register(route_tool(
     fields=("name", "params", "horizon_months", "is_active", *PLAN_FIELDS, "confirm"), lean=("params",),
     nullable=("currency", "monthly_budget", "birth_year", "funding_account_id", "category_id", "tag_id"),
     product_area=PLANS, min_role=Role.MEMBER,
-    description=(f"Change a plan's name, params (whole object, as for scenarios_create, same "
+    description=(f"Change a plan's name, params (legacy scenarios only: the whole object, same "
                  f"scenario_type), horizon, archive flag (is_active) or plan fields (null clears one). "
                  f"A started plan takes only name, params, horizon_months, monthly_budget (not null; "
                  f"its Budgets from the current period on follow), birth_year, return_pct and "
