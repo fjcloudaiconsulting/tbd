@@ -54,8 +54,9 @@ describe("/docs/plans", () => {
     const section = screen.getByTestId("plans-docs-section-projection");
     expect(section.textContent).toMatch(/Actual/);
     expect(section.textContent).toMatch(/With plans/);
-    expect(section.textContent).toMatch(/unallocated/i);
-    expect(section.textContent).toMatch(/over-allocated/i);
+    expect(section.textContent).toMatch(/left over/i);
+    expect(section.textContent).toMatch(/goes over/i);
+    expect(section.textContent).toMatch(/12 full months/i);
   });
 
   it("covers the lifetime view and calls it a projection, not advice", async () => {

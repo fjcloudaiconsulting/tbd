@@ -186,14 +186,20 @@ export default async function PlansDocsPage() {
             </p>
             <h3>The yearly consequence</h3>
             <p>
-              Below the chart, the reconciliation names what a plan does
-              to a normal month. It compares the surplus your books
-              generate before plans with what the plan allocates. When
-              the surplus covers the allocation with room to spare, the
-              plan <strong>leaves a yearly amount unallocated</strong>;
-              when it asks for more than the surplus provides, the plan
-              is <strong>over-allocated</strong> by a yearly amount. Both
-              directions are stated in words, not just colour.
+              Below the chart, the reconciliation totals what your plans
+              do to the next 12 full months — the rest of the current,
+              partial month is left out. It compares the surplus your
+              books generate before plans with what the plans allocate
+              (the plan&#39;s budget plus each goal&#39;s monthly amount;
+              one-time expenses are not counted there — the chart
+              includes them). The result is stated in words, both
+              directions: when the year ends ahead it is about so much a
+              month <strong>left over</strong>, and a total over the
+              next year; when a plan asks for more than the surplus
+              provides, it <strong>goes over</strong> by about so much a
+              month, and a total over the next year. A year that ends
+              ahead can still have lean months — those are named too,
+              with the first one they start in.
             </p>
           </section>
 
