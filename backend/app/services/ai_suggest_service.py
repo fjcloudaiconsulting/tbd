@@ -131,14 +131,16 @@ def _accepted(parsed: Any, rows: dict[int, _Row]) -> dict[int, tuple[Decimal, st
         if not isinstance(raw, (int, float, str)) or not isinstance(reason, str):
             continue
         try:
-            amount = Decimal(str(raw)).quantize(CENT)
+            answered = Decimal(str(raw))
+            amount = answered.quantize(CENT)
             reason.encode()
         except (InvalidOperation, UnicodeEncodeError):
             # Not a number, infinite or absurdly long; or half a surrogate pair,
             # which is valid JSON but would fail the whole response.
             continue
         reason = " ".join(reason.split())[:MAX_REASON_CHARS]
-        if reason and amount.is_finite() and rows[n].minimum <= amount <= rows[n].maximum:
+        # A fraction of a cent is a bad answer, never rounded into a good one.
+        if reason and amount == answered and rows[n].minimum <= amount <= rows[n].maximum:
             out[n] = (amount, reason)
     return out
 

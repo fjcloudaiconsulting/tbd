@@ -160,6 +160,9 @@ async def test_no_instruction_sends_no_instruction_key(sf, w, fake):
     ("groceries", 0, "zero"),
     ("groceries", -5, "negative"),
     ("groceries", 0.001, "rounds to zero"),
+    ("groceries", 0.009, "rounds to a cent"),
+    ("groceries", 249.999, "a fraction of a cent"),
+    ("groceries", 900.004, "rounds down to the maximum"),
     ("groceries", "NaN", "not a number"),
     ("groceries", "Infinity", "endless"),
     ("groceries", True, "a flag"),
@@ -239,6 +242,13 @@ async def test_more_spent_than_a_budget_can_hold_is_shown_but_never_asked_about(
     assert [r["category_name"] for r in json.loads(fake.bodies[0]["messages"][-1]["content"])["rows"]] == ["Groceries"]
     assert _row(out, w["groceries"]).suggested_amount == D("250.00")
     assert _row(out, w["rent"]).suggested_amount > svc.MAX_AMOUNT
+
+
+async def test_a_fraction_of_a_cent_costs_only_its_own_row(sf, w, fake):
+    fake.content = _answer(("groceries", 249.999, "bad"), ("rent", "1200.5000", "good"))
+    out = await _suggest(sf, w)
+    assert {r.category_id: (r.suggested_amount, r.source) for r in out.suggestions} == {
+        w["groceries"]: (D("300.00"), "calculated"), w["rent"]: (D("1200.50"), "ai")}
 
 
 async def test_one_bad_row_does_not_cost_the_good_one_and_repeats_are_ignored(sf, w, fake):
