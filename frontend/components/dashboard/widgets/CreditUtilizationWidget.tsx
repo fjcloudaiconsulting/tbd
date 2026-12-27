@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useDashboard } from "@/components/dashboard/DashboardDataProvider";
 import CreditUtilizationBar from "@/components/dashboard/widgets/CreditUtilizationBar";
 import { creditUtilization } from "@/lib/credit";
+import { paymentLine } from "@/lib/dashboard/payment-line";
 import { formatMoney } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { badgeNeutral, card, cardHeader, cardTitle } from "@/lib/styles";
@@ -93,7 +94,12 @@ export default function CreditUtilizationWidget() {
                 />
                 {next && (
                   <span className={badgeNeutral}>
-                    Next payment {formatMoney(next.amount, a.currency)} on {next.date}
+                    {paymentLine(
+                      "Next payment",
+                      formatMoney(next.amount, a.currency),
+                      next.date,
+                      accountMonthEndForecast?.series_start,
+                    )}
                   </span>
                 )}
               </div>

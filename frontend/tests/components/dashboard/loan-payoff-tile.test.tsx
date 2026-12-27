@@ -103,8 +103,12 @@ function mockWith(overrides: Partial<DashboardData>) {
 }
 
 /** Build an accountMonthEndForecast with loan_payments for the given accounts. */
-function forecastWith(rows: Array<{ id: number; currency: string; payment?: { amount: string; date: string } }>) {
+function forecastWith(
+  rows: Array<{ id: number; currency: string; payment?: { amount: string; date: string } }>,
+  series_start?: string,
+) {
   return {
+    series_start,
     period_start: "2026-07-01",
     period_end: "2026-07-31",
     totals: [],
@@ -177,13 +181,21 @@ describe("LoanPayoffTile", () => {
     expect(names).toEqual(["L_int", "L_setup", "L_ontrack", "L_paid"]);
   });
 
-  it("shows a 'Next payment' line sourced from loan_payments, joined by account_id, worded 'on {date}'", () => {
+  it.each([
+    [undefined, "Next payment €250.00 on 2026-07-20"],
+    ["2026-07-19", "Next payment €250.00 on 2026-07-20"],
+    ["2026-07-20", "Next payment €250.00 on 2026-07-20"],
+    ["2026-07-21", "Payment €250.00 was due 2026-07-20"],
+  ])("labels the matching payment when the series starts on %s", (series_start, expected) => {
     mockWith({
       activeAccounts: [makeLoan({ id: 7, name: "Car loan", currency: "EUR", loan: loanMetrics("on_track") })],
-      accountMonthEndForecast: forecastWith([{ id: 7, currency: "EUR", payment: { amount: "250.00", date: "2026-07-20" } }]),
+      accountMonthEndForecast: forecastWith(
+        [{ id: 7, currency: "EUR", payment: { amount: "250.00", date: "2026-07-20" } }],
+        series_start,
+      ),
     });
     render(<LoanPayoffTile />);
-    expect(screen.getByText(/Next payment €250\.00 on 2026-07-20/)).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   it("omits the next-payment line when the forecast has no loan_payment for the account", () => {

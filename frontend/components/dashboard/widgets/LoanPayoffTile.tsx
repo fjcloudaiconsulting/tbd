@@ -20,6 +20,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 
 import { useDashboard } from "@/components/dashboard/DashboardDataProvider";
+import { paymentLine } from "@/lib/dashboard/payment-line";
 import { formatMoney } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { loanPayoffStatus, type LoanPayoffState } from "@/lib/loan";
@@ -122,7 +123,12 @@ export default function LoanPayoffTile() {
                 </div>
                 {next && (
                   <span className="text-xs text-text-muted">
-                    Next payment {formatMoney(next.amount, account.currency)} on {next.date}
+                    {paymentLine(
+                      "Next payment",
+                      formatMoney(next.amount, account.currency),
+                      next.date,
+                      accountMonthEndForecast?.series_start,
+                    )}
                   </span>
                 )}
               </div>

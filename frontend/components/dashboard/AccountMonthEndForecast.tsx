@@ -7,6 +7,7 @@ import { badgeError, btnLink, card, cardHeader, cardTitle } from "@/lib/styles";
 import { formatAmount, formatMoney } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { currencyPrefix } from "@/lib/currencies";
+import { paymentLine } from "@/lib/dashboard/payment-line";
 
 export interface AccountMonthEndForecastTotal {
   currency: string;
@@ -53,9 +54,7 @@ export interface LowBalanceRun {
 export interface AccountMonthEndForecastResponse {
   period_start: string;
   // TBD-198: first day of `daily_balances` (= max(period_start, today)).
-  // Optional here because this widget does not consume it; it is on the wire
-  // so a client can tell day 0's re-booked overdue deltas from one day's
-  // activity.
+  // The series books overdue payments here but keeps their original due dates.
   series_start?: string;
   period_end: string;
   totals: AccountMonthEndForecastTotal[];
@@ -297,7 +296,7 @@ export default function AccountMonthEndForecast({
                       key={`${p.date}-${i}`}
                       className="text-[10px] tabular-nums text-text-muted"
                     >
-                      Payment {formatMoney(p.amount, row.currency)} on {p.date}
+                      {paymentLine("Payment", formatMoney(p.amount, row.currency), p.date, forecast.series_start)}
                       {i === 0 && (
                         <>
                           {" "}
@@ -316,7 +315,7 @@ export default function AccountMonthEndForecast({
                       key={`loan-${p.date}-${i}`}
                       className="text-[10px] tabular-nums text-text-muted"
                     >
-                      Payment {formatMoney(p.amount, row.currency)} on {p.date}
+                      {paymentLine("Payment", formatMoney(p.amount, row.currency), p.date, forecast.series_start)}
                       {i === 0 && (
                         <>
                           {" "}
