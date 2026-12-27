@@ -13,7 +13,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import PlansPage from "@/app/plans/page";
+import PlansPage from "@/app/plans/legacy/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
 import { setBalancesHidden } from "@/lib/format";
@@ -22,7 +22,7 @@ const replaceMock = vi.fn();
 let searchParamsString = "";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: replaceMock }),
-  usePathname: () => "/plans",
+  usePathname: () => "/plans/legacy",
   useSearchParams: () => new URLSearchParams(searchParamsString),
 }));
 
@@ -898,7 +898,7 @@ describe("/plans page", () => {
       // URL was cleaned to /plans (no query string) so a refresh doesn't
       // re-trigger the open behavior.
       await waitFor(() => {
-        expect(replaceMock).toHaveBeenCalledWith("/plans");
+        expect(replaceMock).toHaveBeenCalledWith("/plans/legacy");
       });
     },
   );
@@ -921,7 +921,7 @@ describe("/plans page", () => {
       expect(screen.queryByTestId("plan-editor")).not.toBeInTheDocument();
       // URL is still cleaned up so a refresh doesn't retry forever.
       await waitFor(() => {
-        expect(replaceMock).toHaveBeenCalledWith("/plans");
+        expect(replaceMock).toHaveBeenCalledWith("/plans/legacy");
       });
     },
   );

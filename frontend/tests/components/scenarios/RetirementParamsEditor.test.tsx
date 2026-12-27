@@ -15,7 +15,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import PlansPage from "@/app/plans/page";
+import PlansPage from "@/app/plans/legacy/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
 
@@ -23,7 +23,7 @@ const replaceMock = vi.fn();
 const searchParamsString = "";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: replaceMock }),
-  usePathname: () => "/plans",
+  usePathname: () => "/plans/legacy",
   useSearchParams: () => new URLSearchParams(searchParamsString),
 }));
 
