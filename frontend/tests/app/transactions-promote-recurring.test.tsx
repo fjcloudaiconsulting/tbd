@@ -743,4 +743,45 @@ describe("TransactionsPage — promote to recurring (L3.12)", () => {
     expect(screen.queryAllByLabelText("Make recurring").length).toBe(0);
     expect(screen.queryByText("Recurring")).toBeNull();
   });
+
+  // ── TBD-314: the default next-due date is the LOCAL calendar day ──────────
+
+  /**
+   * FENCE (TBD-314): kills `new Date().toISOString().slice(0, 10)` in
+   * `defaultNextDueISO`. `toISOString()` converts to UTC first, so for a
+   * reader whose local calendar day differs from UTC's the default lands on
+   * the wrong day. ⚠ Both legs are required: the clock is injected AND the
+   * timezone set explicitly. Under the container's UTC the two implementations
+   * agree exactly and this fence would pass against the bug.
+   */
+  async function defaultNextDueAt(tz: string, instant: string): Promise<string> {
+    const previousTz = process.env.TZ;
+    process.env.TZ = tz;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(instant));
+      const tx = makeTx({ id: 94, description: "Local due", recurring_id: null });
+      setupApiFetch([tx]);
+      renderWithSWR(<TransactionsPage />);
+      await waitForStableTxList();
+      fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
+      await screen.findAllByLabelText("Make recurring");
+      const tree = within(treeContainer(94, false));
+      fireEvent.click(tree.getByLabelText("Make recurring"));
+      return (tree.getByLabelText("Next due date") as HTMLInputElement).value;
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  }
+
+  it("UTC+N overnight: 23:30 UTC on 15 June is 16 June in Tokyo, so +30 is 2026-07-16", async () => {
+    expect(await defaultNextDueAt("Asia/Tokyo", "2026-06-15T23:30:00Z")).toBe("2026-07-16");
+  });
+
+  it("UTC-N evening: 01:30 UTC on 16 June is 15 June in Sao Paulo, so +30 is 2026-07-15", async () => {
+    expect(await defaultNextDueAt("America/Sao_Paulo", "2026-06-16T01:30:00Z")).toBe("2026-07-15");
+  });
 });

@@ -53,6 +53,8 @@ function lastValue(series: [string, string][]): number | undefined {
 }
 
 const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+// Deliberately UTC (TBD-314): paired with `time`, the chart's time scale is
+// UTC epoch ms, so the ISO label must be read back in UTC too.
 const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** Tick label for the time axis, same as the projection panel's. */

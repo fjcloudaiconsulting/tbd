@@ -27,6 +27,8 @@ const TODAYS_MONEY = { label: "In today's money", color: CHART_SERIES[2] };
 
 const TICK = { fill: chartColor.axisTick, fontSize: 12 };
 const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+// Deliberately UTC (TBD-314): paired with `time`, the chart's time scale is
+// UTC epoch ms, so the ISO label must be read back in UTC too.
 const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The months a year's consequence is stated over: the next 12 full ones.

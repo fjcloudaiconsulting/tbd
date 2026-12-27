@@ -158,6 +158,8 @@ function toEpochDay(iso: unknown): number | null {
 }
 
 function fromEpochDay(day: number): string {
+  // Deliberately UTC (TBD-314): epoch day is a UTC count (see toEpochDay), so
+  // the inverse formats in UTC. Local formatting would shift the window.
   return new Date(day * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
