@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import AccountMonthEndForecast, {
   type AccountMonthEndForecastResponse,
 } from "@/components/dashboard/AccountMonthEndForecast";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 
 function defaults(
   overrides: Partial<Parameters<typeof AccountMonthEndForecast>[0]> = {},
@@ -471,18 +472,15 @@ describe("AccountMonthEndForecast — low balance warning (TBD-198)", () => {
 
     // The icon carries NO meaning and must not be announced.
     //
-    // ⚠ SCOPE, MEASURED: deleting the explicit `aria-hidden="true"` from
-    // the JSX does NOT turn this red — lucide-react adds `aria-hidden="true"`
-    // itself whenever an icon has no children and no a11y prop
-    // (`lucide-react.js`, the `hasA11yProp` branch). The explicit prop is kept
-    // because MarkerChip writes it and because a11y must not ride on a library
-    // default, but this assertion's real job is pinning the RENDERED output:
-    // it goes red the moment the icon stops being a hidden lucide glyph — an
-    // inlined raw `<svg>`, or an icon given an `aria-label`. Do not read it as
-    // a fence on the prop.
+    // Fenced with the repo's decorative-icon rule
+    // (`tests/utils/decorative-icon.ts`): the rendered `aria-hidden` pins
+    // that the icon is hidden, which is the same detection a bare assertion
+    // gives (an announced icon stops lucide's injection and loses the
+    // attribute). It cannot fence the source prop: deleting `aria-hidden`
+    // from the JSX stays green because lucide injects it. The helper adds the
+    // shared rule, the null and `.lucide` guards, and a clearer message.
     const icon = badge.querySelector("svg");
-    expect(icon).not.toBeNull();
-    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expectDecorativeIcon(icon);
 
     // The badge sits in a flex row beside a `truncate` account name and the
     // DEFAULT chip, inside a `minmax(0,2fr)` grid column, so it is squeezable.

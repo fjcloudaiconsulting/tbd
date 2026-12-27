@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import OnTrackTile from "@/components/dashboard/OnTrackTile";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 
 const PLAN_1000 = { total_planned_expense: "1000" };
 
@@ -256,7 +257,7 @@ describe("OnTrackTile — past period", () => {
 });
 
 describe("OnTrackTile — verdict icon (lucide, not unicode)", () => {
-  it("ON TRACK renders a lucide Check icon (svg with aria-hidden)", () => {
+  it("ON TRACK renders a decorative lucide Check icon (not announced)", () => {
     const { container } = render(
       <OnTrackTile
         {...defaults({
@@ -265,12 +266,12 @@ describe("OnTrackTile — verdict icon (lucide, not unicode)", () => {
         })}
       />,
     );
-    const svg = container.querySelector('h2 svg[aria-hidden="true"]');
-    expect(svg).toBeInTheDocument();
-    expect(svg?.classList.contains("lucide")).toBe(true);
+    const svg = container.querySelector("h2 svg");
+    expectDecorativeIcon(svg);
+    expect(svg?.classList.contains("lucide-check")).toBe(true);
   });
 
-  it("OVER BUDGET renders a lucide AlertTriangle icon", () => {
+  it("OVER BUDGET renders a decorative lucide AlertTriangle icon (not announced)", () => {
     const { container } = render(
       <OnTrackTile
         {...defaults({
@@ -279,8 +280,8 @@ describe("OnTrackTile — verdict icon (lucide, not unicode)", () => {
         })}
       />,
     );
-    const svg = container.querySelector('h2 svg[aria-hidden="true"]');
-    expect(svg).toBeInTheDocument();
+    const svg = container.querySelector("h2 svg");
+    expectDecorativeIcon(svg);
     expect(svg?.classList.contains("lucide-triangle-alert")).toBe(true);
   });
 });

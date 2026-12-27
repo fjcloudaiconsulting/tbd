@@ -2,6 +2,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 
 import HelpAnchor from "@/components/HelpAnchor";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 
 describe("HelpAnchor", () => {
   it("renders an anchor pointing at the given /docs section", () => {
@@ -41,8 +42,7 @@ describe("HelpAnchor", () => {
     const { container } = render(<HelpAnchor section="budgets" />);
 
     const svg = container.querySelector("svg");
-    expect(svg).not.toBeNull();
-    expect(svg).toHaveAttribute("aria-hidden", "true");
+    expectDecorativeIcon(svg);
   });
 
   // Placement uniformity — PR fix/help-anchor-placement-uniform.

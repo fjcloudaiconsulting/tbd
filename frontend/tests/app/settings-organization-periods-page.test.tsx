@@ -24,6 +24,7 @@ import BillingPeriodRosterPage from "@/app/settings/organization/periods/page";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 import type {
   ReferencedPeriod,
   RosterAnomaly,
@@ -736,5 +737,85 @@ describe("Billing period roster page", () => {
     // non-admin issue ANY request other than /billing-periods and stay green.
     // A bounced member must make no call at all.
     expect(vi.mocked(apiFetch)).not.toHaveBeenCalled();
+  });
+
+  // ── TBD-306: decorative marker icons ────────────────────────────────
+  it("renders every marker glyph decorative (the lucide aria-hidden rule)", async () => {
+    mockUser("admin");
+    const straddling = period({
+      id: 3,
+      start_date: "2026-04-01",
+      end_date: "2026-06-30",
+      effective_end: "2026-06-30",
+      counting_through: "2026-06-30",
+      status: "past",
+    });
+    const open = period({
+      id: 1,
+      start_date: "2026-05-01",
+      end_date: "2026-05-31",
+      effective_end: "2026-05-31",
+      // Diverged: renders the extra inline TriangleAlert chip whose text is
+      // "Counting through ..., past this period's end".
+      counting_through: "2026-06-15",
+      status: "open",
+      length_days: 31,
+    });
+    const inverted = period({
+      id: 2,
+      start_date: "2026-06-01",
+      end_date: "2026-05-15",
+      effective_end: "2026-05-15",
+      counting_through: "2026-05-15",
+      status: "invalid",
+    });
+    const anomalies: RosterAnomaly[] = [
+      { kind: "straddling", period_id: 3, anchor_period_id: 1, off_window: false },
+      { kind: "lapsed_open", period_id: 1, effective_end: "2026-05-31", off_window: false },
+      { kind: "inverted", period_id: 2, off_window: false },
+      { kind: "future_kind", off_window: false } as RosterAnomaly,
+    ];
+    serve(response({ periods: [straddling, open, inverted], anomalies }));
+    const { container } = renderWithSWR(<BillingPeriodRosterPage />);
+
+    await waitFor(() => expect(timeline()).toBeInTheDocument());
+
+    // Each chip is located by its own label, because two chips share the
+    // TriangleAlert glyph (the warning tier and the diverged-row chip). A
+    // class-only sweep over all icons lets either of those disappear or swap
+    // glyphs while the other satisfies the check. A chip label can appear on
+    // more than one row (a straddling chip is rendered on both rows it names),
+    // so every match is checked.
+    const chipIcons = (label: string | RegExp, expectedGlyph: string): Element[] => {
+      const chips = screen.getAllByText(label);
+      expect(chips.length, `no chip matching ${String(label)}`).toBeGreaterThan(0);
+      return chips.map((chip) => {
+        const svg = chip.querySelector("svg.lucide");
+        expect(svg, `no lucide icon inside the chip matching ${String(label)}`).not.toBeNull();
+        expectDecorativeIcon(svg);
+        expect(
+          svg!.getAttribute("class") ?? "",
+          `chip matching ${String(label)} renders the wrong glyph`,
+        ).toContain(expectedGlyph);
+        return svg!;
+      });
+    };
+
+    // One chip per tier, each pinned to its own glyph.
+    chipIcons("End before start", "lucide-circle-alert"); // error
+    chipIcons("Open period has lapsed", "lucide-triangle-alert"); // warning
+    chipIcons("Straddles the open period", "lucide-info"); // info
+    chipIcons("future_kind", "lucide-ellipsis"); // neutral (band)
+
+    // The diverged-row chip, separate from the warning tier's MarkerChip.
+    chipIcons(
+      /Counting through 2026-06-15, past this period's end/,
+      "lucide-triangle-alert",
+    );
+
+    // Any other icon that appears on the page must be decorative too.
+    for (const icon of Array.from(container.querySelectorAll("svg.lucide"))) {
+      expectDecorativeIcon(icon);
+    }
   });
 });

@@ -27,6 +27,7 @@ import {
   buildMoveErrorMessage,
   classifyDrop,
 } from "@/components/categories/dragMoveHelpers";
+import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -700,7 +701,7 @@ describe("DraggableSubcategoryRow -touch target", () => {
     expect(classes).toMatch(/md:min-w-6/);
   });
 
-  it("drag handle icon is aria-hidden (the button itself owns the label)", async () => {
+  it("drag handle icon is decorative (the button itself owns the label)", async () => {
     render(<CategoriesPage />);
     await waitFor(() => expect(screen.getByText("Restaurants")).toBeInTheDocument());
 
@@ -708,7 +709,6 @@ describe("DraggableSubcategoryRow -touch target", () => {
 
     const handle = screen.getByTestId("sub-drag-handle-101");
     const svg = handle.querySelector("svg");
-    expect(svg).not.toBeNull();
-    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+    expectDecorativeIcon(svg);
   });
 });
