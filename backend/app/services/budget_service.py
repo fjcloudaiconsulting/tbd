@@ -9,6 +9,7 @@ import datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.billing import BillingPeriod
@@ -17,6 +18,7 @@ from app.models.category import Category
 from app.models.forecast_plan import ForecastItemType, ForecastPlan
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.budget import (
+    BudgetBulkCreate,
     BudgetCreate,
     BudgetRebalanceItem,
     BudgetResponse,
@@ -237,6 +239,106 @@ async def create_budget(
         db, org_id, budget.category_id, period.start_date, window_end, currency_scope
     )
     return _to_response(budget, spent)
+
+
+async def create_budgets_bulk(
+    db: AsyncSession, org_id: int, body: BudgetBulkCreate,
+    *, today: datetime.date | None = None,
+) -> list[BudgetResponse]:
+    """Create several budgets in one call, all or nothing (TBD-881).
+
+    Every item is validated up front (org's own master categories, same
+    messages as ``create_budget``; a repeated category_id in the request
+    is a validation error), then a single query checks the period for
+    existing budgets. Any existing budget — or the unique constraint on
+    commit, for a concurrent create — is a 409 ``budget_exists``.
+    """
+    requested = [item.category_id for item in body.items]
+    if len(set(requested)) != len(requested):
+        raise ValidationError("Duplicate category_id in items")
+
+    cat_by_id = {
+        c.id: c for c in (await db.execute(
+            select(Category).where(
+                Category.id.in_(requested), Category.org_id == org_id
+            )
+        )).scalars().all()
+    }
+    for category_id in requested:
+        cat = cat_by_id.get(category_id)
+        if cat is None:
+            raise ValidationError("Invalid category")
+        if cat.parent_id is not None:
+            raise ValidationError(
+                "Budgets can only be set for master categories, not subcategories"
+            )
+
+    period = await resolve_period(db, org_id, body.period_start, today=today)
+
+    existing = (await db.execute(
+        select(Budget.category_id).where(
+            Budget.org_id == org_id,
+            Budget.category_id.in_(requested),
+            Budget.period_start == period.start_date,
+        )
+    )).scalars().all()
+    if existing:
+        raise ConflictError(
+            f"Budgets already exist for categories {sorted(set(existing))} "
+            "in this period",
+            code="budget_exists",
+        )
+
+    budgets = [
+        Budget(
+            org_id=org_id,
+            category_id=item.category_id,
+            amount=item.amount,
+            period_start=period.start_date,
+            # RAW `end_date`, never the derived window — see create_budget.
+            period_end=period.end_date,
+        )
+        for item in body.items
+    ]
+    # Bound before the commit: a rollback expires ``period``, and the
+    # except branch below must not lazy-load it.
+    period_start = period.start_date
+    db.add_all(budgets)
+    # A concurrent create between the existence check and the commit hits
+    # uq_budget_org_cat_period. After the rollback, re-read what exists:
+    # the concurrent budget is a 409 naming it; anything else (say a
+    # category deleted meanwhile) is the same validation error the
+    # up-front check gives.
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = (await db.execute(
+            select(Budget.category_id).where(
+                Budget.org_id == org_id,
+                Budget.category_id.in_(requested),
+                Budget.period_start == period_start,
+            )
+        )).scalars().all()
+        if existing:
+            raise ConflictError(
+                f"Budgets already exist for categories {sorted(set(existing))} "
+                "in this period",
+                code="budget_exists",
+            )
+        raise ValidationError("Invalid category")
+
+    window_end = await period_spend_window_end(db, org_id, period, today=today)
+    currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
+    responses = []
+    for budget in budgets:
+        await db.refresh(budget, ["category"])
+        spent = await _compute_spent(
+            db, org_id, budget.category_id, period.start_date, window_end,
+            currency_scope,
+        )
+        responses.append(_to_response(budget, spent))
+    return responses
 
 
 async def update_budget(

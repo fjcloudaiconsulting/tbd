@@ -201,7 +201,7 @@ register(route_tool(
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/populate",
     fields=("period_start",), product_area=FORECAST, min_role=Role.MEMBER,
     description=(f"Add plan items from {_SOURCES} for categories the plan lacks "
-                 f"(default: the open period; creates the plan if needed). {CONFIRM}"),
+                 f"(default: open period; creates the plan if needed). {CONFIRM}"),
     preview=_populate_preview,
 ))
 register(route_tool(
@@ -209,7 +209,7 @@ register(route_tool(
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/refresh-from-sources",
     fields=("period_start",), product_area=FORECAST, min_role=Role.MEMBER,
     description=(f"Replace the plan's generated items with fresh ones from {_SOURCES}; "
-                 f"items the user set by hand stay. {CONFIRM}"),
+                 f"manual items stay. {CONFIRM}"),
     preview=_refresh_preview,
 ))
 register(route_tool(
@@ -217,7 +217,7 @@ register(route_tool(
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/copy",
     fields=("source_period_start", "target_period_start"), required=("source_period_start",),
     product_area=FORECAST, min_role=Role.MEMBER,
-    description=("Copy a period's plan items into another period's plan (default: the open "
+    description=("Copy a period's plan items into another period's plan (default: open "
                  f"period), skipping categories it already plans. {CONFIRM}"),
     preview=_copy_preview,
 ))
@@ -225,7 +225,8 @@ register(route_tool(
 
 # ── items ─────────────────────────────────────────────────────────────────
 
-async def _upsert(ctx: ToolContext, plan_id: int, wanted: list[tuple[int, str, object]]) -> Preview:
+async def _upsert(ctx: ToolContext, plan_id: int, wanted: list[tuple[int, str, object]],
+                  expected: list[tuple[int, str, object]] = ()) -> Preview:
     plan = await _plan(ctx, plan_id)
     svc._require_draft(plan)
     sub_mode = await get_forecast_input_granularity(ctx.db, ctx.org_id) == FORECAST_GRANULARITY_SUBCATEGORY
@@ -234,6 +235,15 @@ async def _upsert(ctx: ToolContext, plan_id: int, wanted: list[tuple[int, str, o
             ctx.db, ctx.org_id, category_id, ForecastItemType(type_), subcategory_mode=sub_mode)
     last = {(c, t): a for c, t, a in wanted}  # a repeated key: the last amount wins, as in bulk_upsert
     have = {(i.category_id, i.type.value): i for i in await _items(ctx, plan)}
+    # Stale-write guard (TBD-881): an expected_amount the plan no longer
+    # matches refuses at preview like the route's own 409.
+    for c, t, exp in expected:
+        item = have.get((c, t))
+        if (item is not None) if exp is None else (item is None or item.planned_amount != exp):
+            raise ToolError(
+                "conflict",
+                f"plan item changed since the suggestion was shown: category {c} ({t})",
+            )
     currency = await _currency(ctx)
     changes: list[Change] = []
     new: list[Row] = []
@@ -261,7 +271,12 @@ async def _add_preview(ctx: ToolContext, args) -> Preview:
 
 
 async def _bulk_preview(ctx: ToolContext, args) -> Preview:
-    return await _upsert(ctx, args.plan_id, [(i.category_id, i.type, i.planned_amount) for i in args.items])
+    return await _upsert(
+        ctx, args.plan_id,
+        [(i.category_id, i.type, i.planned_amount) for i in args.items],
+        [(i.category_id, i.type, i.expected_amount)
+         for i in args.items if "expected_amount" in i.model_fields_set],
+    )
 
 
 async def _item(ctx: ToolContext, args) -> tuple[ForecastPlan, ForecastPlanItem]:
@@ -297,7 +312,7 @@ async def _delete_preview(ctx: ToolContext, args) -> Preview:
     )
 
 
-_ADD = "Manual items (added or set by the user) survive a refresh."
+_ADD = "Manual items survive a refresh."
 register(route_tool(
     name="forecast_plan_item_add", risk="sensitive",
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/{plan_id}/items",

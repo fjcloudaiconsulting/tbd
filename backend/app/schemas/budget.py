@@ -16,6 +16,12 @@ class BudgetUpdate(BaseModel):
     amount: Optional[Money] = Field(default=None, gt=0)
 
 
+class BudgetBulkCreate(BaseModel):
+    """Several budgets in one call, all or nothing (TBD-881)."""
+    period_start: Optional[datetime.date] = None
+    items: list[BudgetCreate] = Field(min_length=1, max_length=200)
+
+
 class BudgetRebalanceItem(BaseModel):
     budget_id: int
     expected_amount: Decimal = Field(ge=0, max_digits=12, decimal_places=2)

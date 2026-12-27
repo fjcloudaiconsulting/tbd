@@ -58,13 +58,18 @@ class ForecastPlanResponse(BaseModel):
 
 
 class BulkUpsertItem(BaseModel):
-    """Single row in a bulk public write.
-
-    ``source`` is server-controlled and pinned to MANUAL (PR #144 #2).
-    """
+    # ``source`` is server-controlled and pinned to MANUAL (PR #144 #2).
+    # ``expected_amount`` is the stale-write guard (TBD-881). Key presence
+    # is the signal (model_fields_set): absent = unconditional upsert as
+    # before; null = the item must not exist yet; a value = it must
+    # currently be exactly that amount. Any mismatch refuses the batch
+    # with a 409 and nothing is written.
     category_id: int
     type: Literal["income", "expense"]
     planned_amount: Money = Field(gt=0)
+    expected_amount: Optional[Money] = Field(
+        default=None, ge=0,
+        description="current amount; null = new item")
 
 
 class BulkUpsertRequest(BaseModel):

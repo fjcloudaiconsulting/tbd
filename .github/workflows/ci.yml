@@ -935,6 +935,23 @@ jobs:
             exit 1
           fi
 
+      # TBD-881. Two concurrent bulk saves of one plan must not both pass the
+      # expected_amount check, and a losing null-expected save must 409 rather
+      # than 500; both rest on the plan row's InnoDB lock. A skip is red, as
+      # above.
+      - name: Run the plan item save race fences against MySQL
+        working-directory: backend
+        env:
+          PLAN_SAVE_GUARD_MYSQL_URL: ${{ env.DATABASE_URL }}
+          PLAN_SAVE_GUARD_MYSQL_REQUIRED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/services/test_plan_item_save_race_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/plan-save-guard.log
+          if grep -q '^SKIPPED' /tmp/plan-save-guard.log; then
+            echo "a plan item save race fence did not run"
+            exit 1
+          fi
+
       # TBD-586 (R12, R16, R18). The platform reserve/settle race fences need a
       # real InnoDB: two connections, row locks, rowcount semantics. They live in
       # tests/services/test_platform_reserve_mysql.py and are not run anywhere

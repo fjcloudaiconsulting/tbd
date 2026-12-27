@@ -40,7 +40,7 @@ from app.services.billing_service import (
     resolve_period_for_read,
 )
 from app.services.date_utils import occurrences_in_window
-from app.services.exceptions import NotFoundError, ValidationError
+from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.recurring_filters import active_series_filter, remaining_occurrences
 from app.services.settings_service import (
     FORECAST_GRANULARITY_SUBCATEGORY,
@@ -1206,9 +1206,18 @@ async def bulk_upsert(
     *, today: datetime.date | None = None,
 ) -> ForecastPlanResponse:
     """Bulk add/update multiple plan items at once."""
+    # TBD-881: lock the plan row, then re-read it and its items under the
+    # lock — two concurrent saves can no longer both pass the
+    # ``expected_amount`` check. A missing id matches nothing here and
+    # _get_plan keeps today's 404.
+    await db.execute(
+        select(ForecastPlan.id)
+        .where(ForecastPlan.id == plan_id, ForecastPlan.org_id == org_id)
+        .with_for_update()
+    )
     plan = await _get_plan(db, org_id, plan_id)
+    await db.refresh(plan, ["status", "items"], with_for_update=True)
     _require_draft(plan)
-    await db.refresh(plan, ["items"])
 
     granularity = await get_forecast_input_granularity(db, org_id)
     sub_mode = granularity == FORECAST_GRANULARITY_SUBCATEGORY
@@ -1250,9 +1259,45 @@ async def bulk_upsert(
                 f"{item_data.category_id}"
             )
 
+    # Lock the existing item rows BY PRIMARY KEY with a locking read and
+    # compare against them, not ``plan.items``: under REPEATABLE READ the
+    # relationship can still serve the pre-transaction snapshot. A range
+    # lock on plan_id would also lock the gap an empty neighbouring plan
+    # inserts into (deadlock), so lock by primary key only.
+    items = (await db.scalars(
+        select(ForecastPlanItem)
+        .where(ForecastPlanItem.id.in_([i.id for i in plan.items]))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all() if plan.items else []
     existing_map = {
-        (i.category_id, i.type.value): i for i in plan.items
+        (i.category_id, i.type.value): i for i in items
     }
+
+    # Stale-write guard (TBD-881). Every row carrying an explicit
+    # ``expected_amount`` is compared against ``existing_map`` — the
+    # plan's items as loaded BEFORE any write, so duplicate keys in the
+    # request still compare against the pre-request state. null means
+    # "must not exist yet"; a value means "must currently be this
+    # amount". Any mismatch refuses the whole batch before any write.
+    stale: list[tuple[int, str]] = []
+    for item_data in body.items:
+        if "expected_amount" not in item_data.model_fields_set:
+            continue
+        key = (item_data.category_id, item_data.type)
+        current = existing_map.get(key)
+        expected = item_data.expected_amount
+        if expected is None:
+            if current is not None:
+                stale.append(key)
+        elif current is None or current.planned_amount != expected:
+            stale.append(key)
+    if stale:
+        raise ConflictError(
+            "Plan items changed since the suggestion was shown: "
+            + ", ".join(f"category {cid} ({t})" for cid, t in stale),
+            code="forecast_item_changed",
+        )
 
     # Public bulk writes are always MANUAL (PR #144 #2). See upsert_item.
     for item_data in body.items:
@@ -1272,7 +1317,17 @@ async def bulk_upsert(
             db.add(new_item)
             existing_map[key] = new_item  # track to handle duplicates in same request
 
-    await db.commit()
+    # A single-item add doesn't take the plan lock: a concurrent insert of
+    # the same (category, type) hits the unique item key here. Same 409 as
+    # the stale-write check itself.
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError(
+            "Plan items changed since the suggestion was shown",
+            code="forecast_item_changed",
+        )
     await db.refresh(plan, ["billing_period", "items"])
     return await _build_response(db, org_id, plan, today=today)
 

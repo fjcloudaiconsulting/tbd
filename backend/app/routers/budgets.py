@@ -7,6 +7,7 @@ from app.database import get_db
 from app.deps import get_current_user
 from app.models.user import User
 from app.schemas.budget import (
+    BudgetBulkCreate,
     BudgetCreate,
     BudgetRebalanceRequest,
     BudgetResponse,
@@ -144,3 +145,17 @@ async def delete_budget(
     db: AsyncSession = Depends(get_db),
 ):
     await svc.delete_budget(db, current_user.org_id, budget_id)
+
+
+# ── TBD-881 ───────────────────────────────────────────────────────────────
+# One POST creates several budgets, all or nothing: an org member makes one
+# bulk call (or one confirmation through the agent) instead of N single
+# creates. Same gating as the other writes via the router-level product
+# area and get_current_user.
+@router.post("/bulk", response_model=list[BudgetResponse], status_code=201)
+async def create_budgets_bulk(
+    body: BudgetBulkCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await svc.create_budgets_bulk(db, current_user.org_id, body)
