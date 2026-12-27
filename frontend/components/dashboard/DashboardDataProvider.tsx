@@ -791,11 +791,11 @@ export function DashboardDataProvider({
   }, [realPeriodStart, budgetsDisabled]);
 
   // ── loadAux ─────────────────────────────────────────────────────────────────
-  // The non-SWR settings refs. Accounts + billing periods moved to the shared
-  // SWR hooks above (SWR Phase 2); categories were already dropped (FIX 7);
-  // budgets are loaded per-period in loadBudgets (Phase 2b). What remains is
-  // the current-period fallback + billing cycle day, both dashboard-specific
-  // settings lookups.
+  // The non-SWR settings refs. Accounts + billing periods come from the shared
+  // SWR hooks above (SWR Phase 2), and categories come from the shared
+  // useCategories hook (TBD-326, for the filter badge); budgets are loaded
+  // per-period in loadBudgets (Phase 2b). What remains is the current-period
+  // fallback + billing cycle day, both dashboard-specific settings lookups.
   const loadAux = useCallback(async () => {
     const [per, bc] = await Promise.all([
       apiFetch<BillingPeriod>("/api/v1/settings/billing-period"),
@@ -1344,9 +1344,10 @@ export function DashboardDataProvider({
     [dashSortField, dashSortDir, setDashSort],
   );
 
-  // canAdd gates the empty-state copy. LegacyDashboard also required categories,
-  // but the provider intentionally dropped the categories fetch (FIX 7); active
-  // accounts is a sufficient proxy for the "setup incomplete" vs "no data" copy.
+  // canAdd gates the empty-state copy. LegacyDashboard required both accounts
+  // and categories; active accounts alone is kept as a sufficient proxy for the
+  // "setup incomplete" vs "no data" copy. Categories are loaded here only for
+  // the filter badge label (TBD-326).
   const canAdd = activeAccounts.length > 0;
 
   // ── onToggleTransactionStatus (close reproduction of legacy ordering) ──────

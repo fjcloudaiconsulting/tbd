@@ -276,7 +276,7 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
     );
   }
 
-  it("shared name: the badge shows 'Name (Master)', and the filter still uses the category id", async () => {
+  it("shared name: the badge shows 'Name (Master)' for the selected namesake, and the filter still uses its id", async () => {
     vi.mocked(apiFetch).mockImplementation(
       makeHandler({
         plan: forecastPlan([
@@ -286,7 +286,9 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
       }) as never,
     );
 
-    mount(GROCERIES_HOUSEHOLD_ID);
+    // The SECOND namesake: Household's Groceries comes first in CATEGORIES,
+    // so resolving by name (or taking sameName[0]) would show "Household".
+    mount(GROCERIES_PERSONAL_ID);
 
     await waitFor(() =>
       expect(screen.getByTestId("forecast-count").textContent).toBe("2"),
@@ -298,11 +300,11 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("chart-filter-name").textContent).toBe(
-        "Groceries (Household)",
+        "Groceries (Personal)",
       ),
     );
     expect(
-      screen.getByText(/Filtering: Groceries \(Household\)/),
+      screen.getByText(/Filtering: Groceries \(Personal\)/),
     ).toBeInTheDocument();
 
     // The filter is still an id: the drilldown query carries it, exact match.
@@ -310,7 +312,7 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
       expect(
         listUrls().some(
           (u) =>
-            u.includes(`category_id=${GROCERIES_HOUSEHOLD_ID}`) &&
+            u.includes(`category_id=${GROCERIES_PERSONAL_ID}`) &&
             u.includes("category_match=exact"),
         ),
       ).toBe(true),
@@ -321,12 +323,12 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
     vi.mocked(apiFetch).mockImplementation(
       makeHandler({
         plan: forecastPlan([
-          planItem(1, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
+          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
         ]),
       }) as never,
     );
 
-    mount(GROCERIES_HOUSEHOLD_ID);
+    mount(GROCERIES_PERSONAL_ID);
 
     await waitFor(() =>
       expect(screen.getByTestId("forecast-count").textContent).toBe("1"),
@@ -337,7 +339,7 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("chart-filter-name").textContent).toBe(
-        "Groceries (Household)",
+        "Groceries (Personal)",
       ),
     );
   });
@@ -387,12 +389,15 @@ describe("TBD-326 — LegacyDashboard filter badge", () => {
     });
   }
 
-  it("shared name: the badge shows 'Name (Master)', and the filter still uses the category id", async () => {
+  it("shared name: the badge shows 'Name (Master)' for the selected namesake, and the filter still uses its id", async () => {
     vi.mocked(apiFetch).mockImplementation(
       makeHandler({
+        // The stub clicks bar index 0, so the Personal namesake goes first;
+        // Household's Groceries is first in CATEGORIES, so resolving by name
+        // (or taking sameName[0]) would show "Household".
         plan: forecastPlan([
-          planItem(1, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
-          planItem(2, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
+          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
+          planItem(2, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
         ]),
       }) as never,
     );
@@ -401,14 +406,14 @@ describe("TBD-326 — LegacyDashboard filter badge", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(/Filtering: Groceries \(Household\)/),
+        screen.getByText(/Filtering: Groceries \(Personal\)/),
       ).toBeInTheDocument(),
     );
     await waitFor(() =>
       expect(
         listUrls().some(
           (u) =>
-            u.includes(`category_id=${GROCERIES_HOUSEHOLD_ID}`) &&
+            u.includes(`category_id=${GROCERIES_PERSONAL_ID}`) &&
             u.includes("category_match=exact"),
         ),
       ).toBe(true),
