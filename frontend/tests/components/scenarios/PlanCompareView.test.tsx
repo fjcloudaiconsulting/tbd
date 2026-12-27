@@ -5,8 +5,10 @@
  * Checks:
  * - One row per plan, named in text (never colour alone).
  * - End of horizon and its difference from the last Actual point.
- * - Yearly consequence reads months[1] (the first FULL month) and
- *   names both under- and over-allocation.
+ * - The yearly consequence is the panel's ``yearAhead``: the total
+ *   under_over over the next 12 full months (months[0], the partial
+ *   current month, is left out), stated as a monthly and a yearly
+ *   figure in both directions plus months that still fall short.
  * - The over_funded note counts distinct goals.
  * - The chart has an accessible name; Open calls back with the plan id.
  */
@@ -40,6 +42,28 @@ const ACTUAL: [string, string][] = [
   ["2026-07-31", "4100.00"],
 ];
 
+type MonthRow = PlanProjectionResponse["months"][number];
+
+// months[0] is the partial current month and never counts; the rest
+// are full months. `underOvers` fills slice(1, 13).
+function makeMonths(underOvers: number[]): MonthRow[] {
+  const row = (day: string, underOver: number): MonthRow => ({
+    month: day,
+    free_pool_net: "0",
+    surplus_ex_plans: "0",
+    allocated: "0",
+    under_over: underOver.toFixed(2),
+    annualised: (underOver * 12).toFixed(2),
+  });
+  return [
+    row("2026-06-01", -999),
+    ...underOvers.map((v, i) => {
+      const d = new Date(Date.UTC(2026, 6 + i, 1));
+      return row(d.toISOString().slice(0, 10), v);
+    }),
+  ];
+}
+
 function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanProjectionResponse {
   return {
     currency: "EUR",
@@ -49,24 +73,7 @@ function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanPr
       ["2026-07-31", "4000.00"],
     ],
     goal_accounts: {},
-    months: [
-      {
-        month: "2026-06-01",
-        free_pool_net: "0",
-        surplus_ex_plans: "10.00",
-        allocated: "10.00",
-        under_over: "0.00",
-        annualised: "0.00",
-      },
-      {
-        month: "2026-07-01",
-        free_pool_net: "0",
-        surplus_ex_plans: "500.00",
-        allocated: "100.00",
-        under_over: "400.00",
-        annualised: "4800.00",
-      },
-    ],
+    months: makeMonths([400]),
     overlays: [],
     over_funded: [],
     lifetime: null,
@@ -98,36 +105,88 @@ describe("PlanCompareView", () => {
     expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
   });
 
-  it("reads the yearly consequence from months[1] and names unallocated", () => {
-    render(<PlanCompareView results={[makeResult(1)]} plans={PLANS} />);
+  it("states money left over as about-X a month and Y over the next year", () => {
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months: makeMonths([600, 600]) })]}
+        plans={PLANS}
+      />,
+    );
+    // total 1200 over 2 months -> 600 a month, 1200 over the year.
     expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "Leaves €4,800.00 a year unallocated",
+      "About €600.00 a month left over, €1,200.00 over the next year",
     );
   });
 
-  it("names over-allocation when under_over is negative", () => {
-    const months = makeProjection().months.map((m, i) =>
-      i === 1 ? { ...m, under_over: "-50.00", annualised: "-600.00" } : m,
+  it("states going over in words, not just colour", () => {
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months: makeMonths([-50, -50, -20]) })]}
+        plans={PLANS}
+      />,
     );
-    render(<PlanCompareView results={[makeResult(1, { months })]} plans={PLANS} />);
+    // total -120 over 3 months -> 40 a month, 120 over the year.
     expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "Over-allocated by €600.00 a year",
+      "Goes over by about €40.00 a month, €120.00 over the next year",
+    );
+    expect(
+      screen.queryByTestId("plan-compare-view-short-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("names a fully planned year when the total is zero", () => {
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months: makeMonths([0, 0, 0]) })]}
+        plans={PLANS}
+      />,
+    );
+    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
+      "Uses exactly what is free over the next year",
     );
   });
 
-  it("falls back to months[0] when it is the only month", () => {
-    const months = [makeProjection().months[0]];
-    render(<PlanCompareView results={[makeResult(1, { months })]} plans={PLANS} />);
-    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "unallocated",
+  it("names the months that still fall short in a year that ends ahead", () => {
+    // +500 then -100: the year ends ahead but one month is short.
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months: makeMonths([500, -100]) })]}
+        plans={PLANS}
+      />,
     );
+    expect(screen.getByTestId("plan-compare-view-short-1").textContent).toBe(
+      "One month still falls short, starting in Aug 2026",
+    );
+  });
+
+  it("names several short months together", () => {
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months: makeMonths([900, -100, -50]) })]}
+        plans={PLANS}
+      />,
+    );
+    expect(screen.getByTestId("plan-compare-view-short-1").textContent).toBe(
+      "2 months still fall short, starting in Aug 2026",
+    );
+  });
+
+  it("shows a dash when there are no full months to total", () => {
+    const months: MonthRow[] = [];
+    render(
+      <PlanCompareView
+        results={[makeResult(1, { months })]}
+        plans={PLANS}
+      />,
+    );
+    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toBe("—");
   });
 
   it("notes over-funded goals, counting each goal once", () => {
     const over_funded = [
-      { plan_id: 1, goal_id: 7, month: "2026-06-01", excess: "10.00" },
-      { plan_id: 1, goal_id: 7, month: "2026-07-01", excess: "10.00" },
-      { plan_id: 1, goal_id: 8, month: "2026-07-01", excess: "5.00" },
+      { plan_id: 1, goal_id: 7, month: "2026-06-30", excess: "10.00" },
+      { plan_id: 1, goal_id: 7, month: "2026-07-31", excess: "10.00" },
+      { plan_id: 1, goal_id: 8, month: "2026-07-31", excess: "5.00" },
     ];
     render(<PlanCompareView results={[makeResult(1, { over_funded })]} plans={PLANS} />);
     expect(screen.getByTestId("plan-compare-view-overfunded-1").textContent).toContain(

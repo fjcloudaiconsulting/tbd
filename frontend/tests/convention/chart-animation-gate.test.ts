@@ -368,6 +368,7 @@ const RECHARTS_MARK_COUNTS: Record<string, number> = {
   "components/reports/widgets/SparklineWidgetChart.tsx": 1,
   "components/scenarios/ComparisonView.tsx": 1,
   "components/scenarios/PlanCompareView.tsx": 2,
+  "components/scenarios/PlanProjection.tsx": 4,
   "components/scenarios/ProjectionChart.tsx": 2,
 };
 
