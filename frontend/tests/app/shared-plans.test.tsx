@@ -158,6 +158,10 @@ it("confirms real effects and keeps a refused start in draft", async () => {
   renderPage();
   await screen.findByText("Projected balance");
   click("Start plan");
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("Enabled goals can schedule real expenses or transfers.");
+  expect(dialog).toHaveTextContent("The plan gets a budget only if you set a monthly budget or it schedules expenses.");
+  expect(dialog).toHaveTextContent("You cannot return to a draft.");
   expect(writes()).toHaveLength(0);
   failure = new ApiResponseError(409, "Choose another account", "plan_account_taken");
   fireEvent.click(within(screen.getByRole("dialog")).getByText("Start plan"));

@@ -27,7 +27,7 @@ type Action = "Start" | "Finish" | "Delete" | "Remove goal";
 
 const messages = {
   Start:
-    "This creates or links a category and tag, sets up budgets and schedules real expenses or transfers for enabled goals. You cannot return to a draft.",
+    "Starting creates or links a category and tag. Enabled goals can schedule real expenses or transfers. The plan gets a budget only if you set a monthly budget or it schedules expenses. You cannot return to a draft.",
   Finish:
     "Future funding and later budgets will stop. This period’s budget and your history stay. The finished plan will be read-only.",
   Delete:
