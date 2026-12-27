@@ -11,9 +11,10 @@
  *   ``plan_draft_service.is_plan`` uses); legacy ``currency IS NULL``
  *   scenarios live at /plans/legacy/compare.
  * - Hard cap of 3 plans; Compare needs at least 2.
- * - A 404 from the projection endpoint means the Plans feature gate
- *   closed between page load and the request: show the same
- *   unavailable state as the gate, not an error banner.
+ * - A 404 from the projection endpoint has two authors: the Plans
+ *   feature gate closed since the page loaded, or a selected plan was
+ *   deleted meanwhile. Re-fetching the list tells them apart — the
+ *   gate makes it 404 too, a deleted plan just drops out of it.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -83,6 +84,9 @@ export default function ComparePlansPage() {
   }, [user, features, loadPlans]);
 
   function toggle(id: number) {
+    // A changed selection invalidates the chart below: it must never
+    // show plans that are no longer ticked.
+    setResults([]);
     setSelected((cur) => {
       if (cur.includes(id)) return cur.filter((x) => x !== id);
       if (cur.length >= MAX_COMPARE) return cur;
@@ -99,10 +103,25 @@ export default function ComparePlansPage() {
       );
       setResults(data);
     } catch (e) {
-      // The Plans gate can close between page load and this request;
-      // the endpoint then answers 404 for the org's plans.
+      // A 404 has two authors: the Plans gate closing since the page
+      // loaded, or a selected plan deleted meanwhile. Re-fetching the
+      // list tells them apart — a closed gate fails the same way.
       if (e instanceof ApiResponseError && e.status === 404) {
-        setGateClosed(true);
+        try {
+          const rows = await apiFetch<ScenarioRow[]>(plansPath);
+          const fresh = rows.filter((row) => row.currency !== null);
+          const ids = new Set(fresh.map((row) => row.id));
+          setPlans(fresh);
+          setSelected((cur) => cur.filter((id) => ids.has(id)));
+          setResults([]);
+          setErr("One of the selected plans no longer exists. Pick again.");
+        } catch (listErr) {
+          if (listErr instanceof ApiResponseError && listErr.status === 404) {
+            setGateClosed(true);
+          } else {
+            setErr(extractErrorMessage(listErr, "Compare failed"));
+          }
+        }
       } else {
         setErr(extractErrorMessage(e, "Compare failed"));
       }

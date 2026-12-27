@@ -36,8 +36,8 @@ vi.mock("recharts", () => ({
 }));
 
 const ACTUAL: [string, string][] = [
-  ["2026-06", "4000.00"],
-  ["2026-07", "4100.00"],
+  ["2026-06-30", "4000.00"],
+  ["2026-07-31", "4100.00"],
 ];
 
 function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanProjectionResponse {
@@ -45,13 +45,13 @@ function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanPr
     currency: "EUR",
     actual: ACTUAL,
     with_plans: [
-      ["2026-06", "3900.00"],
-      ["2026-07", "4000.00"],
+      ["2026-06-30", "3900.00"],
+      ["2026-07-31", "4000.00"],
     ],
     goal_accounts: {},
     months: [
       {
-        month: "2026-06",
+        month: "2026-06-01",
         free_pool_net: "0",
         surplus_ex_plans: "10.00",
         allocated: "10.00",
@@ -59,7 +59,7 @@ function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanPr
         annualised: "0.00",
       },
       {
-        month: "2026-07",
+        month: "2026-07-01",
         free_pool_net: "0",
         surplus_ex_plans: "500.00",
         allocated: "100.00",
@@ -125,9 +125,9 @@ describe("PlanCompareView", () => {
 
   it("notes over-funded goals, counting each goal once", () => {
     const over_funded = [
-      { plan_id: 1, goal_id: 7, month: "2026-06", excess: "10.00" },
-      { plan_id: 1, goal_id: 7, month: "2026-07", excess: "10.00" },
-      { plan_id: 1, goal_id: 8, month: "2026-07", excess: "5.00" },
+      { plan_id: 1, goal_id: 7, month: "2026-06-01", excess: "10.00" },
+      { plan_id: 1, goal_id: 7, month: "2026-07-01", excess: "10.00" },
+      { plan_id: 1, goal_id: 8, month: "2026-07-01", excess: "5.00" },
     ];
     render(<PlanCompareView results={[makeResult(1, { over_funded })]} plans={PLANS} />);
     expect(screen.getByTestId("plan-compare-view-overfunded-1").textContent).toContain(
