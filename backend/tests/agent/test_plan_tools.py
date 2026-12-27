@@ -19,6 +19,7 @@ from sqlalchemy import func, select, update
 from app.agent import registry
 from app.agent.registry import ToolRegistrationError, ToolSpec
 from app.config import settings as app_settings
+from app.models.account import Account
 from app.models.forecast_plan import ForecastPlan, ForecastPlanItem, PlanStatus
 from app.models import Organization
 from app.models.scenario import PlanGoal, PlanGoalKind, PlanGoalTier, Scenario, ScenarioStatus, ScenarioType
@@ -214,19 +215,33 @@ async def test_the_projection_tools_answer_with_the_routes_figures(factory, w):
 
 
 async def test_three_plans_with_goals_reach_the_chat_whole(factory, w):
-    """FENCE (TBD-875). Wrong implementation: a row per goal and month, which
-    pushes the third plan past the cap."""
+    """FENCE (TBD-875). Wrong implementation: a row per goal and month, or a
+    series per savings account, which pushes the third plan past the cap."""
     a = w["A"]
     plans = await _ids(factory, *[_draft(a, f"Plan {i}", funding_account_id=a["acct"]) for i in range(3)])
+    async with factory() as db:
+        type_id = (await db.get(Account, a["acct"])).account_type_id
+    pots = await _ids(factory, *[Account(
+        org_id=a["org"], name=f"Pot {i}", account_type_id=type_id, balance=Decimal("50.00"), currency="EUR",
+        is_default=False) for i in range(48)])
+    goal = dict(org_id=a["org"], tier=PlanGoalTier.WANT)
     await _ids(factory, *[PlanGoal(
-        org_id=a["org"], scenario_id=p, tier=PlanGoalTier.WANT, name=f"Goal {i}", kind=PlanGoalKind.MONTHLY_SPEND,
-        monthly_amount=Decimal("12.00")) for p in plans for i in range(3)])
+        **goal, scenario_id=p, name=f"Goal {i}", kind=PlanGoalKind.MONTHLY_SPEND, monthly_amount=Decimal("12.00"))
+        for p in plans for i in range(3)], *[PlanGoal(
+        **goal, scenario_id=plans[i % 3], name=f"Pot {i}", kind=PlanGoalKind.SAVINGS_TARGET, account_id=pot,
+        monthly_amount=Decimal("20.00"), target_amount=Decimal("5000.00"),
+        target_date=date.today() + relativedelta(months=30)) for i, pot in enumerate(pots)])
     got = await _invoke(factory, a["member"], "plans_compare", {"plan_id": plans})
     chat = json.loads(agent_chat._tool_message("c", got)["content"])
     assert [c["plan_id"] for c in chat] == plans
     for shown, whole in zip(chat, got, strict=True):
-        assert all(shown["projection"][k] == whole["projection"][k] for k in ("actual", "with_plans", "months"))
-        assert Decimal(shown["projection"]["months"][1]["allocated"]) == 36
+        assert shown == whole
+        assert not {"overlays", "over_funded", "goal_accounts"} & set(shown["projection"])  # per goal or account
+        assert Decimal(shown["projection"]["months"][1]["allocated"]) == 36 + 16 * 20
+        one = await _invoke(factory, a["member"], "plans_project", {"plan_id": [shown["plan_id"]]})
+        assert len(one["goal_accounts"]) == 16
+        assert [(day, Decimal(total)) for day, total in shown["projection"]["goal_accounts_total"]] == [
+            (points[0][0], sum(Decimal(b) for _, b in points)) for points in zip(*one["goal_accounts"].values())]
 
 
 @pytest.mark.parametrize("tool", ["plans_project", "plans_compare"])

@@ -198,11 +198,24 @@ class PlansCompareArgs(BaseModel):
     plan_id: list[int] = Field(min_length=1, max_length=3)  # as many as the Plans page compares
 
 
+def _compared(projection: dict) -> dict:
+    """``_condensed`` with nothing per goal or account, so the size does not
+    depend on how many goals a plan has and every plan fits the chat."""
+    out = _condensed(projection)
+    del out["over_funded"]
+    # Every account's series has the same days.
+    out["goal_accounts_total"] = [
+        [points[0][0], str(sum(Decimal(balance) for _, balance in points))]
+        for points in zip(*out.pop("goal_accounts").values(), strict=True)
+    ]
+    return out
+
+
 async def _plans_compare(ctx: ToolContext, args: PlansCompareArgs) -> list[dict]:
     with refusals():  # the handler past its rate-limit decorator: it writes nothing
         out = await R.compare_plan_projections.__wrapped__(
             request=None, plan_id=args.plan_id, current_user=ctx.user, db=ctx.db)
-    return [{"plan_id": c.plan_id, "projection": _condensed(c.projection.model_dump(mode="json"))} for c in out]
+    return [{"plan_id": c.plan_id, "projection": _compared(c.projection.model_dump(mode="json"))} for c in out]
 
 
 register(ToolSpec(
@@ -210,7 +223,8 @@ register(ToolSpec(
     mirrors_route=("GET", "/api/v1/scenarios/projection/compare"),
     description=(
         "Project 1 to 3 plans over 24 months, each on its own (month-end balances). Compare a plan with "
-        "its own actual: each leaves out that plan's goal accounts."
+        "its own actual: both leave out that plan's goal accounts, which goal_accounts_total adds up. "
+        "Per account or goal: plans_project."
     ),
     run=_plans_compare, route_limit=R.compare_plan_projections,
 ))
