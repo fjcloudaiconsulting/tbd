@@ -240,6 +240,9 @@ describe("/plans/compare page", () => {
       await comparePromise;
     });
     expect(screen.queryByTestId("compare-results")).toBeNull();
+    // Ticking it again must leave Compare usable without a reload.
+    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    expect(screen.getByTestId("compare-run")).toBeEnabled();
   });
 
   it("shows the empty state linking to /plans when fewer than two plans exist", async () => {

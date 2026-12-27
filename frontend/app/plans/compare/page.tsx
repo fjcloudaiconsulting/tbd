@@ -92,6 +92,7 @@ export default function ComparePlansPage() {
     // compare request still in flight.
     seq.current++;
     setResults([]);
+    setBusy(false); // the dropped request's finally no longer clears it
     setSelected((cur) => {
       if (cur.includes(id)) return cur.filter((x) => x !== id);
       if (cur.length >= MAX_COMPARE) return cur;
