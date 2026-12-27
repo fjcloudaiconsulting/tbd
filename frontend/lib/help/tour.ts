@@ -132,7 +132,7 @@ export const STEP_COPY: Record<string, TourStepCopy> = {
   },
   "plans.title": {
     title: "Plans",
-    body: "Plans is the sandbox for big one off decisions. House move, career change, sabbatical. Nothing here touches your real transactions.",
+    body: "Plans is where you model big one off decisions. House move, career change, sabbatical. Previews and private simulations do not touch your real transactions or budgets. Starting a shared plan can add budgets and schedule recurring transactions.",
   },
 };
 
