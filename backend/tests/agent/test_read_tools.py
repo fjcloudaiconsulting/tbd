@@ -171,6 +171,8 @@ async def _org(
 async def _call(factory, user, name, args=None):
     async with factory() as db:
         u = await db.get(User, user.id)
+        if args is None and name in ("plan_goals_list", "plans_progress"):
+            args = {"scenario_id": await db.scalar(select(Scenario.id).where(Scenario.org_id == u.org_id))}
         if args is None and name == "transactions_get":  # the org's own row
             args = {"transaction_id": await db.scalar(
                 select(Transaction.id).where(Transaction.org_id == u.org_id).order_by(Transaction.id)
