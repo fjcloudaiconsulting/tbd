@@ -80,7 +80,7 @@ export default function BudgetsPage() {
   // exactly zero. "Use suggestions" (gated by canSuggest below) is a preset
   // for it, not a separate flow.
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
-  // Next-period AI draft (projection-only; applies by CREATING budgets).
+  // Suggested budgets (calculated, AI on request; applies by CREATING budgets).
   const [draftOpen, setDraftOpen] = useState(false);
 
   const ai = useAiStatus();
@@ -334,6 +334,16 @@ export default function BudgetsPage() {
               From Forecast
             </button>
           )}
+          {/* An empty next period offers this in its own seed panel. */}
+          {isEditable && availableCategories.length > 0 && !(isNextPeriod && budgets.length === 0) && (
+            <button
+              onClick={() => setDraftOpen(true)}
+              className={`${btnSecondary} min-h-[44px] sm:min-h-0`}
+              data-testid="suggest-budgets-btn"
+            >
+              Suggest budgets
+            </button>
+          )}
           {isEditable && budgets.length >= 2 && (
             <button
               onClick={() => setRebalanceOpen(true)}
@@ -564,7 +574,7 @@ export default function BudgetsPage() {
                         className={btnSecondary}
                         data-testid="ai-draft-btn"
                       >
-                        AI draft from trends
+                        Suggest budgets
                       </button>
                       <button onClick={() => setShowForm(true)} className={btnPrimary}>
                         Start blank
@@ -615,6 +625,8 @@ export default function BudgetsPage() {
       <BudgetDraftModal
         open={draftOpen}
         periodStart={periodStart}
+        aiAvailable={!!budgetAi?.entitled && !!budgetAi?.configured}
+        aiNotSetUp={!!budgetAi?.entitled && !budgetAi.configured}
         onApplied={() => {
           void loadBudgets();
         }}

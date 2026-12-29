@@ -80,7 +80,9 @@ it("offers the four seed actions in an empty next period", async () => {
   );
   expect(screen.getByRole("button", { name: /from forecast/i })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /copy this period/i })).toBeInTheDocument();
-  expect(screen.getByTestId("ai-draft-btn")).toBeInTheDocument();
+  expect(screen.getByTestId("ai-draft-btn")).toHaveTextContent("Suggest budgets");
+  // Offered once: the toolbar copy is for a period that has budgets.
+  expect(screen.queryByTestId("suggest-budgets-btn")).toBeNull();
   expect(screen.getByRole("button", { name: /start blank/i })).toBeInTheDocument();
   // A future period is editable, so it is NOT flagged read-only.
   expect(screen.queryByText(/closed \(read-only\)/i)).toBeNull();
@@ -233,6 +235,7 @@ describe("budgets D1 — `open` shadows `upcoming` (TBD-242)", () => {
       screen.queryByRole("button", { name: /copy this period/i }),
     ).toBeNull();
     expect(screen.queryByTestId("ai-draft-btn")).toBeNull();
+    expect(screen.getByTestId("suggest-budgets-btn")).toBeInTheDocument();
 
     // Positive half — the row is still fully editable, so this is not an
     // "absent because nothing rendered" pass. `isEditable` is unchanged by
