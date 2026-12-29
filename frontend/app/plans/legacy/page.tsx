@@ -30,7 +30,7 @@ import { CustomParamsEditor } from "@/components/scenarios/CustomParamsEditor";
 import { ProjectionChart } from "@/components/scenarios/ProjectionChart";
 import { RetirementParamsEditor } from "@/components/scenarios/RetirementParamsEditor";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
-import { formatMoney, maskMoneyText } from "@/lib/format";
+import { formatMoney, maskMoneyText, todayISO } from "@/lib/format";
 import { useBalancesHidden, useOrgCurrency } from "@/lib/hooks/use-org-currency";
 import {
   btnPrimary,
@@ -1257,7 +1257,7 @@ function NewPlanModal({
       if (type === "trip") {
         Object.assign(baseParams, {
           destination,
-          start_date: new Date().toISOString().slice(0, 10),
+          start_date: todayISO(),
           duration_days: 7,
           currency: orgCurrency ?? accounts[0]?.currency ?? "EUR",
           transport_cost: "0",
@@ -1270,7 +1270,7 @@ function NewPlanModal({
         Object.assign(baseParams, {
           subtype: "car",
           label: name,
-          target_date: new Date().toISOString().slice(0, 10),
+          target_date: todayISO(),
           currency: orgCurrency ?? accounts[0]?.currency ?? "EUR",
           total_price: "0",
           down_payment: "0",
@@ -1279,7 +1279,7 @@ function NewPlanModal({
         });
       } else if (type === "retirement") {
         Object.assign(baseParams, {
-          target_retirement_date: new Date().toISOString().slice(0, 10),
+          target_retirement_date: todayISO(),
           currency: orgCurrency ?? accounts[0]?.currency ?? "EUR",
           monthly_contribution: "500.00",
           contribution_account_id: firstAccount,

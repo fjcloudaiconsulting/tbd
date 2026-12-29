@@ -13,7 +13,7 @@ import { apiFetch, extractErrorMessage, ApiResponseError } from "@/lib/api";
 import { isAdmin } from "@/lib/auth";
 import { fetchAll } from "@/lib/pagination";
 import { scrollBehavior } from "@/lib/reduced-motion";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, todayISO } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import {
   useTableState,
@@ -191,7 +191,7 @@ export default function AccountsPage() {
   // input defaults to today so most users skip the picker; the contract
   // (§4.4) backfills 0 for existing accounts, so the create form is the
   // first chance to state a real starting amount.
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayISO();
   const [acctOpeningBalance, setAcctOpeningBalance] = useState("0.00");
   const [acctOpeningBalanceDate, setAcctOpeningBalanceDate] = useState(todayIso);
   // Payment Source Foundation — "Paid from" pointer on the create form.

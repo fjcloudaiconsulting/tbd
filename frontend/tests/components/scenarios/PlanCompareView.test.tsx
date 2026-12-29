@@ -67,6 +67,7 @@ function makeMonths(underOvers: number[]): MonthRow[] {
     row("2026-06-01", -999),
     ...underOvers.map((v, i) => {
       const d = new Date(Date.UTC(2026, 6 + i, 1));
+      // UTC fixture (TBD-314): the projection series is keyed by UTC dates.
       return row(d.toISOString().slice(0, 10), v);
     }),
   ];
@@ -173,6 +174,7 @@ describe("PlanCompareView", () => {
     const daily = (n: number, base: number): [string, string][] =>
       Array.from({ length: n }, (_, i) => {
         const d = new Date(Date.UTC(2026, 5, 15 + i));
+        // UTC fixture (TBD-314): the projection series is keyed by UTC dates.
         return [d.toISOString().slice(0, 10), String(base + i)];
       });
     const rows = compareRows([

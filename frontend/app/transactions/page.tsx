@@ -1012,7 +1012,8 @@ function TransactionsPageContent() {
     // surprising them with "today" when they tick the box.
     const d = new Date();
     d.setDate(d.getDate() + 30);
-    return d.toISOString().slice(0, 10);
+    // Local calendar day, like every other date on this page (TBD-314).
+    return formatLocalDate(d);
   }
 
   async function startEdit(tx: Transaction) {
