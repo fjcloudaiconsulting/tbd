@@ -47,6 +47,13 @@ def bind(**fields: Any) -> None:
     CONTEXT.set({**CONTEXT.get({}), **fields})
 
 
+def safe_extra(fields: dict[str, Any]) -> dict[str, Any]:
+    """A dict whose keys are not literals, made safe to splat into extra=: logging raises KeyError
+    on a key that is a LogRecord attribute (name, args, msg), which would skip the code after the
+    log call. Those keys are dropped from the line."""
+    return {k: v for k, v in fields.items() if k not in STANDARD and k not in RESERVED}
+
+
 def _add_context(record: logging.LogRecord) -> bool:
     context = CONTEXT.get({})
     span_context = trace.get_current_span().get_span_context()
@@ -218,12 +225,14 @@ def _excepthook(kind: type[BaseException], error: BaseException, tb: TracebackTy
         sys.__excepthook__(kind, error, tb)  # a deliberate interrupt, not a crash
         return
     try:
-        extra = {"invalid_env": names} if (names := _invalid_env(error)) else {}
+        names = _invalid_env(error) or None  # the formatter leaves a None field out
     except Exception:
         # Never let building extras fall through to Python's own excepthook, which prints the
         # message (and, for a ValidationError, the rejected input).
-        extra = {}
-    uncaught_logger.critical("uncaught error", exc_info=(kind, error, tb), extra=extra)
+        names = None
+    uncaught_logger.critical(
+        "uncaught error", exc_info=(kind, error, tb), extra={"invalid_env": names}
+    )
 
 
 def _thread_excepthook(args: threading.ExceptHookArgs) -> None:

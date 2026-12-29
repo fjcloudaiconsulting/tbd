@@ -49,7 +49,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app import state_db
+from app import logs, state_db
 from app.agent import registry
 from app.agent.registry import ToolError
 from app.config import settings
@@ -357,7 +357,7 @@ async def stream_turn(
         """One INFO event per DISPATCHED round, ids and counts only (never content)."""
         nonlocal rd
         if rd is not None:
-            logger.info("agent.turn.round", extra={**rd, "stop": stop})
+            logger.info("agent.turn.round", extra={**logs.safe_extra(rd), "stop": stop})
             rd = None
     db: AsyncSession | None = None
     pending: asyncio.Task | None = None

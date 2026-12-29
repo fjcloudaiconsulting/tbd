@@ -212,14 +212,16 @@ backend/app/
 One library, stdlib `logging`, rendered as JSON lines on stdout by `app/logs.py`. A module logs with
 `logger = logging.getLogger(__name__)` and `logger.info("event.name", extra={"org_id": org.id})`: the
 event name is the message, fields go in `extra` (never a keyword, never a key that is a `LogRecord`
-attribute such as `name` or `message`), nothing is awaited. `logs.bind(user_id=...)` adds a field to every
-later line of the request; `RequestContextMiddleware` starts each request with a fresh context and writes
-the one access line (method, route template, status, duration, never the path, query or client address).
+attribute such as `name` or `message`), nothing is awaited. `extra` is a dict literal; a dict built elsewhere
+goes in as `**logs.safe_extra(detail)`, which drops the keys that would make the call raise.
+`logs.bind(user_id=...)` adds a field to every later line of the request; `RequestContextMiddleware`
+starts each request with a fresh context and writes the one access line (method, route template, status,
+duration, never the path, query or client address).
 
 Log an exception's class, never its message: `logger.exception("x")` / `exc_info=True` (class and frames) or
 `extra={"error": tracing.error_summary(exc)}`. A message can quote an email or a row value.
 `tests/test_log_calls.py` fails the build on `str(exc)`, `repr(exc)` or an f-string of a caught error in a
-log call.
+log call, and on an `extra` splat without the helper.
 
 ### Frontend layout
 

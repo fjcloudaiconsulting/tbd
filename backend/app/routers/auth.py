@@ -1092,7 +1092,7 @@ def _log_refresh_rejected(
     }
     if extra:
         detail.update(extra)
-    _LOGGER.info("auth.refresh.rejected", extra={**detail})
+    _LOGGER.info("auth.refresh.rejected", extra={**logs.safe_extra(detail)})
 
 
 def _log_google_callback_phase(
@@ -1126,7 +1126,7 @@ def _log_google_callback_phase(
     detail: dict = {"phase": phase, "duration_ms": round(duration_ms, 1)}
     if extra:
         detail.update(extra)
-    _LOGGER.info("auth.google.callback.phase", extra={**detail})
+    _LOGGER.info("auth.google.callback.phase", extra={**logs.safe_extra(detail)})
 
 
 SESSION_EXPIRED_DETAIL = "Session expired — please sign in again"
@@ -3337,7 +3337,8 @@ def _log_unverified_callback(
         extra={
             "reason": reason,
             "state_ok": state_ok,
-            "path": request.url.path,
+            # The template, never the concrete path.
+            "route": getattr(request.scope.get("route"), "path", None),
         },
     )
 
@@ -4730,7 +4731,7 @@ async def google_callback(
                     extra={
                         "flow": "login",
                         "phase": "token",
-                        **body_detail,
+                        **logs.safe_extra(body_detail),
                     },
                 )
                 await _record_google_callback_failure(
@@ -5477,7 +5478,7 @@ async def sso_stepup_callback(
                     extra={
                         "flow": "stepup",
                         "phase": "token",
-                        **body_detail,
+                        **logs.safe_extra(body_detail),
                     },
                 )
                 return await _stepup_failure(

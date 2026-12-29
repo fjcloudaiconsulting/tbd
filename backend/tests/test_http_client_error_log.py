@@ -184,8 +184,8 @@ async def test_every_4xx_path_logs_exactly_once(probe, log_lines, name, status, 
     assert (e["status"], e["route"], e["method"]) == (status, f"/__t617/{name}/{{item}}", "GET")
     assert {k: e[k] for k in extra} == extra and ("code" in e) == ("code" in extra)
     assert SENT not in logs.text()
-    # slowapi's own "exceeded at endpoint" line carries the concrete path (pre-existing, not ours)
-    assert name == "rate" or f"/__t617/{name}/abc" not in logs.text()
+    # Includes "rate": slowapi's own line has the concrete path and the client IP, logs.py drops it.
+    assert f"/__t617/{name}/abc" not in logs.text()
 
 
 async def test_service_exception_responses_are_unchanged(probe):

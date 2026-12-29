@@ -1,7 +1,7 @@
 """Source fences for the one-logging-library rule (INFRA-105 step 3): F14, F15, F16.
 
 AST, not grep, where a call shape matters: a grep is satisfied by a comment. A "logger call" is any
-``.debug/.info/.warning/.error/.exception/.critical`` (or ``a*``) call on a receiver bound to a
+``.debug/.info/.warning/.error/.exception/.critical/.log`` (or ``a*``) call on a receiver bound to a
 logger: a name assigned from ``getLogger(...)``/``get_logger(...)`` anywhere in the file, a
 parameter annotated ``...Logger``, or an inline ``getLogger(...)``.
 """
@@ -24,7 +24,7 @@ SOURCES = sorted(
 RUNTIME = [p for p in SOURCES if "tests" not in p.relative_to(BACKEND).parts]
 
 LEVELS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal"}
-LOGGER_CALLS = LEVELS | {"a" + name for name in LEVELS}
+LOGGER_CALLS = LEVELS | {"a" + name for name in LEVELS} | {"log"}
 ALLOWED_KWARGS = {"exc_info", "extra", "stack_info", "stacklevel"}
 # The only attributes of a caught error that may reach a log line (each is a short identifier or
 # number, never free text from the failing party).
@@ -74,6 +74,13 @@ def _extra_dict(call: ast.Call) -> ast.Dict | None:
     return None
 
 
+def _is_safe_extra(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    return (func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")) == "safe_extra"
+
+
 def call_problems(source: str) -> tuple[int, list[str]]:
     """F15: logger call count and shape violations."""
     tree = ast.parse(source)
@@ -89,11 +96,16 @@ def call_problems(source: str) -> tuple[int, list[str]]:
         for kw in call.keywords:
             if kw.arg not in ALLOWED_KWARGS:
                 problems.append(f"{where}: keyword {kw.arg!r} (use extra={{...}})")
+            # extra=some_dict hides its keys from this fence (and may be built from a splat).
+            if kw.arg == "extra" and not isinstance(kw.value, ast.Dict):
+                problems.append(f"{where}: extra is not a dict literal")
         if (extra := _extra_dict(call)) is not None:
-            for key in extra.keys:
+            for key, value in zip(extra.keys, extra.values, strict=True):
                 if key is None:
-                    continue  # a **splat: not checkable statically
-                if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                    # A **splat's keys are not checkable here, so the helper checks them at runtime.
+                    if not _is_safe_extra(value):
+                        problems.append(f"{where}: **splat without logs.safe_extra(...)")
+                elif not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                     problems.append(f"{where}: non-literal extra key")
                 elif key.value in logs.STANDARD | logs.RESERVED:
                     problems.append(f"{where}: extra key {key.value!r} is a LogRecord field")
@@ -218,6 +230,11 @@ def test_f15_every_logger_call_has_a_runtime_safe_shape():
         ("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={'msg': 1})\n", "'msg'"),
         ("import logging\nlogging.getLogger('x').error('m', message='y')\n", "keyword 'message'"),
         ("import logging\ndef f(log: 'logging.Logger'):\n    log.info('m', k=1)\n", "keyword 'k'"),
+        ("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={'a': 1, **d})\n", "**splat"),
+        ("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra={**f(d)})\n", "**splat"),
+        ("import logging\nlog = logging.getLogger('x')\nlog.log(20, 'm', extra={**d})\n", "**splat"),
+        ("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra=d)\n", "not a dict literal"),
+        ("import logging\nlog = logging.getLogger('x')\nlog.info('m', extra=dict(**d))\n", "not a dict literal"),
     ],
 )
 def test_f15_the_scanner_catches_each_wrong_shape(source, fragment):
@@ -228,7 +245,7 @@ def test_f15_the_scanner_catches_each_wrong_shape(source, fragment):
 def test_f15_the_scanner_passes_the_right_shape():
     source = (
         "import logging\nlog = logging.getLogger('x')\n"
-        "log.info('m', extra={'org_id': 1, **d}, exc_info=True)\n"
+        "log.info('m', extra={'org_id': 1, **logs.safe_extra(d)}, exc_info=True)\n"
     )
     assert call_problems(source) == (1, [])
 

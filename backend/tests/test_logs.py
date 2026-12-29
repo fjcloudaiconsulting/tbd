@@ -68,6 +68,19 @@ def test_f2_extra_and_context_never_overwrite_the_head(log_lines):
     assert line["ts"] != "z"
 
 
+# A dynamic dict splatted into extra= never raises, whatever its keys; the other keys are kept.
+def test_safe_extra_drops_every_key_a_log_call_would_refuse(log_lines):
+    refused = {*vars(logging.makeLogRecord({})), "message", "asctime"}  # what makeRecord refuses
+    hostile = dict.fromkeys(refused | {"ts", "level", "logger", "context"}, "zq-dropped")
+
+    log.info("m", extra={"kept": 1, **logs.safe_extra({**hostile, "org_id": 7})})
+
+    (line,) = log_lines()
+    assert line == {"ts": line["ts"], "level": "INFO", "logger": log.name, "msg": "m",
+                    "kept": 1, "org_id": 7}
+    assert "zq-dropped" not in str(line)
+
+
 # F3: trace_id/span_id come from the current span, and only while it is current.
 def test_f3_ids_come_from_the_current_span_only(log_lines):
     with tracing.span("t", SpanKind.INTERNAL, {}) as current:

@@ -37,6 +37,7 @@ import logging
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app import logs
 from app.models.scenario import Scenario
 from app.services import audit_service, feature_service
 from app.services.ai_dispatch import (
@@ -323,7 +324,7 @@ async def run_ai_simulation(
                 extra={
                     "org_id": org_id,
                     "scenario_id": scenario.id,
-                    **validation_errors,
+                    **logs.safe_extra(validation_errors),
                 },
             )
             fallback_reason = "schema_invalid"

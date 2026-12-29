@@ -882,7 +882,7 @@ async def set_limit_override(
         extra={
             "target_org_id": org_id,
             "actor_user_id": actor_id,
-            **detail,
+            **logs.safe_extra(detail),
         },
     )
     await audit_service.record_audit_event(
@@ -946,7 +946,7 @@ async def revoke_limit_override(
         extra={
             "target_org_id": org_id,
             "actor_user_id": actor_id,
-            **detail,
+            **logs.safe_extra(detail),
         },
     )
     await audit_service.record_audit_event(

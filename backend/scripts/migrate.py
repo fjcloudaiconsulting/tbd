@@ -170,7 +170,7 @@ def _get_current_revision_with_retry(
                     "retryable": retryable,
                     "error_type": type(exc).__name__,
                     "driver_errno": errno,
-                    **safe_url,
+                    **logs.safe_extra(safe_url),
                 },
             )
             if final:
@@ -254,14 +254,14 @@ def main() -> int:
                 "returncode": 1,
                 "reason": "multiple_heads",
                 "heads": heads,
-                **safe_url,
+                **logs.safe_extra(safe_url),
             },
         )
         return 1
 
     if not heads:
         # No revisions at all; alembic itself would no-op. Treat as no-op.
-        log.info("migrate.no_op", extra={"revision": None, **safe_url})
+        log.info("migrate.no_op", extra={"revision": None, **logs.safe_extra(safe_url)})
         return 0
 
     head = heads[0]
@@ -302,13 +302,13 @@ def main() -> int:
                 "error_type": type(exc).__name__,
                 # ⚠ The CODE only, never the message - see _driver_errno.
                 "driver_errno": errno,
-                **safe_url,
+                **logs.safe_extra(safe_url),
             },
         )
         return 1
 
     if current == head:
-        log.info("migrate.no_op", extra={"revision": head, **safe_url})
+        log.info("migrate.no_op", extra={"revision": head, **logs.safe_extra(safe_url)})
         return 0
 
     # Pending revisions = everything strictly newer than `current` up to
@@ -325,7 +325,7 @@ def main() -> int:
             "from_revision": current,
             "to_revision": head,
             "step_count": step_count,
-            **safe_url,
+            **logs.safe_extra(safe_url),
         },
     )
 

@@ -81,7 +81,7 @@ def main() -> int:
         logger.error("backfill_subscriptions.failed", extra={"error": tracing.error_summary(exc)})
         return 1
     print(json.dumps(summary, default=str))
-    logger.info("backfill_subscriptions.complete", extra={**summary})
+    logger.info("backfill_subscriptions.complete", extra={**logs.safe_extra(summary)})
     return 0
 
 
