@@ -127,16 +127,18 @@ async def _create_preview(ctx: ToolContext, args) -> Preview:
         raise ValidationError("Invalid category")
     if cat.parent_id is not None:
         raise ValidationError("Budgets can only be set for master categories, not subcategories")
-    taken = await ctx.db.scalar(select(Budget.id).where(
+    taken = await ctx.db.scalar(select(Budget).where(
         Budget.org_id == ctx.org_id, Budget.category_id == cat.id, Budget.period_start == period[0],
     ))
-    if taken:
+    if taken and not await budget_service.is_hidden(ctx.db, ctx.org_id, taken):
         raise ToolError("conflict", "this category already has a budget in that period")
     currency = await _currency(ctx)
     return Preview(
         summary=f"Create a budget of {args.amount:.2f}" + (f" {currency}" if currency else "")
         + f" for the period starting {period[0].isoformat()}",
-        changes=_budget_inserts([(cat.id, args.amount)], period, currency, 1),
+        # A started plan's empty budget, which the list hides, is set, not added.
+        changes=[Change("budgets", taken.id, "amount", f"{taken.amount:.2f}", f"{args.amount:.2f}", currency)]
+        if taken else _budget_inserts([(cat.id, args.amount)], period, currency, 1),
         context={"category_name": cat.name, "period_start": period[0].isoformat()},
     )
 

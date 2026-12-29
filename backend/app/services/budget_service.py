@@ -8,7 +8,7 @@ subcategories of that master within the period dates.
 import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,7 @@ from app.models.billing import BillingPeriod
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.forecast_plan import ForecastItemType, ForecastPlan
+from app.models.scenario import Scenario, ScenarioStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.budget import (
     BudgetBulkCreate,
@@ -175,14 +176,31 @@ async def list_budgets(
     # resolving it per row would be one extra query per budget.
     currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
 
+    plan_cat_ids = set((await db.scalars(select(Scenario.category_id).where(
+        Scenario.org_id == org_id, Scenario.status != ScenarioStatus.DRAFT,
+        Scenario.category_id.is_not(None),
+    ))).all())
+
     responses = []
     for b in budgets:
         spent = await _compute_spent(
             db, org_id, b.category_id, period.start_date, window_end, currency_scope
         )
+        # TBD-900: a started plan keeps a 0 Budget in a period with nothing due
+        # (the rollover needs the row). It says nothing until money is spent.
+        if not b.amount and not spent and b.category_id in plan_cat_ids:
+            continue
         responses.append(_to_response(b, spent))
 
     return responses
+
+
+async def is_hidden(
+    db: AsyncSession, org_id: int, budget: Budget, *, today: datetime.date | None = None,
+) -> bool:
+    """Whether ``list_budgets`` leaves this row out: a started plan's empty Budget."""
+    return not budget.amount and budget.id not in {
+        b.id for b in await list_budgets(db, org_id, budget.period_start, today=today)}
 
 
 async def create_budget(
@@ -208,28 +226,34 @@ async def create_budget(
 
     period = await resolve_period(db, org_id, period_start, today=today)
 
-    existing = await db.scalar(
-        select(Budget.id).where(
+    budget = await db.scalar(
+        select(Budget).where(
             Budget.org_id == org_id,
             Budget.category_id == body.category_id,
             Budget.period_start == period.start_date,
         )
     )
-    if existing:
-        raise ConflictError("Budget already exists for this category in the current period")
-
-    budget = Budget(
-        org_id=org_id,
-        category_id=body.category_id,
-        amount=body.amount,
-        period_start=period.start_date,
-        # RAW `end_date`, never the derived window (TBD-240 D5). This column
-        # means "what the period's end was", refreshed only by `close_period`;
-        # freezing a clock-dependent value into it would be a new lie in the
-        # same column that TBD-241 just made honest.
-        period_end=period.end_date,
-    )
-    db.add(budget)
+    if budget is None:
+        budget = Budget(
+            org_id=org_id,
+            category_id=body.category_id,
+            amount=body.amount,
+            period_start=period.start_date,
+            # RAW `end_date`, never the derived window (TBD-240 D5). This column
+            # means "what the period's end was", refreshed only by `close_period`;
+            # freezing a clock-dependent value into it would be a new lie in the
+            # same column that TBD-241 just made honest.
+            period_end=period.end_date,
+        )
+        db.add(budget)
+    else:
+        # Creating over a hidden row sets it. Guarded in the UPDATE: of two
+        # concurrent creates the first wins, whatever this session has loaded.
+        claimed = await is_hidden(db, org_id, budget, today=today) and (await db.execute(
+            update(Budget).where(Budget.id == budget.id, Budget.amount == 0).values(amount=body.amount)
+        )).rowcount
+        if not claimed:
+            raise ConflictError("Budget already exists for this category in the current period")
     await db.commit()
     await db.refresh(budget, ["category"])
 

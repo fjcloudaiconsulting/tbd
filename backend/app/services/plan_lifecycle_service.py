@@ -550,6 +550,21 @@ async def budget_plan(db: AsyncSession, plan: Scenario, current_start: datetime.
             for i, period in enumerate(periods)]
 
 
+async def monthly_caps(db: AsyncSession, org_id: int, period: BillingPeriod) -> dict[int, Decimal]:
+    """Master category -> the monthly cap (0: none) of each active plan whose
+    Budgets cover ``period``. The forecast adds it to the plan's own payments
+    and so plans what ``_amount`` budgets (TBD-900). Skips the plans the
+    rollover skips. Read-only."""
+    plans = (await db.scalars(select(Scenario).where(
+        Scenario.org_id == org_id, Scenario.status == _ACTIVE, Scenario.category_id.is_not(None))
+        .order_by(Scenario.id))).all()
+    plans = [p for p in plans if period.end_date is None or period.end_date >= p.started_at.date()]
+    if not plans or not await feature_gate.resolve_feature(feature_gate.Feature.PLANS, org_id, db):
+        return {}
+    return {p.category_id: p.monthly_budget or Decimal(0) for p in plans
+            if _has_budget(p, await _spend_goals(db, p)) and not await attention(db, p)}
+
+
 async def _ensure_budgets(db: AsyncSession, plan: Scenario, current_start: datetime.date,
                           *, recompute: bool = False) -> int:
     """The plan's Budget on its master category in the current period and

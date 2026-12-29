@@ -69,9 +69,9 @@ const SOURCE_LABELS: Record<string, string> = {
 const HELP_VARIANCE =
   "Actual minus planned, per category. Negative means you spent less than planned for an expense category (good); positive means you spent more (over budget). Income variance flips: positive is good, negative is short of plan.";
 const HELP_AUTO_POPULATE =
-  "Fill the empty plan from your recurring bills, your recent months of activity, and what's already booked this period. Use this when you first build the plan.";
+  "Fill the empty plan from your recurring bills, your recent months of activity, and what's already booked this period. A plan from the Plans page counts once you start it; its savings transfers are not expenses, so they are left out. Use this when you first build the plan.";
 const HELP_REFRESH =
-  "Re-run the auto-fill against today's templates and history. Drops Recurring and Auto rows, keeps anything you typed by hand. Drafts only.";
+  "Re-run the auto-fill against today's templates and history. Drops Recurring and Auto rows, keeps anything you typed by hand. Use it after starting a plan on the Plans page to add its costs. Drafts only.";
 const HELP_EDIT_PLAN =
   "Plans go through Draft (editable) and Finalized (read-only, actuals tracked live). Edit Plan reverts the finalized plan to draft so you can change numbers or refresh.";
 const DOCS_HINT = " See /docs#forecasts for more.";
@@ -1280,7 +1280,8 @@ export default function ForecastPlansClient({
               <p className="text-sm text-text-muted">
                 No plan items yet. Click{" "}
                 <strong>&quot;Auto-populate&quot;</strong> to import from
-                recurring templates and historical averages, or{" "}
+                recurring templates, historical averages and started plans
+                (a draft from the Plans page is not included), or{" "}
                 <strong>&quot;+ Add Item&quot;</strong> to add manually.
               </p>
             </div>

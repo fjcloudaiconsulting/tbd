@@ -33,7 +33,7 @@ from app.schemas.forecast_plan import (
     ForecastPlanItemUpdate,
     ForecastPlanResponse,
 )
-from app.services import currency_service, feature_service, spending_service
+from app.services import currency_service, feature_service, plan_lifecycle_service, spending_service
 from app.services.billing_service import (
     period_spend_window_end,
     planning_period_end,
@@ -1072,6 +1072,18 @@ async def plan_populate(
         db, org_id, p_start, p_end, group_key=group_key,
         currency_scope=currency_scope, today=today or datetime.date.today(),
     )
+
+    # TBD-900: a started plan's category is planned as its Budget is: the plan's
+    # payments (R) plus its monthly cap. Averages and own rows are spending the
+    # plan already covers, so they add nothing.
+    zero = Decimal("0")
+    for master_id, cap in (await plan_lifecycle_service.monthly_caps(db, org_id, period)).items():
+        for key, src in list(sources.items()):
+            if key[1] == "expense" and cat_to_master.get(key[0]) == master_id:
+                sources[key] = GroupSources(recurring=src.recurring, own_rows=zero, history=zero)
+        key = (master_id, "expense")
+        paid = sources[key].recurring if key in sources else zero
+        sources[key] = GroupSources(recurring=paid + cap, own_rows=zero, history=zero)
 
     # ── One item per group ──
     # Insertion order only keeps the run deterministic; the guards below do
