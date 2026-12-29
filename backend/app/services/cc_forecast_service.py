@@ -34,6 +34,10 @@ statement's.
 those that only undo a charge made after the close (``_refunded``). They
 lower what is owed and are no payment: a refund does not stand in for a fixed
 instalment.
+
+Recurring rows not generated yet: in the first period their charges wait for
+the next cycle, and their income counts only past the charges it offsets
+(``projected`` in :func:`synthesize_account_cc_cycles`).
 """
 from __future__ import annotations
 
@@ -219,17 +223,27 @@ def synthesize_account_cc_cycles(
     across the horizon's cycles.
 
     ``projected`` is (date, signed) rows that do not exist yet (un-generated
-    recurring occurrences). Income joins the ledger for every cycle; charges
-    only for a cycle whose payment is due after ``first_period_end``.
+    recurring occurrences). A cycle due after ``first_period_end`` bills them
+    like real rows. In an earlier one the charges wait for the next cycle, so
+    income lowers the payment only by what it leaves after the charges it
+    offsets: the cycle bills the lower of the two readings, with the charges
+    waiting and with every row generated.
 
     ``today`` tells which cycles are overdue (due before it); without it none
     is, and every window ends at its payment date.
     """
-    ledger = list(ledger) + [(eff, amt) for eff, amt in projected if amt > 0]
-    with_charges = ledger + [(eff, amt) for eff, amt in projected if amt < 0]
+    paid_in = Counter((eff, amt) for _, eff, amt in credits)
+
+    def other_rows(rows):
+        """Every row that is not a payment-in, by date and charges first."""
+        return sorted((Counter(rows) - paid_in).elements())
+
+    # Each reading: the rows of the balance at close, and those of the refunds
+    # (where a waiting charge still counts: its refund only undoes it).
+    generated = [*ledger, *projected]
+    as_generated = (generated, other_rows(generated))
+    charges_wait = (ledger, other_rows([*ledger, *(row for row in projected if row[1] < 0)]))
     cycles = due_cycles_in_horizon(account, p_start=p_start, p_end=p_end)
-    # Every row that is not a payment-in, by date and charges first.
-    other_rows = sorted((Counter(with_charges) - Counter((eff, amt) for _, eff, amt in credits)).elements())
     # An overdue payment is booked today, so what came in up to today already
     # paid it, and a payment-in on the books for later in the first period is
     # taken as that payment rather than added to it. Not one past the horizon:
@@ -268,23 +282,19 @@ def synthesize_account_cc_cycles(
         # Never earlier than for the cycle before: a refund that lowered its
         # payment must come off this one's debt too, or it is billed back.
         refunds_until = max(refunds_until, window_end)
-        b_k = balance_at_close(
-            opening_balance,
-            with_charges if first_period_end is not None
-            and due_on > first_period_end else ledger,
-            close,
-        )
-        outstanding = outstanding_at_close(b_k)
-        # ``outstanding`` is the LEDGER's owed-at-close, blind to what paid it
-        # since, so that comes off first and the target is capped at what is
-        # still owed: the payments projected for earlier cycles (subtracting
-        # them from the TARGET instead let a fixed-amount card pay once per
-        # horizon), the refunds since the close, and the credits earlier cycles
-        # own that are dated after THIS close (TBD-797).
-        owed = max(Decimal("0"), outstanding - s_prev
-                   - _refunded(other_rows, close, refunds_until)
-                   - sum((amt for eff, amt in owned_earlier if eff > close), Decimal("0")))
-        due = min(cc_target_payment(account, cycle, outstanding, per_cycle_amounts), owed)
+        first_period = first_period_end is None or due_on <= first_period_end
+        # The balance at close is blind to what paid it since, so that comes
+        # off first and the target is capped at what is still owed: the refunds
+        # since the close, the payments projected for earlier cycles
+        # (subtracting them from the TARGET instead let a fixed-amount card pay
+        # once per horizon), and the credits earlier cycles own that are dated
+        # after THIS close (TBD-797).
+        owed = max(Decimal("0"), min(
+            outstanding_at_close(balance_at_close(opening_balance, rows, close))
+            - _refunded(others, close, refunds_until)
+            for rows, others in ((as_generated, charges_wait) if first_period else (as_generated,))
+        ) - s_prev - sum((amt for eff, amt in owned_earlier if eff > close), Decimal("0")))
+        due = min(cc_target_payment(account, cycle, owed, per_cycle_amounts), owed)
         p_k_owned = Decimal("0")
         for credit in unclaimed:
             eff, left = credit

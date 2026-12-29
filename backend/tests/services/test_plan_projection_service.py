@@ -444,7 +444,7 @@ async def _reconciles_like_pool(db, books, moved):
 async def test_a_charge_its_own_cycle_skips_is_billed_by_the_next(db_session):
     """FENCE (TBD-793 review). The card closes on the 3rd and is paid on the
     25th of the same month. The May 2 occurrence's cycle is paid on May 25,
-    inside the first period, which bills real rows only. So June 25 pays May
+    inside the first period, which bills real charges only. So June 25 pays May
     and June together (200), and both are added back then."""
     books = await _books(db_session)
     await _paid_card(db_session, books, close=3, pay=25, relative=0)

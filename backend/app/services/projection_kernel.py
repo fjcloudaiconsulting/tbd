@@ -321,8 +321,9 @@ async def baseline(
     # period also bills the card's projected (not yet generated) recurring
     # charges, so a card subscription is paid off every month instead of
     # drifting; first-period cycles bill only real charges, as the dashboard
-    # does, less any projected income on the card. A payment overdue today
-    # counts what came in after its due date first (TBD-904).
+    # does, less the projected income on the card that is left after the
+    # projected charges it offsets. A payment overdue today counts what came in
+    # after its due date first (TBD-904).
     #
     # TBD-789: a recurring transfer INTO the card is a payment toward it, so
     # the synthesized payment of its cycle is lowered by it (never below

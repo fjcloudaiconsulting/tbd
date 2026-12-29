@@ -498,17 +498,54 @@ def test_a_refund_one_statement_took_is_not_billed_by_the_next():
         (DEC_1, D("100.00")), (date(2027, 1, 1), D("120.00"))]
 
 
-def test_projected_income_on_the_card_lowers_a_first_period_payment():
-    """FENCE. Close the 10th, due the 28th. 40 of recurring income on Dec 8 is
-    not generated yet: the payment is 60, as once it is a row. An un-generated
-    charge still waits for the next cycle. Wrong implementation: income held
-    back like charges (pays 100 and leaves the card 40 in credit)."""
-    card = dict(close_day=10, payment_day=28, payment_day_relative_month=0)
-    income, charge = (date(2026, 12, 8), D("40.00")), (date(2026, 12, 9), D("-30.00"))
-    owed, today = (date(2026, 12, 2), D("-100.00")), date(2026, 12, 3)
-    due = date(2026, 12, 28)
-    assert _pays(rows=[owed], projected=[income, charge], today=today, **card) == [(due, D("60.00"))]
-    assert _pays(rows=[owed, income], today=today, **card) == [(due, D("60.00"))]
+@pytest.mark.parametrize("recurring, pays, once_generated", [
+    # Income, and income with the charges it offsets: the same before and after.
+    ([(8, "40.00")], "60.00", "60.00"),
+    ([(8, "50.00"), (9, "-50.00")], "100.00", "100.00"),
+    ([(8, "200.00"), (9, "-200.00")], "100.00", "100.00"),
+    ([(8, "40.00"), (9, "-30.00")], "90.00", "90.00"),
+    # The same with the income after the close, where it reads as a refund.
+    ([(9, "-30.00"), (20, "40.00")], "90.00", "90.00"),
+    ([(9, "-30.00"), (20, "30.00")], "100.00", "100.00"),
+    # What the income does not cover waits for the next cycle.
+    ([(9, "-30.00")], "100.00", "130.00"),
+    ([(8, "40.00"), (9, "-50.00")], "100.00", "110.00"),
+])
+def test_projected_income_lowers_a_first_period_payment_only_past_its_charges(recurring, pays, once_generated):
+    """FENCE. Close the 10th, due the 28th, 100 owed on Dec 3; the recurring
+    rows are not generated yet. Over two cycles the card pays the same either
+    way. Wrong implementations: income held back like charges (100 for income
+    alone, and the card in credit), income counted without the charges it
+    offsets (60 where 90 is due), or those netted only up to the close (60 with
+    the income on Dec 20)."""
+    card = dict(close_day=10, payment_day=28, payment_day_relative_month=0, today=date(2026, 12, 3))
+    owed, due = (date(2026, 12, 2), D("-100.00")), date(2026, 12, 28)
+    recurring = [(date(2026, 12, day), D(amount)) for day, amount in recurring]
+    assert _pays(rows=[owed], projected=recurring, **card) == [(due, D(pays))]
+    assert _pays(rows=[owed, *recurring], **card) == [(due, D(once_generated))]
+    before = _pays(rows=[owed], projected=recurring, p_end=JAN_31, **card)
+    after = _pays(rows=[owed, *recurring], p_end=JAN_31, **card)
+    assert sum(a for _, a in before) == sum(a for _, a in after) == -sum(a for _, a in [owed, *recurring])
+
+
+def test_a_payment_due_on_the_last_day_of_the_first_period_does_not_bill_waiting_charges():
+    """FENCE. The first period ends on the due date, Dec 28: still a
+    first-period payment, so the 30 not generated yet waits for January. Wrong
+    implementation: reading the last day as the next period (pays 130)."""
+    assert _pays(rows=[(date(2026, 12, 2), D("-100.00"))], projected=[(date(2026, 12, 9), D("-30.00"))],
+                 today=date(2026, 12, 3), first_period_end=date(2026, 12, 28), p_end=JAN_31,
+                 close_day=10, payment_day=28, payment_day_relative_month=0) == [
+        (date(2026, 12, 28), D("100.00")), (date(2027, 1, 28), D("30.00"))]
+
+
+def test_a_refund_of_a_charge_not_generated_yet_pays_nothing_off():
+    """FENCE. The refund of a Dec 15 recurring charge is on the books before
+    the charge is: it still only undoes that charge. Wrong implementation:
+    leaving the waiting charge out of the refunds too (pays 50)."""
+    card = dict(close_day=10, payment_day=28, payment_day_relative_month=0, today=date(2026, 12, 21))
+    rows = [(date(2026, 12, 2), D("-100.00")), (date(2026, 12, 20), D("50.00"))]
+    assert _pays(rows=rows, projected=[(date(2026, 12, 15), D("-50.00"))], **card) == [
+        (date(2026, 12, 28), D("100.00"))]
 
 
 @pytest.mark.parametrize("close_day, payment_day, relative", [(25, 1, 1), (25, 1, 2), (5, 28, 1)])
