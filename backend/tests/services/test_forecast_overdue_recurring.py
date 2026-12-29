@@ -26,16 +26,15 @@ was committed.
 
 The clock is injected in every test; fixtures are anchored to
 ``date.today() ± n`` rather than to literals
-(``reference_wall_clock_date_bomb_tests``). F17 is the one exception and says
-why.
+(``reference_wall_clock_date_bomb_tests``). F17a and F17b are the exceptions and
+say why.
 """
 from __future__ import annotations
 
-import ast
 import datetime
-import inspect
 from decimal import Decimal
 
+import pytest
 import pytest_asyncio
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import event, select
@@ -52,11 +51,7 @@ from app.models.transaction import Transaction, TransactionStatus, TransactionTy
 from app.schemas.transaction import PromoteToRecurringRequest
 from app.services import forecast_service, recurring_service, transaction_service
 from app.services.billing_service import current_cycle_window
-from app.services.date_utils import (
-    MAX_OCCURRENCE_ITERATIONS,
-    advance_date,
-    occurrences_in_window,
-)
+from app.services.date_utils import advance_date, occurrences_in_window
 
 DAY = datetime.timedelta(days=1)
 
@@ -661,81 +656,27 @@ async def test_f16_probe_suppresses_already_materialised_occurrences(db_session)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# F17a — fence. The grid is ITERATED, the cap is an ALIAS, and STALENESS DOES
-#        NOT CHANGE THE WINDOW.
+# F17a — fence. The grid is ITERATED, and STALENESS DOES NOT CHANGE THE WINDOW.
 # ─────────────────────────────────────────────────────────────────────────────
 
-_CAP_NAME = "MAX_CATCHUP_ITERATIONS"
-_ALIASED_NAME = "MAX_OCCURRENCE_ITERATIONS"
+# The iteration cap ``occurrences_in_window`` once carried. A record of the old
+# defect, not a live setting: it only keeps the fixtures below deep enough to
+# expose a cap that comes back. Do not read it from ``recurring_service``. That
+# cap belongs to generation, and changing it must not redden a fence on the
+# projection's walk.
+_FORMER_WALK_CAP = 500
 
 
-def _cap_binding_rhs(module) -> ast.expr:
-    """The single module-level right-hand side bound to ``MAX_CATCHUP_ITERATIONS``.
+def test_f17a_the_walk_is_iterated_and_staleness_does_not_change_the_window():
+    """FENCE. Two claims about the projection's walk.
 
-    Accepts ``X = ...`` and ``X: int = ...``. The original guard looked only at
-    ``ast.Assign``, so a perfectly good ``MAX_CATCHUP_ITERATIONS: int = <alias>``
-    failed it with the misleading message "must be bound exactly once"
-    (``reference_over_specified_test_false_red``).
-    """
-    tree = ast.parse(inspect.getsource(module))
-    bindings: list[ast.expr] = []
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == _CAP_NAME for t in node.targets
-        ):
-            bindings.append(node.value)
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == _CAP_NAME
-            and node.value is not None
-        ):
-            bindings.append(node.value)
-    assert len(bindings) == 1, f"{_CAP_NAME} must be bound exactly once"
-    return bindings[0]
+    Until TBD-338 this test also pinned generation's cap to an alias of a
+    constant in ``date_utils``. The projection has had no cap since TBD-286, so
+    that pin guarded nothing. The walk that does have to stop where generation
+    stops is the agent's ``recurring_generate`` preview:
+    ``test_recurring_tools.test_generate_previews_exactly_the_run_the_cap_allows``.
 
-
-def _import_aliases(module) -> dict[str, str]:
-    """``{local name -> original name}`` for every import in ``module``."""
-    tree = ast.parse(inspect.getsource(module))
-    aliases: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for a in node.names:
-                aliases[a.asname or a.name] = a.name.split(".")[-1]
-    return aliases
-
-
-def test_f17a_catchup_cap_is_an_alias_and_the_walk_is_iterated():
-    """FENCE. Three claims, all structural.
-
-    1. **The cap is an ALIAS, not a second literal.** ⚠ A VALUE comparison
-       cannot see this — the two are equal the day it is written — so the
-       equality is backed by an AST guard over ``recurring_service``'s own
-       source. There is no type checker in CI.
-
-       ⚠ **This claim's ORIGINAL RATIONALE IS NOW VOID (TBD-286).** It read
-       "sizing the projection's walk and generation's walk from two independent
-       ``500``\\ s is how they drift". There is no projection walk sized by it
-       any more: TBD-286 deleted ``occurrences_in_window``'s collect-loop
-       budget, so ``date_utils.MAX_OCCURRENCE_ITERATIONS`` bounds nothing in
-       ``date_utils`` and the alias has no second walk to keep in step with.
-
-       What the assertion is RETAINED for, pending retirement: it is the
-       structural pin that stops ``MAX_CATCHUP_ITERATIONS`` being quietly
-       re-declared as its own literal while the alias is still the shipped
-       shape. **TBD-338** retires the alias — moving the literal into
-       ``recurring_service`` — and that cleanup is precisely the mutant this
-       guard kills, so the two must move together and neither may be a drive-by.
-       Until then this claim is load-bearing only against an accidental
-       re-declaration, not against drift between two walks.
-
-       ⚠ **What the alias never bought, even when the second walk existed.** It
-       did not make the two walks truncate at the same place: generation's cap
-       MAKES PROGRESS (it advances ``next_due_date``), a projection's cap made
-       none. F17b is the fence for the conservation that reasoning got wrong.
-
-    2. **The occurrence grid is ITERATED, never closed-form.** ⚠ The fixture
+    1. **The occurrence grid is ITERATED, never closed-form.** ⚠ The fixture
        MUST start on the 31st: ``advance_date`` is path-dependent at month ends
        (Jan 31 -> Feb 28 -> Mar 28 -> Apr 28, NOT Mar 31 / Apr 30). A
        non-month-end fixture makes the closed-form answer and the iterated
@@ -744,44 +685,19 @@ def test_f17a_catchup_cap_is_an_alias_and_the_walk_is_iterated():
        Fixed literals, not ``today ± n``: this is about the calendar itself,
        and 2026 is deliberately a non-leap year so ``Feb 28`` is stable.
 
-    3. **Staleness does not change the window.** Two frontiers on the SAME
+    2. **Staleness does not change the window.** Two frontiers on the SAME
        weekly grid — one a single step before ``start``, one 900 steps before —
        must yield the identical occurrence list. This is the property the
-       fast-forward cap broke: 900 > ``MAX_OCCURRENCE_ITERATIONS``, so under
-       the shared budget the far frontier returned ``[]``.
+       fast-forward cap broke: 900 > ``_FORMER_WALK_CAP``, so under the shared
+       budget the far frontier returned ``[]``.
 
     Wrong implementations killed:
       * a closed-form first-in-window jump (``next_due + ceil(...) months``) —
         yields ``Mar 31 / Apr 30 / May 31``;
-      * ``MAX_CATCHUP_ITERATIONS = 500`` re-declared as its own literal, or
-        ``int(500)``;
-      * an iteration budget on the fast-forward loop — claim 3 goes to
+      * an iteration budget on the fast-forward loop — claim 2 goes to
         ``[] != [...]``.
-
-    ⚠ The guard accepts every GENUINE alias form: a bare name, an aliased
-    import (``import ... as _CAP``), a dotted
-    ``date_utils.MAX_OCCURRENCE_ITERATIONS``, and an annotated assignment. It
-    is a fence against a re-declared literal, not against a rename.
     """
-    assert recurring_service.MAX_CATCHUP_ITERATIONS == MAX_OCCURRENCE_ITERATIONS
-
-    rhs = _cap_binding_rhs(recurring_service)
-    assert not any(isinstance(n, ast.Constant) for n in ast.walk(rhs)), (
-        f"{_CAP_NAME} must ALIAS date_utils.{_ALIASED_NAME}, not re-declare a "
-        f"literal (got {ast.dump(rhs)})"
-    )
-    aliases = _import_aliases(recurring_service)
-    referenced = {
-        aliases.get(n.id, n.id) for n in ast.walk(rhs) if isinstance(n, ast.Name)
-    } | {
-        n.attr for n in ast.walk(rhs) if isinstance(n, ast.Attribute)
-    }
-    assert _ALIASED_NAME in referenced, (
-        f"{_CAP_NAME} must resolve to date_utils.{_ALIASED_NAME} "
-        f"(got {ast.dump(rhs)})"
-    )
-
-    # ── 2. The grid is iterated ───────────────────────────────────────────
+    # ── 1. The grid is iterated ───────────────────────────────────────────
     next_due = datetime.date(2026, 1, 31)
     start = datetime.date(2026, 2, 1)
     end = datetime.date(2026, 5, 31)
@@ -807,16 +723,17 @@ def test_f17a_catchup_cap_is_an_alias_and_the_walk_is_iterated():
     assert datetime.date(2026, 3, 31) not in got
     assert datetime.date(2026, 3, 28) in got
 
-    # ── 3. Staleness does not change the window ───────────────────────────
+    # ── 2. Staleness does not change the window ───────────────────────────
     w_start = datetime.date(2026, 3, 2)
     w_end = datetime.date(2026, 3, 30)
+    stale_steps = 900
+    assert stale_steps > _FORMER_WALK_CAP      # the fixture is genuinely deep
     near = occurrences_in_window(
         w_start - datetime.timedelta(weeks=1), Frequency.WEEKLY, w_start, w_end
     )
     far = occurrences_in_window(
-        w_start - datetime.timedelta(weeks=900), Frequency.WEEKLY, w_start, w_end
+        w_start - datetime.timedelta(weeks=stale_steps), Frequency.WEEKLY, w_start, w_end
     )
-    assert 900 > MAX_OCCURRENCE_ITERATIONS      # the fixture is genuinely deep
     assert near == [
         datetime.date(2026, 3, 2),
         datetime.date(2026, 3, 9),
@@ -832,13 +749,25 @@ def test_f17a_catchup_cap_is_an_alias_and_the_walk_is_iterated():
 #        generation. The fence the shared iteration budget needed and lacked.
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
+@pytest.mark.parametrize(
+    ("today", "window_days", "expected"),
+    [
+        # Feb 1..28: p_start + 0/7/14/21.
+        pytest.param(datetime.date(2026, 2, 11), 28, Decimal("400"), id="28-day-window"),
+        # Mar 1..31: p_start + 0/7/14/21/28.
+        pytest.param(datetime.date(2026, 3, 11), 31, Decimal("500"), id="31-day-window"),
+    ],
+)
+async def test_f17b_deeply_stale_frontier_conserves_forecast_net(
+    db_session, today, window_days, expected
+):
     """FENCE. The shared iteration budget was a live conservation defect.
 
     ``occurrences_in_window`` used to spend ONE budget across its fast-forward
     and its collect loop. The justification — "the two walks cannot truncate
-    differently, because ``MAX_CATCHUP_ITERATIONS`` is an alias" — is true of a
-    single snapshot and false of the invariant it was offered to support:
+    differently, because ``MAX_CATCHUP_ITERATIONS`` is an alias" (it was one
+    until TBD-338) — is true of a single snapshot and false of the invariant it
+    was offered to support:
 
       * generation's cap bounds WORK and makes PROGRESS. It advances
         ``next_due_date`` 500 steps per run, so the origin MOVES;
@@ -877,8 +806,12 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
 
     Wrong implementations killed:
       * an iteration budget on the fast-forward loop, shared or separate —
-        ``before.forecast_net`` is 0 instead of -500;
+        ``before.forecast_net`` is 0 instead of ``-expected``;
       * a fast-forward that returns ``[]`` on ANY bound it cannot reach.
+
+    Fixed dates, not ``today ± n``: the weekly grid starts ON ``p_start``, so a
+    28-day window holds four occurrences and a longer one holds five. On the
+    real clock the expected total would depend on the month the test runs in.
 
     ⚠ The truncation is driven through ``compute_forecast`` and a real
     ``generate_due_transactions`` run, not through a direct helper call: the
@@ -890,17 +823,18 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
     STILL before ``p_start`` — that intermediate state is the one the old code
     could not project.
     """
-    today = datetime.date.today()
     seed, p_start, window_end = await _seed_on_grid(db_session, today=today, days_before=10)
     stale_steps = 521
     frontier = p_start - datetime.timedelta(weeks=stale_steps)
 
     # Fixture preconditions — each one discriminating.
-    assert stale_steps > MAX_OCCURRENCE_ITERATIONS
+    # GENERATION's cap: the tick-0 assertions below need run 1 to truncate.
+    assert stale_steps > recurring_service.MAX_CATCHUP_ITERATIONS, (
+        "fixture must cross GENERATION's per-run cap"
+    )
     assert frontier + datetime.timedelta(weeks=stale_steps) == p_start
-    # The in-window count is five: p_start + 0/7/14/21/28. By construction of
-    # `_safe_month_anchor` + `_calendar_fallback`, window_end is p_start + 27..30
-    # days, so this holds without an assert that would be a tautology.
+    # The window is the length this case is about: it decides four or five.
+    assert (window_end - p_start).days + 1 == window_days
 
     db_session.add(_template(
         seed, amount=Decimal("100.00"), frequency="weekly", next_due_date=frontier,
@@ -910,7 +844,7 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
     before = await forecast_service.compute_forecast(
         db_session, seed["org_id"], today=today
     )
-    assert Decimal(before["recurring_expense"]) == Decimal("500")   # 5 x 100, not 0
+    assert Decimal(before["recurring_expense"]) == expected   # not 0
     assert Decimal(before["pending_expense"]) == Decimal("0")
     nets = [Decimal(before["forecast_net"])]
 
@@ -936,15 +870,15 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
         )
         nets.append(Decimal(fc["forecast_net"]))
 
-    # THE fence. Not `['0', '-500.00', '-500.00', '-500.00']`.
-    assert nets == [Decimal("-500")] * 4
+    # THE fence. Not `[0, -expected, -expected, -expected]`.
+    assert nets == [-expected] * 4
 
     # And the amount really did change buckets rather than sitting still.
     final = await forecast_service.compute_forecast(
         db_session, seed["org_id"], today=today
     )
     assert Decimal(final["recurring_expense"]) == Decimal("0")
-    assert Decimal(final["pending_expense"]) == Decimal("500")
+    assert Decimal(final["pending_expense"]) == expected
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1413,7 +1347,7 @@ async def test_f24_long_window_conserves_forecast_net_over_500_occurrences(db_se
     """FENCE. A window holding MORE than 500 occurrences of one template must
     project all of them, and ``forecast_net`` must not move across generation.
 
-    The collect loop kept ``max_iterations = MAX_OCCURRENCE_ITERATIONS`` after
+    The collect loop kept a cap of 500 (``_FORMER_WALK_CAP``) after
     PR 599 stripped the fast-forward's. The distinction offered was exposure,
     not safety: the fast-forward's bound came from a user-supplied
     ``next_due_date``, the collect loop's from "the billing-period roster".
@@ -1448,14 +1382,9 @@ async def test_f24_long_window_conserves_forecast_net_over_500_occurrences(db_se
     constant to 522, is what proves that.
 
     ⚠ The guard reads ``recurring_service.MAX_CATCHUP_ITERATIONS``, GENERATION's
-    per-run cap, and not ``date_utils.MAX_OCCURRENCE_ITERATIONS``. They are the
-    same object today — the second aliases the first — but the constant this
-    test actually depends on is generation's: the tick-1 assertion below is
-    ``res["generated"] == MAX_CATCHUP_ITERATIONS``, and the fixture has to
-    exceed that cap for generation to truncate at all. ``MAX_OCCURRENCE_ITERATIONS``
-    no longer bounds anything in ``date_utils`` (see its comment), so reading
-    the guard off it would redden this FORECAST test for a change to
-    GENERATION's cap it has no stake in. TBD-338 retires the alias.
+    per-run cap, because the tick-1 assertion below is
+    ``res["generated"] == MAX_CATCHUP_ITERATIONS``: the fixture has to exceed
+    that cap for generation to truncate at all.
 
     ⚠ **Anti-vacuity: generation's OWN cap must bite**, exactly as in F17b, or
     tick 1 materialises everything and the intermediate state — the one the
@@ -1548,7 +1477,8 @@ def test_f25_collect_loop_returns_the_whole_grid_past_500():
     Wrong implementations killed:
       * any ``iterations >= max_iterations`` guard in the collect loop — the
         returned list is 500 long and stops 23 occurrences short of ``end``;
-      * a budget-shaped cap re-derived from ``MAX_OCCURRENCE_ITERATIONS``.
+      * a budget-shaped cap borrowed from generation's
+        ``MAX_CATCHUP_ITERATIONS``.
 
     ⚠ Both ends are asserted. A length check alone would pass a walk that
     collected the right COUNT off the wrong grid, and the last element is the
@@ -1562,7 +1492,7 @@ def test_f25_collect_loop_returns_the_whole_grid_past_500():
     while d <= today:
         reference.append(d)
         d = advance_date(d, Frequency.WEEKLY)
-    assert len(reference) == weeks_back + 1 > MAX_OCCURRENCE_ITERATIONS
+    assert len(reference) == weeks_back + 1 > _FORMER_WALK_CAP
 
     got = occurrences_in_window(start, Frequency.WEEKLY, start, today)
 

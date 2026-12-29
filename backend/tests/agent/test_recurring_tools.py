@@ -17,8 +17,9 @@ from sqlalchemy import select
 from app.models import Account
 from app.models.audit_event import AuditEvent
 from app.models.billing import BillingPeriod
-from app.models.recurring import RecurringTransaction
+from app.models.recurring import Frequency, RecurringTransaction
 from app.models.transaction import Transaction
+from app.services import recurring_service
 
 from tests.agent.test_actions import (  # noqa: F401  (fixtures)
     AUTO, P_START, _confirm, _invoke, _refused, engine, factory, w,
@@ -31,6 +32,7 @@ from tests.agent.test_agent_routes import _as, _reset_limiter, client  # noqa: F
 from tests.agent.test_set_category import _add
 
 DAY = datetime.timedelta(days=1)
+WEEK = 7 * DAY
 
 
 async def _apply(f, uid, tool, args):
@@ -216,6 +218,27 @@ async def test_generate_settles_and_writes_what_is_due(factory, w):
     await _add(factory, _occurrence(a, rid, P_START - 5 * DAY, amount=Decimal("20.00")))
     _, done = await _apply(factory, a["member"], "recurring_generate", {})
     assert (done["result"]["generated"], done["result"]["settled"]) == (1, 2)
+
+
+async def test_generate_previews_exactly_the_run_the_cap_allows(factory, w, monkeypatch):
+    """FENCE. The preview walks the schedule itself, so it must stop where
+    ``generate_due_transactions`` stops, or the user confirms one set of rows
+    and gets another. The cap is lowered so that both walks reach it; the
+    template has more occurrences due than that.
+
+    Wrong implementations: a second ``500`` in the preview (or in the service's
+    loop), and a preview with no cap. Each stays hidden while the numbers are
+    equal and no series is 500 occurrences behind."""
+    monkeypatch.setattr(recurring_service, "MAX_CATCHUP_ITERATIONS", 3)
+    a = w["A"]
+    start = P_START - 10 * WEEK
+    [rid] = await _add(factory, _template(a, frequency=Frequency.WEEKLY, next_due_date=start))
+    out, done = await _apply(factory, a["member"], "recurring_generate", {})
+    assert out["summary"].startswith("Write 3 recurring occurrence(s) due by ")
+    assert done["result"]["generated"] == 3
+    [frontier] = [c["after"] for c in out["changes"] if c["field"] == "next_due_date"]
+    assert frontier == (start + 3 * WEEK).isoformat()
+    assert (await _template_row(factory, rid)).next_due_date == start + 3 * WEEK
 
 
 # ── recurring transfers (TBD-600) ─────────────────────────────────────────

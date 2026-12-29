@@ -18,7 +18,7 @@ from app.models.transaction import Transaction, TransactionStatus, TransactionTy
 from app.models.user import Organization
 from app.schemas.recurring import RecurringCreate, RecurringResponse, RecurringUpdate
 from app.services.billing_service import current_cycle_window
-from app.services.date_utils import MAX_OCCURRENCE_ITERATIONS, advance_date
+from app.services.date_utils import advance_date
 from app.services.currency_service import normalise_currency
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.recurring_filters import (
@@ -49,19 +49,17 @@ logger = logging.getLogger(__name__)
 # Defensive per-RUN cap so a pathologically stale template can't spin an
 # unbounded loop inside one scheduler tick.
 #
-# An ALIAS of ``date_utils.MAX_OCCURRENCE_ITERATIONS``, deliberately not a
-# second literal: ``forecast_service`` projects the occurrences this loop has
-# not yet materialised, walking the same grid from the same origin, and sizing
-# the two walks from two literals is how they drift.
+# It bounds WORK and MAKES PROGRESS: it mutates ``next_due_date`` forward, so
+# the next run resumes further along, and hitting it logs
+# ``recurring.generate.catchup_cap``. A cap on a PROJECTION would make no
+# progress and only hide occurrences, so ``date_utils.occurrences_in_window``
+# carries none and must not borrow this one (F17b and F24 in
+# ``test_forecast_overdue_recurring.py``).
 #
-# ⚠ Aliasing does NOT by itself make the two walks truncate at the same place,
-# and no comment here should claim it does. This cap MAKES PROGRESS — it
-# mutates ``next_due_date`` forward, so the next run resumes further along —
-# while a cap on a projection makes none. That asymmetry is why
-# ``occurrences_in_window``'s fast-forward carries no cap at all;
-# ``test_forecast_overdue_recurring.py`` F17 fences the conservation this cap
-# used to break, and pins the alias with an AST guard.
-MAX_CATCHUP_ITERATIONS = MAX_OCCURRENCE_ITERATIONS
+# One other walk must stop where this one stops: the preview of the agent's
+# ``recurring_generate`` tool, which tells the user what a run will write. It
+# reads this constant; ``test_recurring_tools.py`` fences the agreement.
+MAX_CATCHUP_ITERATIONS = 500
 
 
 @dataclasses.dataclass(frozen=True)
@@ -687,18 +685,12 @@ async def _check_frontier_clears_series(
 # Runaway guard only, not policy: ~23 years of weekly occurrences. A frontier
 # further behind than this is corrupt data, not a paused template.
 #
-# ⚠ Deliberately its OWN literal, NOT an alias of
-# ``date_utils.MAX_OCCURRENCE_ITERATIONS`` -- which the ``MAX_CATCHUP_ITERATIONS``
-# comment above otherwise insists every walk over a template's occurrence grid
-# be sized by. A reader who took that comment at face value would expect a
-# third alias here, so: the alias rule is about walks that must TRUNCATE
-# TOGETHER. Generation materialises occurrences and forecast projects the ones
-# it has not yet materialised; they walk one grid from one origin, and two
-# literals are how they come to disagree about it. This walk has no
-# counterpart to agree with -- nothing else re-anchors a frontier -- and it
-# bounds a different quantity: staleness of ONE template at ONE resume, not
-# occurrences per window. Aliasing would tie "500 occurrences in a billing
-# period" to "23 years behind", two numbers with no reason to move together.
+# ⚠ Deliberately its OWN literal, NOT ``MAX_CATCHUP_ITERATIONS``. Sharing a
+# constant is for walks that must TRUNCATE TOGETHER, and this walk has no
+# counterpart to agree with -- nothing else re-anchors a frontier. It bounds a
+# different quantity: staleness of ONE template at ONE resume, not occurrences
+# per generation run. Sharing would tie "500 occurrences per run" to "23 years
+# behind", two numbers with no reason to move together.
 #
 # Exhausting it is NOT benign, and the loop logs when it happens: the template
 # is left active with a frontier still behind ``p_start``, so the next tick

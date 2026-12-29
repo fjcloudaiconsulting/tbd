@@ -6,30 +6,6 @@ from dateutil.relativedelta import relativedelta
 
 from app.models.recurring import Frequency
 
-# Defensive per-RUN cap on ``recurring_service``'s catch-up loop, which
-# aliases this value as ``MAX_CATCHUP_ITERATIONS``.
-#
-# ⚠ **Nothing in this module consumes it any more.** It used to also bound
-# ``occurrences_in_window``'s collect loop, and the two were one number on the
-# claim that "the two walks over a template's occurrence grid are sized by one
-# number rather than by two constants that drift apart". TBD-286 removed the
-# collect loop's cap outright (see that docstring), so the projection no longer
-# truncates at all and there is nothing left here to keep in step with
-# generation. It lives on in this module only because
-# ``recurring_service.MAX_CATCHUP_ITERATIONS`` imports it and an AST fence
-# (``test_forecast_overdue_recurring.test_f17a_...``) pins that binding to an
-# alias rather than a re-declared literal. Retiring the alias — moving the
-# literal into ``recurring_service`` beside ``_MAX_FRONTIER_ADVANCE_STEPS``,
-# whose comment already argues that the alias rule is only about "walks that
-# must TRUNCATE TOGETHER" — is TBD-338, not this ticket. That cleanup is
-# precisely the mutant F17a's AST guard exists to kill, so it needs the fence
-# re-aimed in the same change and cannot be a drive-by.
-#
-# Generation's cap is legitimate where a projection's was not: it bounds WORK
-# and MAKES PROGRESS (it mutates ``next_due_date`` forward, so the next run
-# resumes further along), and it LOGS (``recurring.generate.catchup_cap``).
-MAX_OCCURRENCE_ITERATIONS = 500
-
 
 def advance_date(current: datetime.date, freq: Frequency) -> datetime.date:
     """Advance a date by the given recurring frequency."""
