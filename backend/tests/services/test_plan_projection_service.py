@@ -589,6 +589,60 @@ async def test_a_plan_charge_from_the_previous_statement_is_not_read(db_session)
     assert (may.free_pool_net, may.surplus_ex_plans) == (D("-150.00"), D("-150.00"))
 
 
+async def _overdue_card(db, books, *back):
+    """A statement that closed on Apr 10 with a plan charge (100) and food (50),
+    due May 5, read on May 20. ``back`` is (day, amount, paid from Main?) rows
+    that came in on the card after the close."""
+    await _paid_card(db, books)
+    trip = _series(books["org_id"], books["card"], books["trip"], "100.00", datetime.date(2027, 6, 15))
+    db.add(trip)
+    await db.flush()
+
+    def row(account_id, tx_type, day, amount, *, rid=None, cat=books["food"]):
+        return Transaction(
+            org_id=books["org_id"], account_id=account_id, category_id=cat, amount=D(amount),
+            type=tx_type, status=TransactionStatus.SETTLED, date=day, settled_date=day,
+            description="x", is_imported=False, is_manual_adjustment=False, recurring_id=rid)
+
+    apr_5 = datetime.date(2026, 4, 5)
+    db.add_all([
+        row(books["card"], TransactionType.EXPENSE, apr_5, "100.00", rid=trip.id, cat=books["trip"]),
+        row(books["card"], TransactionType.EXPENSE, apr_5, "50.00"),
+    ])
+    for day, amount, from_main in back:
+        into = row(books["card"], TransactionType.INCOME, day, amount)
+        db.add(into)
+        if from_main:
+            out = row(books["main"], TransactionType.EXPENSE, day, amount)
+            db.add(out)
+            await db.flush()
+            out.linked_transaction_id, into.linked_transaction_id = into.id, out.id
+    await db.commit()
+    result = await pps.project(
+        db, books["org_id"], [_plan(books["org_id"], budget=D("100.00"), category_id=books["trip"])],
+        [], today=datetime.date(2026, 5, 20), horizon_end=HORIZON, window_start=P_START)
+    return {m.month: (m.free_pool_net, m.surplus_ex_plans) for m in result.months
+            if m.free_pool_net or m.surplus_ex_plans}
+
+
+async def test_plan_spend_on_a_statement_paid_late_is_not_added_back(db_session):
+    """FENCE (TBD-904). The statement was paid on May 8, three days late: the
+    money left the pool before the walk, so no month pays it or adds it back.
+    Wrong implementation: the statement projected again (May pays 150)."""
+    books = await _books(db_session)
+    assert await _overdue_card(db_session, books, (datetime.date(2026, 5, 8), "150.00", True)) == {}
+
+
+async def test_plan_spend_on_a_refunded_statement_is_added_back_as_paid(db_session):
+    """FENCE (TBD-904). 50 was refunded on Apr 20, after the close: 100 is still
+    to be paid, plan spend first, so all 100 is added back, exactly as for a
+    refund before the close. Wrong implementations: the refund not read (May
+    pays 150), or counted as a payment that settled plan spend (50 back)."""
+    books = await _books(db_session)
+    assert await _overdue_card(db_session, books, (datetime.date(2026, 4, 20), "50.00", False)) == {
+        MAY: (D("-100.00"), D("0.00"))}
+
+
 # ── Card-funded plan budgets (TBD-852) ──────────────────────────────────────
 
 

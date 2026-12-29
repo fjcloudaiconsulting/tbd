@@ -3,7 +3,7 @@
 Proves the org-batched ledger loader + ``statement_outstanding`` helper
 compute the SAME as-of-close owed amount the forecast bills (Slice 3's
 ``synthesize_account_cc_payments`` / ``cc_forecast_service.balance_at_close``)
--- no drift between what the forecast projects and what the close-day
+-- no drift between what the forecast starts from and what the close-day
 alert (Task 9) reports. Activity after the close date must never inflate
 the alerted amount (grace-period correctness).
 """

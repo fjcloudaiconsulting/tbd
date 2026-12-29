@@ -380,8 +380,8 @@ async def project(
     # (TBD-793), so it is added back in that payment's month. Each due cycle is
     # read as the kernel's synthesis billed it (``AccountBaseline.cc_cycles``):
     # claimed charges up to its close, less those already settled, are paid
-    # first, but never beyond what the card still owed at close (a real payment,
-    # a refund or a credit before the close already paid the rest), then by the
+    # first, but never beyond what the card still owed (a real payment before the
+    # close, or a refund before or after it, already paid the rest), then by the
     # cycle's payment-in credits (never added back), then by its projected
     # payment (added back). A charge a cycle did not bill (a projected
     # occurrence before the first period ends) is carried to the next one.

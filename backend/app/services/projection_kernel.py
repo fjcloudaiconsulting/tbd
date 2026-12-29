@@ -320,7 +320,9 @@ async def baseline(
     # needs nothing more than a later ``p_end``. A cycle due AFTER the first
     # period also bills the card's projected (not yet generated) recurring
     # charges, so a card subscription is paid off every month instead of
-    # drifting; first-period cycles bill only real rows, as the dashboard does.
+    # drifting; first-period cycles bill only real charges, as the dashboard
+    # does, less any projected income on the card. A payment overdue today
+    # counts what came in after its due date first (TBD-904).
     #
     # TBD-789: a recurring transfer INTO the card is a payment toward it, so
     # the synthesized payment of its cycle is lowered by it (never below
@@ -382,7 +384,10 @@ async def baseline(
                 credits=credits_by_account.get(cc.id, []) + transfer_in,
                 per_cycle_amounts=per_cycle_amounts,
                 projected=charges_by_account.get(cc.id, []),
-                projected_after=first_period_end,
+                first_period_end=first_period_end,
+                # Not ``walk_start``: a past window clamps that to its own end,
+                # while ``account.balance`` already holds what was paid since.
+                today=today,
             )
             cc_cycles_by_account[cc.id] = bills
             for pay_date, outflow in ((b.payment_date, b.outflow) for b in bills if b.outflow > 0):

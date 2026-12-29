@@ -214,9 +214,8 @@ def _reject_same_month_payment_before_close(
     (``payment_day_relative_month == 0``), the resolved payment date must
     fall strictly AFTER the close date. You cannot owe or pay a statement
     before it is issued, so a same-month ``payment_day <= close_day`` is
-    semantically undefined (and collapses the forecast's credit-attribution
-    window ``close < eff <= payment_date`` to empty, overstating the
-    projected payment — see ``cc_forecast_service`` line ~155).
+    semantically undefined (and the forecast skips such a cycle, projecting
+    no payment for it: see ``cc_forecast_service``).
 
     Operates on EFFECTIVE values, matching the resolver: a NULL
     ``payment_day`` means day 1, a NULL ``relative_month`` means next month
