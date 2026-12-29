@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.317.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.316.0...v0.317.0) (2026-12-29)
+
+
+### Features
+
+* **agent:** read plan goals and actual progress (TBD-876) ([#1260](https://github.com/fjcloudaiconsulting/tbd/issues/1260)) ([477f5da](https://github.com/fjcloudaiconsulting/tbd/commit/477f5da22698d13f78cb86d10e0302c1b4215b8b))
+* **agent:** read the figures a budget or forecast suggestion starts from (TBD-880) ([#1268](https://github.com/fjcloudaiconsulting/tbd/issues/1268)) ([22d9471](https://github.com/fjcloudaiconsulting/tbd/commit/22d947177e8dc756de59b9eead01ab14e3998dfc))
+* **ai:** suggest budgets for the open or next period (TBD-882) ([#1269](https://github.com/fjcloudaiconsulting/tbd/issues/1269)) ([f76303c](https://github.com/fjcloudaiconsulting/tbd/commit/f76303c0bbb1dcaafa933835698a4635126f1bf4))
+* **ai:** suggest forecast plan items for the open or next period (TBD-884) ([#1270](https://github.com/fjcloudaiconsulting/tbd/issues/1270)) ([744d4b4](https://github.com/fjcloudaiconsulting/tbd/commit/744d4b47ea25b9e202a705a12b25b04e8359ec5e))
+* **budgets:** suggest budgets with an optional AI instruction (TBD-883) ([#1271](https://github.com/fjcloudaiconsulting/tbd/issues/1271)) ([54f27a2](https://github.com/fjcloudaiconsulting/tbd/commit/54f27a2886966498e368b0a93bdb6b99ffd8769e))
+* **forecast:** suggest plan amounts with an optional AI instruction (TBD-885) ([#1272](https://github.com/fjcloudaiconsulting/tbd/issues/1272)) ([9ba1aac](https://github.com/fjcloudaiconsulting/tbd/commit/9ba1aacddff74bba6fe16d36f4e967c790d21d2a))
+
+
+### Bug Fixes
+
+* **ai:** apply forecast adjustments only to what is not spent yet (TBD-570) ([#1283](https://github.com/fjcloudaiconsulting/tbd/issues/1283)) ([924798a](https://github.com/fjcloudaiconsulting/tbd/commit/924798adb037ecf3f8adabc426452f158a1f8501))
+* **dashboard:** say when a projected payment is past due (TBD-307) ([#1281](https://github.com/fjcloudaiconsulting/tbd/issues/1281)) ([6fce748](https://github.com/fjcloudaiconsulting/tbd/commit/6fce74816a1f191869087adf67a6b485dd4ec17f))
+* **dashboard:** tell same-named subcategories apart in the forecast chart and filter badge (TBD-326) ([#1287](https://github.com/fjcloudaiconsulting/tbd/issues/1287)) ([8468fa6](https://github.com/fjcloudaiconsulting/tbd/commit/8468fa6a09fd14d997d582b9bdc503f3c85feb43))
+* **forecast-plans:** answer 409 when another save adds the same item (TBD-892) ([#1282](https://github.com/fjcloudaiconsulting/tbd/issues/1282)) ([1a579c1](https://github.com/fjcloudaiconsulting/tbd/commit/1a579c1c4356a35077589644220f25c5513ce523))
+* **forecast-plans:** plan a started plan at its budget's amount (TBD-899, TBD-900) ([#1294](https://github.com/fjcloudaiconsulting/tbd/issues/1294)) ([ee2f092](https://github.com/fjcloudaiconsulting/tbd/commit/ee2f0928091cd94873bb0a955a57aea11e19ce9c))
+* **frontend:** compute default dates in local time (TBD-314) ([#1286](https://github.com/fjcloudaiconsulting/tbd/issues/1286)) ([51148c1](https://github.com/fjcloudaiconsulting/tbd/commit/51148c12565f479f5fd10da3565c8523a2c0ef90))
+* **logging:** keep concrete paths out of logs and make dynamic log fields safe (TBD-848) ([#1285](https://github.com/fjcloudaiconsulting/tbd/issues/1285)) ([5c96172](https://github.com/fjcloudaiconsulting/tbd/commit/5c961722db646d7a698c18fc0641b5c129a90550))
+* **org:** remove plans when an organization's data is reset (TBD-902) ([#1293](https://github.com/fjcloudaiconsulting/tbd/issues/1293)) ([bfe28d2](https://github.com/fjcloudaiconsulting/tbd/commit/bfe28d2edc185015d3d4b3a30bf9d3438cea6fcb))
+
 ## [0.316.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.315.5...v0.316.0) (2026-12-27)
 
 
