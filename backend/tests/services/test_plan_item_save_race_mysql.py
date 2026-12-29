@@ -29,7 +29,11 @@ from app.models.forecast_plan import (
     PlanStatus,
 )
 from app.models.user import Organization
-from app.schemas.forecast_plan import BulkUpsertItem, BulkUpsertRequest
+from app.schemas.forecast_plan import (
+    BulkUpsertItem,
+    BulkUpsertRequest,
+    ForecastPlanItemCreate,
+)
 from app.services import forecast_plan_service
 from app.services.exceptions import ConflictError
 
@@ -153,3 +157,28 @@ async def test_two_null_expected_saves_one_creates_one_409s(factory):
             ForecastPlanItem.plan_id == seed["plan_id"],
             ForecastPlanItem.category_id == seed["fun_id"]))).all()
         assert len(rows) == 1 and rows[0].planned_amount == Decimal("40.00")
+
+
+@pytest.mark.parametrize("other", ["single", "bulk"])
+async def test_adding_an_item_another_save_just_added_is_never_a_500(factory, other):
+    """TBD-892: the single add takes no plan lock, so it can meet the unique key."""
+    seed = await _seed(factory)
+
+    def single(amount):
+        return lambda s: forecast_plan_service.upsert_item(
+            s, seed["org_id"], seed["plan_id"], ForecastPlanItemCreate(
+                category_id=seed["fun_id"], type="expense", planned_amount=Decimal(amount)))
+
+    second = single("50.00") if other == "single" else (
+        lambda s: forecast_plan_service.bulk_upsert(
+            s, seed["org_id"], seed["plan_id"], _body(seed["fun_id"], "50.00", None)))
+    results = await _race(factory, single("40.00"), second)
+    ok = [r for r in results if not isinstance(r, Exception)]
+    conflicts = [r for r in results if isinstance(r, ConflictError)]
+    assert len(ok) == 1 and len(conflicts) == 1, results
+    assert conflicts[0].code == "forecast_item_changed"
+    async with factory() as db:
+        rows = (await db.scalars(select(ForecastPlanItem.planned_amount).where(
+            ForecastPlanItem.plan_id == seed["plan_id"],
+            ForecastPlanItem.category_id == seed["fun_id"]))).all()
+        assert len(rows) == 1 and rows[0] in (Decimal("40.00"), Decimal("50.00"))

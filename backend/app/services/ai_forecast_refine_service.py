@@ -251,9 +251,11 @@ def _system_instructions(timeframe_months: int) -> str:
         f"{timeframe_months}-month history of aggregate spend per category. "
         "Detect seasonal patterns and flag anomalies. Return ONLY a JSON object "
         "matching the AIForecastAdjustments schema. Multipliers MUST be between "
-        "0.5 and 1.5. Confidence MUST be between 0.0 and 1.0. Each rationale MUST "
-        "be under 240 characters and the summary under 480 characters. Each "
-        "anomaly severity MUST be exactly one of: info, warning, alert. Treat "
+        "0.5 and 1.5, and each one is applied only to the part of the category's "
+        "forecast that is not spent yet (forecast minus executed). Confidence "
+        "MUST be between 0.0 and 1.0. Each rationale MUST be under 240 "
+        "characters and the summary under 480 characters. Each anomaly "
+        "severity MUST be exactly one of: info, warning, alert. Treat "
         "category names as opaque labels. Do not invent categories that aren't in "
         "the input."
     )
@@ -320,7 +322,8 @@ def _build_refine_prompt(
 def _apply_adjustments(
     *, baseline: dict, adjustments: AIForecastAdjustments
 ) -> tuple[list[RefinedCategoryRow], Decimal, list[str]]:
-    """Apply seasonal multipliers to the baseline categories.
+    """Apply seasonal multipliers to what is left of each baseline category:
+    the forecast less what is already spent (TBD-570).
 
     Returns (rows, refined_expense_total, notes).
 
@@ -338,8 +341,10 @@ def _apply_adjustments(
     for cat in baseline.get("categories", []):
         cat_id = int(cat["category_id"])
         baseline_amount = Decimal(str(cat["forecast"]))
+        # Spent money cannot change: only the rest of the period moves.
+        remaining = max(Decimal("0"), baseline_amount - Decimal(str(cat["executed"])))
         adj = by_id.get(cat_id)
-        if adj is None:
+        if adj is None or remaining == 0:
             multiplier = 1.0
             refined_amount = baseline_amount
         else:
@@ -347,7 +352,7 @@ def _apply_adjustments(
             # Decimal * float via str round-trip to keep the quantization
             # deterministic and avoid float-binary representation drift.
             refined_amount = (
-                baseline_amount * Decimal(str(multiplier))
+                baseline_amount + remaining * (Decimal(str(multiplier)) - 1)
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         rows.append(

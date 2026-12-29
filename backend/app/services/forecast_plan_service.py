@@ -1198,7 +1198,15 @@ async def upsert_item(
         )
         db.add(new_item)
 
-    await db.commit()
+    # Another save can add the same (category, type) after the read above.
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError(
+            "This plan item was changed by another save. Reload the plan and try again.",
+            code="forecast_item_changed",
+        )
     await db.refresh(plan, ["billing_period", "items"])
     return await _build_response(db, org_id, plan, today=today)
 

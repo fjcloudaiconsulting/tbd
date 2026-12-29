@@ -327,6 +327,16 @@ const LOAN_WITH_PAYMENT: AccountMonthEndForecastResponse = {
   ],
 };
 
+it.each([
+  [CC_WITH_PAYMENT, "2026-05-16", "Payment €500.00 was due 2026-05-01"],
+  [LOAN_WITH_PAYMENT, "2026-05-16", "Payment €232.00 was due 2026-05-15"],
+  [LOAN_WITH_PAYMENT, "2026-05-15", "Payment €232.00 on 2026-05-15"],
+  [LOAN_WITH_PAYMENT, "2026-05-14", "Payment €232.00 on 2026-05-15"],
+])("labels projected payments relative to the series start (case %#)", (data, series_start, expected) => {
+  render(<AccountMonthEndForecast {...defaults({ forecast: { ...data, series_start } })} />);
+  expect(screen.getByText(expected)).toBeInTheDocument();
+});
+
 describe("AccountMonthEndForecast — loan projected payment", () => {
   it("renders a muted Payment line from loan_payments", () => {
     render(<AccountMonthEndForecast {...defaults({ forecast: LOAN_WITH_PAYMENT })} />);

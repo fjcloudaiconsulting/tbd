@@ -207,6 +207,9 @@ export default function AIForecastRefineReviewModal({
                 </table>
               </div>
               <p className="mt-3 text-xs text-text-muted">
+                Adjustments change only the rest of the period, not what you have already spent.
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
                 {acceptedCount} of {adjustments.length} adjustments selected.
                 Net change: {acceptedDelta > 0 ? "+" : ""}
                 {money(acceptedDelta)}.

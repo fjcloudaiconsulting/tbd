@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import os
 from collections.abc import AsyncIterator
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 import pytest_asyncio
@@ -142,8 +143,8 @@ _FAKE_BASELINE = {
         "excluded_account_count": 0,
     },
     "categories": [
-        {"category_id": 1, "category_name": "Rent", "forecast": "1500"},
-        {"category_id": 2, "category_name": "Food", "forecast": "600"},
+        {"category_id": 1, "category_name": "Rent", "executed": "0", "forecast": "1500"},
+        {"category_id": 2, "category_name": "Food", "executed": "0", "forecast": "600"},
     ],
 }
 
@@ -851,3 +852,50 @@ async def test_f_rf2_unreadable_entitlements_are_a_typed_refusal_not_a_500(
     est = await svc.estimate_refine(db_session, org_id=seeded_org.id, period_start=None,
                                     timeframe_months=6, scope=Scope.TOP_20)
     assert (est.can_proceed, est.reason) == (False, "platform_ai_unavailable")
+
+
+# ---------- TBD-570: spent money never moves ---------------------------
+
+
+@pytest.mark.parametrize("multiplier", [0.5, 1.0, 1.5])
+@pytest.mark.parametrize(
+    "executed,forecast",
+    [("400.00", "450.00"), ("400.00", "400.00"), ("0", "100.01"), ("-20.00", "80.00")],
+)
+def test_multiplier_moves_only_the_unspent_part(executed, forecast, multiplier):
+    from app.schemas.ai_forecast import AIForecastAdjustments
+
+    rows, total, _ = svc._apply_adjustments(
+        baseline={
+            "categories": [
+                {
+                    "category_id": 1,
+                    "category_name": "Food",
+                    "executed": executed,
+                    "forecast": forecast,
+                }
+            ]
+        },
+        adjustments=AIForecastAdjustments.model_validate(
+            {
+                "seasonal": [
+                    {
+                        "category_id": 1,
+                        "category_name": "Food",
+                        "multiplier": multiplier,
+                        "rationale": "r",
+                    }
+                ],
+                "anomalies": [],
+                "confidence": 0.5,
+                "summary": "ok",
+            }
+        ),
+    )
+    spent, planned = Decimal(executed), Decimal(forecast)
+    expected = (spent + Decimal(str(multiplier)) * (planned - spent)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    assert rows[0].refined_forecast == total == expected
+    # Nothing left to spend: the row reports that nothing was adjusted.
+    assert rows[0].multiplier == (1.0 if spent == planned else multiplier)

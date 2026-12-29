@@ -215,6 +215,19 @@ async def _seed_org_with_data(
                 description="seed",
             )
         )
+        # Still to be paid: the only part a multiplier may change.
+        db.add(
+            Transaction(
+                org_id=org.id,
+                account_id=account.id,
+                category_id=category.id,
+                date=period_start + datetime.timedelta(days=5),
+                amount=Decimal("50.00"),
+                type=TransactionType.EXPENSE,
+                status=TransactionStatus.PENDING,
+                description="seed-pending",
+            )
+        )
         # Historical row from a month ago -> contributes to the
         # 6-month history aggregate the refinement service builds.
         db.add(
@@ -365,11 +378,11 @@ async def test_happy_path_applies_multiplier(session_factory):
     assert body["provenance"]["ai_applied"] is True
     assert body["provenance"]["confidence"] == 0.78
     assert body["provenance"]["model"] == "mock-model"
-    # The seeded category had a baseline forecast of 100.00 (one settled
-    # transaction in the period). 1.2x -> 120.00.
+    # Baseline 150.00: 100.00 settled and 50.00 pending. 1.2x moves only the
+    # pending part: 100.00 + 60.00.
     cat = next(c for c in body["categories"] if c["category_id"] == seed["category_id"])
-    assert Decimal(cat["baseline_forecast"]) == Decimal("100.00")
-    assert Decimal(cat["refined_forecast"]) == Decimal("120.00")
+    assert Decimal(cat["baseline_forecast"]) == Decimal("150.00")
+    assert Decimal(cat["refined_forecast"]) == Decimal("160.00")
     assert cat["multiplier"] == 1.2
     # Anomaly surfaced.
     assert len(body["anomalies"]) == 1
@@ -440,6 +453,7 @@ async def test_out_of_band_multiplier_is_clamped_not_rejected(session_factory):
         c for c in body["categories"] if c["category_id"] == seed["category_id"]
     )
     assert row["multiplier"] == 1.5  # clamped, never the rogue 5.0
+    assert Decimal(row["refined_forecast"]) == Decimal("175.00")
 
 
 @pytest.mark.asyncio

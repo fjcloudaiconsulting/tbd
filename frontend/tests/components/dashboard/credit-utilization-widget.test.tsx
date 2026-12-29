@@ -188,12 +188,18 @@ describe("CreditUtilizationWidget", () => {
     expect(link).toHaveAttribute("href", "/accounts");
   });
 
-  it("shows a 'Next payment' chip sourced from the forecast's cc_payments, joined by account_id", () => {
+  it.each([
+    [undefined, "Next payment €300.00 on 2026-07-15"],
+    ["2026-07-14", "Next payment €300.00 on 2026-07-15"],
+    ["2026-07-15", "Next payment €300.00 on 2026-07-15"],
+    ["2026-07-16", "Payment €300.00 was due 2026-07-15"],
+  ])("labels the matching payment when the series starts on %s", (series_start, expected) => {
     mockWith({
       activeAccounts: [
         makeAccount({ id: 7, name: "Amex", balance: -300, credit_limit: 1000, currency: "EUR" }),
       ],
       accountMonthEndForecast: {
+        series_start,
         period_start: "2026-07-01",
         period_end: "2026-07-31",
         totals: [],
@@ -213,8 +219,6 @@ describe("CreditUtilizationWidget", () => {
       },
     });
     render(<CreditUtilizationWidget />);
-    expect(screen.getByText(/Next payment/)).toBeInTheDocument();
-    expect(screen.getByText(/300/)).toBeInTheDocument();
-    expect(screen.getByText(/2026-07-15/)).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 });
