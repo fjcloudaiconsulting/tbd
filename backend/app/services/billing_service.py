@@ -235,6 +235,45 @@ async def resolve_period_for_read(
     return period
 
 
+async def planning_period_end(
+    db: AsyncSession, org_id: int, period: BillingPeriod,
+) -> datetime.date:
+    """End of one planning cycle, without stretching a lapsed cycle to today."""
+    end = await period_effective_end(db, org_id, period)
+    if end is not None:
+        return end
+    # No later row yet. Use the same boundary as ensure_future_periods,
+    # including a change of billing day since this period opened.
+    following = await plan_future_periods(db, org_id, period.start_date, count=1)
+    next_start = following[0][0] if following else period.start_date + relativedelta(months=1)
+    return next_start - datetime.timedelta(days=1)
+
+
+async def resolve_suggestion_period(
+    db: AsyncSession, org_id: int, period_start: datetime.date | None,
+    *, today: datetime.date,
+) -> BillingPeriod:
+    """The open period (the default) or the one right after it. READ-ONLY.
+
+    A next period with no row yet comes back UNSAVED (``id`` is ``None``), as
+    :func:`ensure_future_periods` would add it. Never add it to the session.
+    """
+    current = await resolve_period_for_read(db, org_id, None, today=today)
+    if period_start is None or period_start == current.start_date:
+        return current
+    following = await db.scalar(
+        select(BillingPeriod)
+        .where(BillingPeriod.org_id == org_id, BillingPeriod.start_date > current.start_date)
+        .order_by(BillingPeriod.start_date).limit(1)
+    )
+    if following is None:
+        for start, end in await plan_future_periods(db, org_id, current.start_date, count=1):
+            following = BillingPeriod(org_id=org_id, start_date=start, end_date=end)
+    if following is None or following.start_date != period_start:
+        raise ValidationError("Choose the open billing period or the next one")
+    return following
+
+
 async def list_periods(db: AsyncSession, org_id: int) -> list[BillingPeriod]:
     result = await db.execute(
         select(BillingPeriod)

@@ -15,12 +15,13 @@ from app.schemas.budget import (
     CopyBudgetsRequest,
 )
 from app.schemas.budget_draft import BudgetDraftResponse
-from app.services import budget_draft_service, budget_service as svc
+from app.schemas.suggestion_base import BudgetSuggestionBase
+from app.services import budget_draft_service, budget_service as svc, suggestion_base_service
 from app.services.feature_gate import Feature
 from app.services.feature_gate import require_feature as require_product_area
 
 # Router-level product gate (TBD-197). An org that switched Budgets off in
-# Settings → Planning tools gets a hard 404 on all eight handlers, not a 403:
+# Settings → Planning tools gets a hard 404 on every handler, not a 403:
 # the surface is meant to be invisible, and the frontend already hides the nav
 # entry and replaces the page with a one-line notice.
 #
@@ -42,6 +43,16 @@ async def list_budgets(
     period_start: datetime.date | None = Query(default=None),
 ):
     return await svc.list_budgets(db, current_user.org_id, period_start=period_start)
+
+
+@router.get("/suggestion-base", response_model=BudgetSuggestionBase)
+async def get_budget_suggestion_base(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    period_start: datetime.date | None = Query(default=None),
+):
+    """Calculated amounts for the open or next period, and its budgets. No AI, no writes."""
+    return await suggestion_base_service.budget_base(db, current_user.org_id, period_start=period_start)
 
 
 @router.post("", response_model=BudgetResponse, status_code=201)
