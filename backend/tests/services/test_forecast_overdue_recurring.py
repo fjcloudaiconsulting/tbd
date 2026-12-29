@@ -26,14 +26,15 @@ was committed.
 
 The clock is injected in every test; fixtures are anchored to
 ``date.today() ± n`` rather than to literals
-(``reference_wall_clock_date_bomb_tests``). F17 is the one exception and says
-why.
+(``reference_wall_clock_date_bomb_tests``). F17a and F17b are the exceptions and
+say why.
 """
 from __future__ import annotations
 
 import datetime
 from decimal import Decimal
 
+import pytest
 import pytest_asyncio
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import event, select
@@ -748,7 +749,18 @@ def test_f17a_the_walk_is_iterated_and_staleness_does_not_change_the_window():
 #        generation. The fence the shared iteration budget needed and lacked.
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
+@pytest.mark.parametrize(
+    ("today", "window_days", "expected"),
+    [
+        # Feb 1..28: p_start + 0/7/14/21.
+        pytest.param(datetime.date(2026, 2, 11), 28, Decimal("400"), id="28-day-window"),
+        # Mar 1..31: p_start + 0/7/14/21/28.
+        pytest.param(datetime.date(2026, 3, 11), 31, Decimal("500"), id="31-day-window"),
+    ],
+)
+async def test_f17b_deeply_stale_frontier_conserves_forecast_net(
+    db_session, today, window_days, expected
+):
     """FENCE. The shared iteration budget was a live conservation defect.
 
     ``occurrences_in_window`` used to spend ONE budget across its fast-forward
@@ -794,8 +806,12 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
 
     Wrong implementations killed:
       * an iteration budget on the fast-forward loop, shared or separate —
-        ``before.forecast_net`` is 0 instead of -500;
+        ``before.forecast_net`` is 0 instead of ``-expected``;
       * a fast-forward that returns ``[]`` on ANY bound it cannot reach.
+
+    Fixed dates, not ``today ± n``: the weekly grid starts ON ``p_start``, so a
+    28-day window holds four occurrences and a longer one holds five. On the
+    real clock the expected total would depend on the month the test runs in.
 
     ⚠ The truncation is driven through ``compute_forecast`` and a real
     ``generate_due_transactions`` run, not through a direct helper call: the
@@ -807,7 +823,6 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
     STILL before ``p_start`` — that intermediate state is the one the old code
     could not project.
     """
-    today = datetime.date.today()
     seed, p_start, window_end = await _seed_on_grid(db_session, today=today, days_before=10)
     stale_steps = 521
     frontier = p_start - datetime.timedelta(weeks=stale_steps)
@@ -818,9 +833,8 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
         "fixture must cross GENERATION's per-run cap"
     )
     assert frontier + datetime.timedelta(weeks=stale_steps) == p_start
-    # The in-window count is five: p_start + 0/7/14/21/28. By construction of
-    # `_safe_month_anchor` + `_calendar_fallback`, window_end is p_start + 27..30
-    # days, so this holds without an assert that would be a tautology.
+    # The window is the length this case is about: it decides four or five.
+    assert (window_end - p_start).days + 1 == window_days
 
     db_session.add(_template(
         seed, amount=Decimal("100.00"), frequency="weekly", next_due_date=frontier,
@@ -830,7 +844,7 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
     before = await forecast_service.compute_forecast(
         db_session, seed["org_id"], today=today
     )
-    assert Decimal(before["recurring_expense"]) == Decimal("500")   # 5 x 100, not 0
+    assert Decimal(before["recurring_expense"]) == expected   # not 0
     assert Decimal(before["pending_expense"]) == Decimal("0")
     nets = [Decimal(before["forecast_net"])]
 
@@ -856,15 +870,15 @@ async def test_f17b_deeply_stale_frontier_conserves_forecast_net(db_session):
         )
         nets.append(Decimal(fc["forecast_net"]))
 
-    # THE fence. Not `['0', '-500.00', '-500.00', '-500.00']`.
-    assert nets == [Decimal("-500")] * 4
+    # THE fence. Not `[0, -expected, -expected, -expected]`.
+    assert nets == [-expected] * 4
 
     # And the amount really did change buckets rather than sitting still.
     final = await forecast_service.compute_forecast(
         db_session, seed["org_id"], today=today
     )
     assert Decimal(final["recurring_expense"]) == Decimal("0")
-    assert Decimal(final["pending_expense"]) == Decimal("500")
+    assert Decimal(final["pending_expense"]) == expected
 
 
 # ─────────────────────────────────────────────────────────────────────────────

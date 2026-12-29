@@ -419,9 +419,8 @@ async def get_plan_for_period(
 
 _TEMPLATE_MATCH_TOLERANCE = Decimal("0.10")
 # Bound on the backward slot walk below, for a frontier set far ahead of the
-# period (a weekly template starting years out). Local on purpose: the shared
-# ``date_utils.MAX_OCCURRENCE_ITERATIONS`` is generation's cap and is being
-# retired from that module (TBD-338).
+# period (a weekly template starting years out). This walk's own bound,
+# unrelated to generation's per-run cap.
 _MAX_SLOT_WALK_STEPS = 600
 
 
