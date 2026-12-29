@@ -141,18 +141,55 @@ async def test_an_empty_plan_budget_shows_once_money_is_spent_on_it(factory, w):
     assert await _budgets(factory, w["org"], PERIOD_START) == {w["other_cat"]: D(0), master: D(0)}
 
 
-async def test_adding_a_budget_on_an_empty_plan_budget_sets_its_amount(factory, w):  # noqa: F811
-    """The list hides that row, so a refusal would name a budget nobody sees."""
+async def _create(db, org: int, category_id: int, amount: str) -> Decimal:
+    return (await budget_service.create_budget(db, org, BudgetCreate(category_id=category_id, amount=D(amount)))).amount
+
+
+async def test_creating_over_a_hidden_plan_budget_sets_it_once(factory, w):  # noqa: F811
+    """The list hides that row, so a refusal would name a budget nobody sees.
+    The first create wins, also over a session that loaded the row before it."""
     master = await _start(factory, w, monthly_budget=None, goals=[_goals(w)[0]])
-    for amount in ("50", "60"):
+    async with factory() as stale:
+        kept = await stale.scalar(select(Budget).where(
+            Budget.category_id == master, Budget.period_start == PERIOD_START))
+        assert kept.amount == 0
         async with factory() as db:
-            body = BudgetCreate(category_id=master, amount=D(amount))
-            if amount == "50":
-                await budget_service.create_budget(db, w["org"], body)
-            else:
-                with pytest.raises(ConflictError):
-                    await budget_service.create_budget(db, w["org"], body)
-    assert await _budgets(factory, w["org"], PERIOD_START) == {master: D("50")}
+            assert await _create(db, w["org"], master, "60") == D("60")
+        with pytest.raises(ConflictError):
+            await _create(stale, w["org"], master, "90")
+    assert await _budgets(factory, w["org"], PERIOD_START) == {master: D("60")}
+
+
+async def test_a_create_that_loses_after_its_checks_changes_nothing(factory, w, monkeypatch):  # noqa: F811
+    master = await _start(factory, w, monthly_budget=None, goals=[_goals(w)[0]])
+    real = budget_service.is_hidden
+
+    async def beaten(db, org_id, budget, **k):
+        hidden = await real(db, org_id, budget, **k)
+        monkeypatch.setattr(budget_service, "is_hidden", real)
+        async with factory() as other:
+            await _create(other, org_id, master, "60")
+        return hidden
+
+    monkeypatch.setattr(budget_service, "is_hidden", beaten)
+    async with factory() as db:
+        with pytest.raises(ConflictError):
+            await _create(db, w["org"], master, "90")
+    assert await _budgets(factory, w["org"], PERIOD_START) == {master: D("60")}
+
+
+async def test_creating_over_a_zero_budget_the_list_shows_is_refused(factory, w):  # noqa: F811
+    """An ordinary 0 budget, and a plan's once money is spent on it."""
+    master = await _start(factory, w, monthly_budget=None, goals=[_goals(w)[0]])
+    await _spend(factory, w, master, "50", TODAY)
+    async with factory() as db:
+        db.add(Budget(org_id=w["org"], category_id=w["other_cat"], amount=D(0), period_start=PERIOD_START))
+        await db.commit()
+    for category_id in (master, w["other_cat"]):
+        async with factory() as db:
+            with pytest.raises(ConflictError):
+                await _create(db, w["org"], category_id, "75")
+    assert await _budgets(factory, w["org"], PERIOD_START) == {master: D(0), w["other_cat"]: D(0)}
 
 
 async def test_a_plan_stays_out_of_another_org_and_of_periods_before_it_started(factory, w):  # noqa: F811

@@ -130,13 +130,13 @@ async def _create_preview(ctx: ToolContext, args) -> Preview:
     taken = await ctx.db.scalar(select(Budget).where(
         Budget.org_id == ctx.org_id, Budget.category_id == cat.id, Budget.period_start == period[0],
     ))
-    if taken and taken.amount:
+    if taken and not await budget_service.is_hidden(ctx.db, ctx.org_id, taken):
         raise ToolError("conflict", "this category already has a budget in that period")
     currency = await _currency(ctx)
     return Preview(
         summary=f"Create a budget of {args.amount:.2f}" + (f" {currency}" if currency else "")
         + f" for the period starting {period[0].isoformat()}",
-        # A 0 budget (a started plan's, with nothing due) is set, not added.
+        # A started plan's empty budget, which the list hides, is set, not added.
         changes=[Change("budgets", taken.id, "amount", f"{taken.amount:.2f}", f"{args.amount:.2f}", currency)]
         if taken else _budget_inserts([(cat.id, args.amount)], period, currency, 1),
         context={"category_name": cat.name, "period_start": period[0].isoformat()},

@@ -28,7 +28,7 @@ from app.services.feature_gate import Feature
 from tests.agent.test_actions import (  # noqa: F401  (fixtures)
     P_START, _confirm, _invoke, _refused, _rows, engine, factory, w,
 )
-from tests.agent.test_agent_honesty import NEXT, _floor, _forecast, _ids, _rent, _subs
+from tests.agent.test_agent_honesty import NEXT, _add, _floor, _forecast, _ids, _rent, _subs
 
 
 async def _apply(f, a, tool, args, uid=None):
@@ -56,8 +56,12 @@ async def test_create_a_budget_for_me(factory, w):
 
 async def test_create_refuses_what_the_service_refuses(factory, w):
     a = w["A"]
-    [sub] = await _ids(factory, Category(org_id=a["org"], name="Sub", type=CategoryType.EXPENSE, parent_id=a["c1"]))
+    [sub, zero] = await _ids(
+        factory, Category(org_id=a["org"], name="Sub", type=CategoryType.EXPENSE, parent_id=a["c1"]),
+        Category(org_id=a["org"], name="Zero", type=CategoryType.EXPENSE))
+    await _add(factory, Budget(org_id=a["org"], category_id=zero, amount=Decimal(0), period_start=P_START))
     cases = [
+        ({"category_id": zero, "amount": "1.00"}, "conflict"),  # a 0 budget the list shows
         ({"category_id": sub, "amount": "1.00"}, "invalid_arguments"),
         ({"category_id": a["c1"], "amount": "1.00"}, "conflict"),  # Food is budgeted already
         ({"category_id": w["B"]["c1"], "amount": "1.00"}, "invalid_arguments"),  # another org's

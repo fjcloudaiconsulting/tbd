@@ -8,7 +8,7 @@ subcategories of that master within the period dates.
 import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -195,6 +195,14 @@ async def list_budgets(
     return responses
 
 
+async def is_hidden(
+    db: AsyncSession, org_id: int, budget: Budget, *, today: datetime.date | None = None,
+) -> bool:
+    """Whether ``list_budgets`` leaves this row out: a started plan's empty Budget."""
+    return not budget.amount and budget.id not in {
+        b.id for b in await list_budgets(db, org_id, budget.period_start, today=today)}
+
+
 async def create_budget(
     db: AsyncSession, org_id: int, body: BudgetCreate,
     period_start: datetime.date | None = None,
@@ -238,11 +246,14 @@ async def create_budget(
             period_end=period.end_date,
         )
         db.add(budget)
-    elif budget.amount:
-        raise ConflictError("Budget already exists for this category in the current period")
     else:
-        # A 0 Budget can be hidden (``list_budgets``), so creating one sets it.
-        budget.amount = body.amount
+        # Creating over a hidden row sets it. Guarded in the UPDATE: of two
+        # concurrent creates the first wins, whatever this session has loaded.
+        claimed = await is_hidden(db, org_id, budget, today=today) and (await db.execute(
+            update(Budget).where(Budget.id == budget.id, Budget.amount == 0).values(amount=body.amount)
+        )).rowcount
+        if not claimed:
+            raise ConflictError("Budget already exists for this category in the current period")
     await db.commit()
     await db.refresh(budget, ["category"])
 
