@@ -263,7 +263,7 @@ async def test_delete_org_cascade_removes_all_children_and_keeps_other_org(
         "transactions", "forecast_plan_items", "budgets", "invitations",
         "recurring_transactions", "forecast_plans", "billing_periods",
         "accounts", "account_types", "category_rules", "categories",
-        "settings", "org_feature_overrides", "org_limit_overrides", "users",
+        "org_settings", "org_feature_overrides", "org_limit_overrides", "users",
         "subscriptions",
         "organizations",
     }
