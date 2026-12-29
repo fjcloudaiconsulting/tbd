@@ -30,7 +30,7 @@ from app.services.billing_service import (
     resolve_suggestion_period,
 )
 from app.services.budget_draft_service import _gather_draft_facts
-from app.services.forecast_plan_service import plan_populate
+from app.services.forecast_plan_service import GroupSources, compute_group_sources, plan_populate
 from app.services.transaction_filters import (
     effective_period_date_expr,
     org_currency_filter,
@@ -169,6 +169,19 @@ async def forecast_base(
             key = (categories[key[0]][1] or key[0], key[1])
         committed[key] = committed.get(key, ZERO) + amount
 
+    sources: dict[tuple[int, str], GroupSources] = {}
+    for item_type in {i.type.value for i in items}:
+        for key, group in (await compute_group_sources(
+            db, org_id, period.start_date, end, currency_scope=scope, today=today,
+            group_key=lambda c, t=item_type: c if (c, t) in keys else categories[c][1] or c,
+        )).items():
+            if key[1] == item_type:
+                sources[key] = group
+
+    def recurring_minimum(item: ForecastPlanItem) -> Decimal:
+        now = sources.get((item.category_id, item.type.value))
+        return now.recurring + max(now.history, now.own_rows) if now and now.recurring > 0 else ZERO
+
     def named(category_id: int, item_type: ForecastItemType) -> dict:
         name, parent_id = categories[category_id]
         return {"category_id": category_id, "category_name": name,
@@ -187,7 +200,8 @@ async def forecast_base(
         existing=[
             ExistingForecastRow(
                 **named(i.category_id, i.type), item_id=i.id,
-                planned_amount=i.planned_amount, source=i.source.value)
+                planned_amount=i.planned_amount, source=i.source.value,
+                recurring_minimum=recurring_minimum(i))
             for i in items
         ],
     )

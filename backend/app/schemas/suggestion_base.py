@@ -64,6 +64,9 @@ class ExistingForecastRow(_ForecastRow):
     item_id: int
     planned_amount: Decimal
     source: Literal["manual", "recurring", "history"]
+    # What Refresh would plan here now if a recurring bill or income falls in
+    # the period, else zero. ``planned_amount`` and ``source`` can be older.
+    recurring_minimum: Decimal
 
 
 class ForecastSuggestionBase(BaseModel):
