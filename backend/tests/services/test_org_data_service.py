@@ -35,6 +35,7 @@ from app.models.forecast_plan import (
 )
 from app.models.invitation import Invitation
 from app.models.recurring import Frequency, RecurringTransaction
+from app.models.scenario import PlanGoal, Scenario, ScenarioType
 from app.models.settings import OrgSetting
 from app.models.subscription import (
     BillingInterval, Plan, Subscription, SubscriptionStatus,
@@ -279,6 +280,15 @@ async def _seed_full_org(factory, *, name: str = "Acme") -> dict:
             org_id=org.id, user_id=owner.id, idempotency_key="k" * 16,
             request_hash="0" * 64, response={}, created_at=now,
         ))
+        plan = Scenario(
+            org_id=org.id, user_id=owner.id, name="Lisbon",
+            scenario_type=ScenarioType.CUSTOM, params_json={},
+        )
+        db.add(plan)
+        await db.flush()
+        db.add(PlanGoal(
+            org_id=org.id, scenario_id=plan.id, name="Flights", tier="want", kind="lump",
+        ))
         await db.commit()
 
         return {"org_id": org.id, "owner_id": owner.id}
@@ -303,7 +313,7 @@ async def test_wipe_clears_all_org_scoped_data(session_factory):
         await db.commit()
 
     expected_keys = {
-        "transactions", "forecast_plan_items", "budgets",
+        "scenarios", "plan_goals", "transactions", "forecast_plan_items", "budgets",
         "recurring_transactions", "forecast_plans", "billing_periods",
         "import_batches", "accounts", "account_types", "category_rules",
         "categories", "tags", "transaction_tags", "tag_dictionary_contributors",
@@ -328,7 +338,7 @@ async def test_wipe_clears_all_org_scoped_data(session_factory):
         for model in (Transaction, ForecastPlanItem, Budget, RecurringTransaction,
                       ForecastPlan, BillingPeriod, ImportBatch, Account, AccountType,
                       CategoryRule, Category, Tag, AgentPendingAction,
-                      TransactionBatchKey):
+                      TransactionBatchKey, Scenario, PlanGoal):
             assert await _count(db, model, org_id=seeded["org_id"]) == 0, (
                 f"{model.__name__} not wiped"
             )
@@ -447,7 +457,7 @@ async def test_wipe_does_not_touch_other_orgs(session_factory):
     async with session_factory() as db:
         for model in (Transaction, Budget, Account, AccountType, Category,
                       CategoryRule, BillingPeriod, RecurringTransaction,
-                      ForecastPlan, ForecastPlanItem):
+                      ForecastPlan, ForecastPlanItem, Scenario, PlanGoal):
             assert await _count(db, model, org_id=keep["org_id"]) >= 1, (
                 f"{model.__name__} for keep org unexpectedly wiped"
             )
@@ -496,7 +506,7 @@ async def test_reset_returns_counts_and_wipes_data(session_factory):
     # also re-seeds system defaults after the wipe and reports those
     # counts as `seeded_account_types` and `seeded_categories`.
     expected_keys = {
-        "transactions", "forecast_plan_items", "budgets",
+        "scenarios", "plan_goals", "transactions", "forecast_plan_items", "budgets",
         "recurring_transactions", "forecast_plans", "billing_periods",
         "import_batches", "accounts", "account_types", "category_rules",
         "categories", "tags", "transaction_tags", "tag_dictionary_contributors",

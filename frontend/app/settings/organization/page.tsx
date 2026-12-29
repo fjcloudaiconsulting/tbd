@@ -879,7 +879,7 @@ export default function OrganizationSettingsPage() {
             </div>
             <div className="px-6 py-5 space-y-3">
               <p className="text-sm text-text-secondary">
-                Resetting wipes <strong>transactions, accounts, account types, categories, smart rules, budgets, forecast plans, recurring transactions, and billing periods</strong>. Your organization, members, subscription, settings, feature overrides, and pending invitations are preserved. The action cannot be undone.
+                Resetting wipes <strong>transactions, accounts, account types, categories, smart rules, budgets, forecast plans, plans and their goals, recurring transactions, and billing periods</strong>. Your organization, members, subscription, settings, feature overrides, and pending invitations are preserved. The action cannot be undone.
               </p>
               <p className="text-sm text-text-secondary">
                 Type <code className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-text-primary">RESET {orgName}</code> to confirm:

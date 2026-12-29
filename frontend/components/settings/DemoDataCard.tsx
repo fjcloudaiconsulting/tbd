@@ -223,7 +223,7 @@ export default function DemoDataCard({ user }: Props) {
             </p>
             <p className="text-sm text-text-secondary">
               This wipes every transaction, account, category, budget,
-              forecast plan, recurring template, and billing period in
+              forecast plan, plan, recurring template, and billing period in
               your org, and then loads the demo dataset in their place.
               The action cannot be undone.
             </p>

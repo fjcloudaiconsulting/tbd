@@ -40,7 +40,7 @@ from app.models.tag import Tag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Organization, Role, User
 from app.schemas.recurring import RecurringCreate
-from app.services import billing_service, plan_lifecycle_service, recurring_service
+from app.services import billing_service, org_data_service, plan_lifecycle_service, recurring_service
 from app.services.scheduler.jobs.billing_close import BillingCloseJob
 from tests.routers.test_plan_drafts import _client
 
@@ -569,7 +569,7 @@ async def test_a_broken_link_needs_attention_and_rollover_skips_the_plan(factory
         await db.commit()
     with _client(factory, "alice") as alice:
         attention = alice.get(f"/api/v1/scenarios/{pid}/progress").json()["needs_attention"]
-    assert attention == [f"goal {food.id}: its category is no longer under the plan's category"]
+    assert attention == ['Goal "Food": its category is no longer under the plan\'s category']
     async with factory() as db:
         await billing_service.ensure_future_periods(db, w["org"], count=1)
     assert await _budget_periods(factory, w["org"]) == [PERIOD_START]
@@ -584,7 +584,36 @@ async def test_a_deleted_tag_or_account_needs_attention(factory, w):
         await db.commit()
     async with factory() as db:
         reasons = await plan_lifecycle_service.attention(db, await db.get(Scenario, pid))
-    assert reasons[:2] == ["the plan's tag is gone", "the plan's funding account is gone"]
+    assert reasons[:2] == ["The plan's tag is gone", "The plan's funding account is gone"]
+
+
+async def test_a_reset_removes_a_started_plan(factory, w):
+    """TBD-902. The reset left the plan Active with every link gone, on top of
+    the demo data loaded next."""
+    pid = await _start(factory, w)
+    async with factory() as db:
+        counts = await org_data_service.reset_org_data(db, org_id=w["org"])
+    assert counts["scenarios"] == 1 and counts["plan_goals"] == len(_goals(w))
+    with _client(factory, "alice") as alice:
+        assert alice.get("/api/v1/scenarios").json() == []
+        assert alice.get(f"/api/v1/scenarios/{pid}").status_code == 404
+
+
+async def test_a_plan_an_earlier_reset_left_behind_can_be_deleted(factory, w):
+    """Those plans are still there: Active, every link NULL, their rows gone."""
+    pid = await _start(factory, w)
+    async with factory() as db:
+        await db.execute(update(PlanGoal).values(category_id=None, account_id=None, funding_recurring_id=None))
+        await db.execute(update(Scenario).values(category_id=None, tag_id=None, funding_account_id=None))
+        await db.execute(delete(RecurringTransaction))
+        await db.execute(delete(Budget))
+        await db.execute(delete(BillingPeriod))
+        await db.commit()
+    with _client(factory, "alice") as alice:
+        reasons = alice.get(f"/api/v1/scenarios/{pid}/progress").json()["needs_attention"]
+        assert 'Goal "Food": its category is gone' in reasons
+        assert alice.delete(f"/api/v1/scenarios/{pid}").status_code == 204
+        assert alice.get("/api/v1/scenarios").json() == []
 
 
 async def test_edit_after_start_needs_confirmation_and_runs_starts_steps(factory, w):

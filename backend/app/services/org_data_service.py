@@ -38,6 +38,7 @@ from app.models.cc_cycle_payment import CcCyclePayment
 from app.models.forecast_plan import ForecastPlan, ForecastPlanItem
 from app.models.import_batch import ImportBatch
 from app.models.recurring import RecurringTransaction
+from app.models.scenario import PlanGoal, Scenario
 from app.models.tag import Tag, TransactionTag
 from app.models.transaction import Transaction
 from app.models.transaction_batch_key import TransactionBatchKey
@@ -95,6 +96,13 @@ async def wipe_org_data(
     counts: dict[str, int] = {}
 
     # Order matters: delete children before parents.
+    # Plans go first, so a budget rollover cannot act on a half-wiped plan.
+    counts["plan_goals"] = (
+        await db.execute(delete(PlanGoal).where(PlanGoal.org_id == org_id))
+    ).rowcount or 0
+    counts["scenarios"] = (
+        await db.execute(delete(Scenario).where(Scenario.org_id == org_id))
+    ).rowcount or 0
     counts["agent_pending_actions"] = (
         await db.execute(
             delete(AgentPendingAction).where(AgentPendingAction.org_id == org_id)
@@ -289,6 +297,13 @@ async def reset_org_data(
     """
     counts: dict[str, int] = {}
 
+    # Plans first, as in ``wipe_org_data``.
+    counts["plan_goals"] = await _batch_delete_by_pk(
+        db, PlanGoal, org_id, "plan_goals", batch_size
+    )
+    counts["scenarios"] = await _batch_delete_by_pk(
+        db, Scenario, org_id, "scenarios", batch_size
+    )
     counts["agent_pending_actions"] = await _batch_delete_by_pk(
         db, AgentPendingAction, org_id, "agent_pending_actions", batch_size
     )

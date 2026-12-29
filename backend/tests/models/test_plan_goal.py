@@ -149,18 +149,13 @@ async def test_deleting_a_plan_deletes_its_goals(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_org_reset_detaches_plans_instead_of_failing(session_factory):
-    """Reset wipes accounts, categories, tags and recurring rows. The plan
-    and its goal survive with their links cleared. A RESTRICT FK would make
-    the reset raise."""
+async def test_org_reset_removes_plans_and_goals(session_factory):
+    """TBD-902: a kept plan had every link cleared and only showed warnings."""
     async with session_factory() as db:
         ids = await _seed(db)
         await org_data_service.reset_org_data(db, org_id=ids["org_id"])
-        db.expire_all()
-        plan = await db.get(Scenario, ids["plan_id"])
-        goal = await db.get(PlanGoal, ids["goal_id"])
-        assert plan.funding_account_id is plan.category_id is plan.tag_id is None
-        assert goal.category_id is goal.account_id is goal.funding_recurring_id is None
+        for model in (Scenario, PlanGoal):
+            assert await db.scalar(select(func.count()).select_from(model)) == 0
 
 
 @pytest.mark.asyncio
