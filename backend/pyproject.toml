@@ -10,7 +10,7 @@ dependencies = []
 [dependency-groups]
 app = [
     "fastapi==0.165.2",
-    "uvicorn[standard]==0.56.0",
+    "uvicorn[standard]==0.58.0",
     "pydantic[email]==2.14.4",
     "pydantic-settings==2.16.4",
     "sqlalchemy[asyncio]==2.1.10",
@@ -52,7 +52,7 @@ dev = [
 # Excluded on purpose: alembic, ofxtools, pyotp, qrcode, python-multipart.
 mcp = [
     "fastapi==0.165.2",
-    "uvicorn[standard]==0.56.0",
+    "uvicorn[standard]==0.58.0",
     "pydantic[email]==2.14.4",
     "pydantic-settings==2.16.4",
     "sqlalchemy[asyncio]==2.1.10",
