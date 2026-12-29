@@ -315,7 +315,9 @@ export default async function DashboardDocsPage() {
                 <strong>Settled date.</strong> Each row shows the
                 transaction date and, beneath it, the settled date (an
                 em-dash until it settles), because we count a transaction in
-                the period it actually clears.
+                the period it actually clears. A card purchase that is still
+                pending already counts as spent, in the period of its
+                expected settlement date, or of its own date if it has none.
               </li>
               <li>
                 <strong>Sort.</strong> Click a column header (Date,

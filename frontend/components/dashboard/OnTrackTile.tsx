@@ -394,7 +394,8 @@ export default function OnTrackTile({
     );
   }
 
-  // Current period: verdict anchors on actual (settled) spending. Expected
+  // Current period: verdict anchors on actual spending (settled, plus pending
+  // card purchases, TBD-860). Expected
   // spending is shown as a supporting fact, not the verdict driver. YNAB /
   // Monarch / Copilot / Mint all behave this way.
   const pct = executedExpense / plannedExpense;

@@ -1,7 +1,8 @@
 """Tests for forecast_plan_service._compute_actuals_batch — pins the rules
 that align ForecastPlan actuals with budget_service spent computation:
 settled_date for period assignment, transfer halves excluded, subcategories
-rolled into master, settled-status only.
+rolled into master, settled-status only (but for pending card purchases, which
+``test_pending_card_spent`` covers).
 """
 from __future__ import annotations
 

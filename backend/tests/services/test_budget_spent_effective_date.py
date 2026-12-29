@@ -1,6 +1,7 @@
 """Budget spend bucketing aligns to effective_period_date_expr().
 
-For SETTLED rows (the only ones budget spend counts) settled_date is always
+For SETTLED rows (pending card purchases are in ``test_pending_card_spent``)
+settled_date is always
 populated, so switching the period predicate from a raw ``settled_date``
 comparison to ``effective_period_date_expr()`` (= coalesce(settled_date,
 date)) is behavior-identical. These tests are the regression guard for that
