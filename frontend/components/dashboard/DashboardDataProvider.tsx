@@ -61,6 +61,11 @@ import { donutSlices } from "@/lib/dashboard/donut-slices";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import { useBillingPeriods } from "@/lib/hooks/use-billing-periods";
+import { useCategories } from "@/lib/hooks/use-categories";
+import {
+  forecastBarNames,
+  resolveChartFilterName,
+} from "@/lib/dashboard/chart-filter-label";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
 import {
   PAGE_SIZE_KEY_DASHBOARD_RECENT,
@@ -71,7 +76,7 @@ import { usePersistedSort } from "@/lib/hooks/use-persisted-sort";
 import type { PersistedSort } from "@/lib/hooks/use-persisted-sort";
 import { PAGE_SIZE_OPTIONS } from "@/lib/hooks/use-table-state";
 import { readPersisted, writePersisted } from "@/lib/persisted-state";
-import type { Account, BillingPeriod, Budget, Transaction } from "@/lib/types";
+import type { Account, BillingPeriod, Budget, Category, Transaction } from "@/lib/types";
 import type {
   ForecastPlanLike,
   ForecastProjectionLike,
@@ -97,6 +102,7 @@ function isValidPageSize(value: unknown): value is number {
 // doesn't hand a fresh [] to memos/effects on every render.
 const EMPTY_ACCOUNTS: Account[] = [];
 const EMPTY_PERIODS: BillingPeriod[] = [];
+const EMPTY_CATEGORIES: Category[] = [];
 
 // ── Chart row types (mirror LegacyDashboard verbatim) ────────────────────────
 
@@ -284,7 +290,7 @@ export interface DashboardData {
   forecastExpenseItems: ForecastPlanItem[];
   forecastChartRows: ForecastChartRow[];
   // TBD-221: a category_id, not a name. `chartFilterName` is the label for
-  // it, looked up from the rollup rows already in memory.
+  // it, looked up from the chart data already in memory.
   chartFilter: number | null;
   chartFilterName: string | null;
   // TBD-339: each tile passes the `CategoryMatch` its figure was grouped by,
@@ -400,8 +406,14 @@ export function DashboardDataProvider({
     error: periodsError,
     mutate: mutateBillingPeriods,
   } = useBillingPeriods(refsEnabled);
+  // TBD-326: the filter badge and the forecast bars qualify a subcategory name
+  // with its master when two subcategories share a name, so the provider needs
+  // category metadata again. Shared SWR hook: other surfaces already cache
+  // this key.
+  const { data: categoriesData } = useCategories(refsEnabled);
   const accounts = accountsData ?? EMPTY_ACCOUNTS;
   const periods = periodsData ?? EMPTY_PERIODS;
+  const categories = categoriesData ?? EMPTY_CATEGORIES;
 
   // ── Non-SWR settings refs (dashboard-specific) ──────────────────────────────
   const [period, setPeriod] = useState<BillingPeriod | null>(null);
@@ -783,11 +795,11 @@ export function DashboardDataProvider({
   }, [realPeriodStart, budgetsDisabled]);
 
   // ── loadAux ─────────────────────────────────────────────────────────────────
-  // The non-SWR settings refs. Accounts + billing periods moved to the shared
-  // SWR hooks above (SWR Phase 2); categories were already dropped (FIX 7);
-  // budgets are loaded per-period in loadBudgets (Phase 2b). What remains is
-  // the current-period fallback + billing cycle day, both dashboard-specific
-  // settings lookups.
+  // The non-SWR settings refs. Accounts + billing periods come from the shared
+  // SWR hooks above (SWR Phase 2), and categories come from the shared
+  // useCategories hook (TBD-326, for the category labels); budgets are loaded
+  // per-period in loadBudgets (Phase 2b). What remains is the current-period
+  // fallback + billing cycle day, both dashboard-specific settings lookups.
   const loadAux = useCallback(async () => {
     const [per, bc] = await Promise.all([
       apiFetch<BillingPeriod>("/api/v1/settings/billing-period"),
@@ -1236,44 +1248,37 @@ export function DashboardDataProvider({
     [forecast],
   );
 
-  const forecastChartRows = useMemo(
-    () =>
-      forecastExpenseItems.map((it) => ({
-        categoryId: it.category_id,
-        name:
-          it.category_name.length > 12
-            ? it.category_name.slice(0, 12) + "..."
-            : it.category_name,
-        planned: Number(it.planned_amount),
-        actual: Number(it.actual_amount),
-      })),
-    [forecastExpenseItems],
-  );
+  // TBD-326: same-named subcategories get their master on the bar label too.
+  const forecastChartRows = useMemo(() => {
+    const names = forecastBarNames(forecastExpenseItems, categories);
+    return forecastExpenseItems.map((it, i) => ({
+      categoryId: it.category_id,
+      name: names[i],
+      planned: Number(it.planned_amount),
+      actual: Number(it.actual_amount),
+    }));
+  }, [forecastExpenseItems, categories]);
 
   // ── Chart-filter label (TBD-221) ────────────────────────────────────────────
-  // The badge reads its name off the rollup rows already in memory, so the
-  // label and the slice it describes have ONE source of truth. Budget and
+  // The badge reads its name off the chart data already in memory, so the
+  // label and the tile it describes have ONE source of truth. Budget and
   // Forecast bars can filter a category with no settled spend this period and
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
-  // the NUMBER always comes from the server. A master with spend only on its
-  // subcategories is still named here: its slice takes `parent_name`
-  // (TBD-339). A forecast bar on a subcategory has no slice and falls through
-  // to `forecastExpenseItems`.
-  //
-  // Two same-named categories can render as two slices sharing one label —
-  // deliberately TBD-326, split out so a label question cannot gate a
-  // correctness fix. A correct number under an ambiguous label beats a wrong
-  // number under a unique one.
-  const chartFilterName = useMemo(() => {
-    if (chartFilter === null) return null;
-    return (
-      donutDataRaw.find((d) => d.categoryId === chartFilter)?.name ??
-      dashBudgets.find((b) => b.category_id === chartFilter)?.category_name ??
-      forecastExpenseItems.find((it) => it.category_id === chartFilter)
-        ?.category_name ??
-      null
-    );
-  }, [chartFilter, donutDataRaw, dashBudgets, forecastExpenseItems]);
+  // the NUMBER always comes from the server. The spending legend shows masters
+  // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
+  // subcategory: TBD-326 qualifies the badge (and the bar) with the master when
+  // another subcategory shares that name. The filter itself stays keyed on
+  // `chartFilter`, the category id.
+  const chartFilterName = useMemo(
+    () =>
+      resolveChartFilterName(chartFilter, {
+        donutData: donutDataRaw,
+        dashBudgets,
+        forecastExpenseItems,
+        categories,
+      }),
+    [chartFilter, donutDataRaw, dashBudgets, forecastExpenseItems, categories],
+  );
 
   // ── toggleSpendingSort (mirrors LegacyDashboard verbatim) ────────────────────
   const { field: spendingSortField, dir: spendingSortDir, setSort: setSpendingSort } = spendingSort;
@@ -1340,9 +1345,10 @@ export function DashboardDataProvider({
     [dashSortField, dashSortDir, setDashSort],
   );
 
-  // canAdd gates the empty-state copy. LegacyDashboard also required categories,
-  // but the provider intentionally dropped the categories fetch (FIX 7); active
-  // accounts is a sufficient proxy for the "setup incomplete" vs "no data" copy.
+  // canAdd gates the empty-state copy. LegacyDashboard required both accounts
+  // and categories; active accounts alone is kept as a sufficient proxy for the
+  // "setup incomplete" vs "no data" copy. Categories are loaded here only for
+  // the filter badge and forecast bar labels (TBD-326).
   const canAdd = activeAccounts.length > 0;
 
   // ── onToggleTransactionStatus (close reproduction of legacy ordering) ──────
