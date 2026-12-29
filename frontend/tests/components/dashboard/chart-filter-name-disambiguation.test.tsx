@@ -1,8 +1,10 @@
 /**
- * TBD-326 — the filter badge disambiguates same-named subcategories.
+ * TBD-326: the filter badge and the forecast bars disambiguate same-named
+ * subcategories.
  *
  * Both live dashboard shells are covered:
- *   - CustomDashboard: DashboardDataProvider + SpendingDonutWidget.
+ *   - CustomDashboard: DashboardDataProvider + SpendingDonutWidget +
+ *     ForecastBarsWidget.
  *   - LegacyDashboard (flag-gated rollback): app/dashboard/page.tsx.
  *
  * A forecast bar can filter a subcategory, and two subcategories under
@@ -18,6 +20,7 @@ import {
   DashboardDataProvider,
   useDashboard,
 } from "@/components/dashboard/DashboardDataProvider";
+import ForecastBarsWidget from "@/components/dashboard/widgets/ForecastBarsWidget";
 import SpendingDonutWidget from "@/components/dashboard/widgets/SpendingDonutWidget";
 import DashboardPage from "@/app/dashboard/page";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -61,8 +64,19 @@ vi.mock("recharts", async () => {
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
       <div data-testid="responsive-container">{children}</div>
     ),
-    BarChart: ({ children }: { children: React.ReactNode }) => (
-      <div data-testid="bar-chart">{children}</div>
+    BarChart: ({
+      data,
+      children,
+    }: {
+      data?: readonly { name: string }[];
+      children: React.ReactNode;
+    }) => (
+      <div
+        data-testid="bar-chart"
+        data-names={(data ?? []).map((d) => d.name).join("|")}
+      >
+        {children}
+      </div>
     ),
     Bar: ({
       dataKey,
@@ -258,9 +272,35 @@ function listUrls(): string[] {
     .filter((u) => u.startsWith("/api/v1/transactions?"));
 }
 
+/** The labels the Forecast by Category chart draws, in bar order. */
+function barNames(): string[] {
+  const names = screen.getByTestId("bar-chart").getAttribute("data-names")!;
+  return names.replaceAll("\u00a0", " ").split("|");
+}
+
+const EXPECTED_BAR_NAMES = ["Grocer… (Pers…)", "Grocer… (Hous…)", "Dining"];
+
+/** The bar and the badge name the same category, and the query uses its id. */
+async function expectPersonalGroceriesFilter() {
+  await waitFor(() =>
+    expect(
+      screen.getByText(/Filtering: Groceries \(Personal\)/),
+    ).toBeInTheDocument(),
+  );
+  await waitFor(() =>
+    expect(
+      listUrls().some(
+        (u) =>
+          u.includes(`category_id=${GROCERIES_PERSONAL_ID}`) &&
+          u.includes("category_match=exact"),
+      ),
+    ).toBe(true),
+  );
+}
+
 // ── CustomDashboard shell (DashboardDataProvider) ────────────────────────────
 
-describe("TBD-326 — CustomDashboard filter badge", () => {
+describe("TBD-326 — CustomDashboard", () => {
   beforeEach(() => {
     vi.mocked(apiFetch).mockReset();
     window.localStorage.clear();
@@ -366,11 +406,36 @@ describe("TBD-326 — CustomDashboard filter badge", () => {
     expect(screen.getByText(/Filtering: Dining/)).toBeInTheDocument();
     expect(screen.queryByText(/Dining \(Household\)/)).toBeNull();
   });
+
+  it("forecast bars: two namesakes get two labels, a unique name stays bare, and a click still filters by id", async () => {
+    vi.mocked(apiFetch).mockImplementation(
+      makeHandler({
+        plan: forecastPlan([
+          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
+          planItem(2, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
+          planItem(3, DINING_ID, "Dining", HOUSEHOLD_ID),
+        ]),
+      }) as never,
+    );
+
+    renderWithSWR(
+      <DashboardDataProvider>
+        <SpendingDonutWidget />
+        <ForecastBarsWidget />
+      </DashboardDataProvider>,
+    );
+
+    await waitFor(() => expect(barNames()).toEqual(EXPECTED_BAR_NAMES));
+    act(() => {
+      screen.getByTestId("bar-planned").click();
+    });
+    await expectPersonalGroceriesFilter();
+  });
 });
 
 // ── LegacyDashboard shell (app/dashboard/page.tsx) ───────────────────────────
 
-describe("TBD-326 — LegacyDashboard filter badge", () => {
+describe("TBD-326 — LegacyDashboard", () => {
   beforeEach(() => {
     vi.mocked(apiFetch).mockReset();
     window.localStorage.clear();
@@ -433,5 +498,25 @@ describe("TBD-326 — LegacyDashboard filter badge", () => {
       expect(screen.getByText(/Filtering: Dining/)).toBeInTheDocument(),
     );
     expect(screen.queryByText(/Dining \(Household\)/)).toBeNull();
+  });
+
+  it("forecast bars: two namesakes get two labels, a unique name stays bare, and a click still filters by id", async () => {
+    vi.mocked(apiFetch).mockImplementation(
+      makeHandler({
+        plan: forecastPlan([
+          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
+          planItem(2, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
+          planItem(3, DINING_ID, "Dining", HOUSEHOLD_ID),
+        ]),
+      }) as never,
+    );
+
+    render(<DashboardPage />);
+
+    await waitFor(() => expect(barNames()).toEqual(EXPECTED_BAR_NAMES));
+    act(() => {
+      screen.getByTestId("bar-planned").click();
+    });
+    await expectPersonalGroceriesFilter();
   });
 });

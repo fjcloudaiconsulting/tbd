@@ -62,7 +62,10 @@ import { useAccounts } from "@/lib/hooks/use-accounts";
 import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import { useBillingPeriods } from "@/lib/hooks/use-billing-periods";
 import { useCategories } from "@/lib/hooks/use-categories";
-import { resolveChartFilterName } from "@/lib/dashboard/chart-filter-label";
+import {
+  forecastBarNames,
+  resolveChartFilterName,
+} from "@/lib/dashboard/chart-filter-label";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
 import {
   PAGE_SIZE_KEY_DASHBOARD_RECENT,
@@ -403,9 +406,10 @@ export function DashboardDataProvider({
     error: periodsError,
     mutate: mutateBillingPeriods,
   } = useBillingPeriods(refsEnabled);
-  // TBD-326: the filter badge qualifies a subcategory name with its master
-  // when two subcategories share a name, so the provider needs category
-  // metadata again. Shared SWR hook: other surfaces already cache this key.
+  // TBD-326: the filter badge and the forecast bars qualify a subcategory name
+  // with its master when two subcategories share a name, so the provider needs
+  // category metadata again. Shared SWR hook: other surfaces already cache
+  // this key.
   const { data: categoriesData } = useCategories(refsEnabled);
   const accounts = accountsData ?? EMPTY_ACCOUNTS;
   const periods = periodsData ?? EMPTY_PERIODS;
@@ -793,7 +797,7 @@ export function DashboardDataProvider({
   // ── loadAux ─────────────────────────────────────────────────────────────────
   // The non-SWR settings refs. Accounts + billing periods come from the shared
   // SWR hooks above (SWR Phase 2), and categories come from the shared
-  // useCategories hook (TBD-326, for the filter badge); budgets are loaded
+  // useCategories hook (TBD-326, for the category labels); budgets are loaded
   // per-period in loadBudgets (Phase 2b). What remains is the current-period
   // fallback + billing cycle day, both dashboard-specific settings lookups.
   const loadAux = useCallback(async () => {
@@ -1244,19 +1248,16 @@ export function DashboardDataProvider({
     [forecast],
   );
 
-  const forecastChartRows = useMemo(
-    () =>
-      forecastExpenseItems.map((it) => ({
-        categoryId: it.category_id,
-        name:
-          it.category_name.length > 12
-            ? it.category_name.slice(0, 12) + "..."
-            : it.category_name,
-        planned: Number(it.planned_amount),
-        actual: Number(it.actual_amount),
-      })),
-    [forecastExpenseItems],
-  );
+  // TBD-326: same-named subcategories get their master on the bar label too.
+  const forecastChartRows = useMemo(() => {
+    const names = forecastBarNames(forecastExpenseItems, categories);
+    return forecastExpenseItems.map((it, i) => ({
+      categoryId: it.category_id,
+      name: names[i],
+      planned: Number(it.planned_amount),
+      actual: Number(it.actual_amount),
+    }));
+  }, [forecastExpenseItems, categories]);
 
   // ── Chart-filter label (TBD-221) ────────────────────────────────────────────
   // The badge reads its name off the chart data already in memory, so the
@@ -1265,8 +1266,8 @@ export function DashboardDataProvider({
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
   // the NUMBER always comes from the server. The spending legend shows masters
   // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
-  // subcategory: TBD-326 qualifies the badge as "Name (Master)" when another
-  // subcategory shares that name. The filter itself stays keyed on
+  // subcategory: TBD-326 qualifies the badge (and the bar) with the master when
+  // another subcategory shares that name. The filter itself stays keyed on
   // `chartFilter`, the category id.
   const chartFilterName = useMemo(
     () =>
@@ -1347,7 +1348,7 @@ export function DashboardDataProvider({
   // canAdd gates the empty-state copy. LegacyDashboard required both accounts
   // and categories; active accounts alone is kept as a sufficient proxy for the
   // "setup incomplete" vs "no data" copy. Categories are loaded here only for
-  // the filter badge label (TBD-326).
+  // the filter badge and forecast bar labels (TBD-326).
   const canAdd = activeAccounts.length > 0;
 
   // ── onToggleTransactionStatus (close reproduction of legacy ordering) ──────

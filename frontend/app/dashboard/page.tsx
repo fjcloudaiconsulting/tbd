@@ -13,7 +13,10 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import CustomDashboard from "@/components/dashboard/CustomDashboard";
 import type { CategoryMatch, SpendingByCategoryResponse } from "@/components/dashboard/DashboardDataProvider";
 import { donutSlices } from "@/lib/dashboard/donut-slices";
-import { resolveChartFilterName } from "@/lib/dashboard/chart-filter-label";
+import {
+  forecastBarNames,
+  resolveChartFilterName,
+} from "@/lib/dashboard/chart-filter-label";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
 import { fetchAll } from "@/lib/pagination";
 import { formatLocalDate, maskMoneyText, projectedPeriodEnd, todayISO } from "@/lib/format";
@@ -836,19 +839,16 @@ function LegacyDashboard() {
     () => forecast?.items.filter((it) => it.type === "expense") ?? [],
     [forecast],
   );
-  const forecastChartRows = useMemo(
-    () =>
-      forecastExpenseItems.map((it) => ({
-        categoryId: it.category_id,
-        name:
-          it.category_name.length > 12
-            ? it.category_name.slice(0, 12) + "..."
-            : it.category_name,
-        planned: Number(it.planned_amount),
-        actual: Number(it.actual_amount),
-      })),
-    [forecastExpenseItems],
-  );
+  // TBD-326: same-named subcategories get their master on the bar label too.
+  const forecastChartRows = useMemo(() => {
+    const names = forecastBarNames(forecastExpenseItems, categories);
+    return forecastExpenseItems.map((it, i) => ({
+      categoryId: it.category_id,
+      name: names[i],
+      planned: Number(it.planned_amount),
+      actual: Number(it.actual_amount),
+    }));
+  }, [forecastExpenseItems, categories]);
 
   // ── Chart-filter label (TBD-221) ──────────────────────────────────────────
   // The badge reads its name off the chart data already in memory, so the
@@ -857,8 +857,8 @@ function LegacyDashboard() {
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
   // the NUMBER always comes from the server. The spending legend shows masters
   // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
-  // subcategory: TBD-326 qualifies the badge as "Name (Master)" when another
-  // subcategory shares that name. The filter itself stays keyed on
+  // subcategory: TBD-326 qualifies the badge (and the bar) with the master when
+  // another subcategory shares that name. The filter itself stays keyed on
   // `chartFilter`, the category id.
   const chartFilterName = useMemo(
     () =>
