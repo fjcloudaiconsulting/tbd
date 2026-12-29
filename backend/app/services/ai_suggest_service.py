@@ -1,4 +1,4 @@
-"""AI suggestions on top of the calculated figures (TBD-882, design on TBD-868).
+"""AI suggestions on top of the calculated figures (TBD-882, TBD-884, design on TBD-868).
 
 The server calculates every amount; the model may only move one within bounds,
 with a short reason. A row it leaves out, or answers badly, keeps its calculated
@@ -22,16 +22,24 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.schemas.ai_suggest import BudgetSuggestResponse, SuggestedBudgetRow
+from app.schemas.ai_suggest import (
+    BudgetSuggestResponse,
+    ForecastSuggestResponse,
+    ForecastTotals,
+    SuggestedBudgetRow,
+    SuggestedForecastRow,
+)
 from app.schemas.suggestion_base import BudgetSuggestionRow
 from app.services import ai_scrub, suggestion_base_service
 from app.services.ai_dispatch import AIDispatchError, AIDispatchFailed, call_llm_structured
 from app.services.ai_providers.base import NativeNotAvailable, StructuredOutputError
+from app.services.exceptions import ValidationError
 from app.services.platform_ai import PLATFORM_MAX_OUTPUT_TOKENS
 
 logger = logging.getLogger(__name__)
 
 BUDGET_ROUTING_KEY = "smart_budget"
+FORECAST_ROUTING_KEY = "smart_forecast"
 CENT = Decimal("0.01")
 # A suggestion above this many times the calculated amount is refused.
 MAX_FACTOR = 3
@@ -228,4 +236,74 @@ async def suggest_budgets(
         total_suggested=sum((r.suggested_amount for r in suggestions), Decimal("0.00")),
         suggestions=suggestions,
         existing=base.existing,
+    )
+
+
+async def suggest_forecast(
+    db: AsyncSession, org_id: int, *, period_start: datetime.date, instruction: str | None,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> ForecastSuggestResponse:
+    """The items populate would add plus the automatic ones already in the plan.
+    What the user set by hand is ``fixed``: shown, sent as context, never moved."""
+    base = await suggestion_base_service.forecast_base(db, org_id, period_start=period_start)
+    if base.plan_status == "active":
+        raise ValidationError("Cannot modify an active plan. Revert to draft first.")
+    fixed = [i for i in base.existing if i.source == "manual"]
+    rows: list[dict[str, Any]] = [
+        {**r.model_dump(), "item_id": None,
+         "recurring_minimum": r.calculated_amount if r.source == "recurring" else Decimal(0)}
+        for r in base.suggestions]
+    for item in base.existing:
+        if item.source != "manual":
+            row = item.model_dump()
+            row["calculated_amount"] = row.pop("planned_amount")
+            if row["recurring_minimum"] > 0:
+                row["source"] = "recurring"
+            rows.append(row)
+    rows = [r for r in rows if r["calculated_amount"] > 0]
+    recurring = [r.pop("recurring_minimum") for r in rows]
+
+    accepted, fallback = await _ask(
+        session_factory, org_id, routing_key=FORECAST_ROUTING_KEY, period_start=base.period_start,
+        currency=base.currency_scope.currency, instruction=instruction,
+        rows=[
+            _Row(
+                category_name=r["category_name"], calculated=r["calculated_amount"],
+                minimum=max(CENT, r["committed_amount"], least),
+                facts={"type": r["type"]})
+            for r, least in zip(rows, recurring)
+        ],
+        fixed=[{"category_name": i.category_name, "type": i.type, "amount": float(i.planned_amount)}
+               for i in fixed],
+    )
+    suggestions = []
+    for i, row in enumerate(rows):
+        # An automatic item keeps its amount while the period fills up or a bill
+        # is added, so it can be too low. The floor holds without the AI too.
+        planned = max(row["calculated_amount"], recurring[i])
+        amount, reason = accepted.get(i, (max(planned, row["committed_amount"]), None))
+        suggestions.append(SuggestedForecastRow(
+            **row, suggested_amount=amount, suggested_by="calculated" if reason is None else "ai",
+            reasoning=reason or (
+                COMMITTED_REASON if row["committed_amount"] > planned
+                else "Based on your recurring items and recent history." if row["source"] == "recurring"
+                else "Based on your recent history."),
+        ))
+
+    def totals(item_type: str) -> ForecastTotals:
+        of_type = [r for r in suggestions if r.type == item_type]
+        return ForecastTotals(
+            calculated=sum((r.calculated_amount for r in of_type), Decimal("0.00")),
+            suggested=sum((r.suggested_amount for r in of_type), Decimal("0.00")))
+
+    return ForecastSuggestResponse(
+        period_start=base.period_start,
+        currency_scope=base.currency_scope,
+        plan_id=base.plan_id,
+        source="ai" if accepted else "calculated",
+        fallback_reason=fallback,
+        income=totals("income"),
+        expense=totals("expense"),
+        suggestions=suggestions,
+        fixed=fixed,
     )

@@ -79,6 +79,7 @@ DECORATOR_PATTERNS: dict[tuple[str, str], tuple[str, str]] = {
     ("agent", "revert"): ("agent.revert", "10/minute"),
     ("agent", "chat_turn"): ("agent.chat", "20/minute"),
     ("ai_budget", "suggest"): ("ai_budget.suggest", "20/hour"),  # per user
+    ("ai_forecast", "suggest"): ("ai_forecast.suggest", "20/hour"),  # per user
     ("agent_tokens", "mint_agent_token"): ("agent_tokens.mint", "10/hour"),
     ("agent_tokens", "downgrade_agent_token"): ("agent_tokens.update", "30/minute"),
     ("agent_tokens", "revoke_org_agent_token"): ("agent_tokens.org_revoke", "30/minute"),

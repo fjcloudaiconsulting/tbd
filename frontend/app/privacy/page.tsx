@@ -282,6 +282,13 @@ export default function PrivacyPolicyPage() {
                 transaction descriptions, merchants or account names.
               </li>
               <li>
+                Forecast plan suggestions: calculated income and spending
+                amounts for each category, the amounts you set in the plan,
+                category names, the period and your currency, plus the
+                instruction you type, if any. No transaction descriptions,
+                merchants or account names.
+              </li>
+              <li>
                 Plans smart suggestions, when available: the plan type and
                 length, the plan&rsquo;s numeric assumptions, and the average
                 monthly net of each account, without account names.

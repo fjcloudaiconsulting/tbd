@@ -33,13 +33,15 @@ from app.auth.feature_deps import require_feature
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models.user import User
-from app.rate_limit import get_client_ip
+from app.rate_limit import get_client_ip, limiter, user_rate_limit_key
+from app.rate_limit_overrides import dynamic_limit, load_rate_limit_overrides
 from app.schemas.ai_forecast import (
     ForecastRefineEstimate,
     RefineForecastRequest,
     RefinedForecastResponse,
 )
-from app.services import ai_routing_service, audit_service
+from app.schemas.ai_suggest import ForecastSuggestResponse, SuggestRequest
+from app.services import ai_routing_service, ai_suggest_service, audit_service
 from app.services.ai_forecast_refine_service import (
     ROUTING_KEY,
     estimate_refine,
@@ -257,3 +259,49 @@ async def estimate_refine_endpoint(
             can_proceed=False,
             reason="estimate_failed",
         )
+
+
+@router.post(
+    "/suggest",
+    response_model=ForecastSuggestResponse,
+    dependencies=[Depends(require_feature("ai.forecast")), Depends(load_rate_limit_overrides)],
+)
+# Per user: an organization on its own provider key with no cap set has no
+# other limit on spending.
+@limiter.limit(dynamic_limit("ai_forecast.suggest", "20/hour"), key_func=user_rate_limit_key)
+async def suggest(
+    request: Request,
+    body: SuggestRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> ForecastSuggestResponse:
+    """Suggest forecast plan items for the open or next period (TBD-884). Saves nothing.
+
+    The amounts are calculated; the AI may adjust them, following an optional
+    instruction. Without AI the calculated amounts come back with a
+    ``fallback_reason``. The audit row carries no instruction and no reasons.
+    """
+    out = await ai_suggest_service.suggest_forecast(
+        db, current_user.org_id, period_start=body.period_start,
+        instruction=body.instruction, session_factory=session_factory,
+    )
+    await audit_service.record_audit_event(
+        session_factory,
+        event_type="ai.forecast.suggest.requested",
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        target_org_id=current_user.org_id,
+        target_org_name=None,
+        request_id=logs.CONTEXT.get({}).get("request_id"),
+        ip_address=get_client_ip(request),
+        # Nothing to suggest is the user's data, not a failure.
+        outcome="success" if out.fallback_reason in (None, "nothing_to_suggest") else "failure",
+        detail={
+            "source": out.source,
+            "fallback_reason": out.fallback_reason,
+            "suggestion_count": len(out.suggestions),
+            "instruction_present": body.instruction is not None,
+        },
+    )
+    return out
