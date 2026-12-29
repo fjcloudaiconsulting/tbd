@@ -752,7 +752,7 @@ export default async function DocsPage() {
           <section>
             <h2 id="ai-features">AI features</h2>
             <p>
-              The Better Decision has three optional AI helpers. They are off by default and
+              The Better Decision has four optional AI helpers. They are off by default and
               only run when an org admin has turned AI on for the organization and connected
               an AI provider. While AI is off, none of your organization&rsquo;s data is sent
               to any AI provider, and connected AI apps cannot read your data.
@@ -777,6 +777,15 @@ export default async function DocsPage() {
               baseline forecast. You choose how much history and how many categories to analyze
               and see the estimated cost before confirming. The result is a preview you can
               revert; it does not change your saved data.
+            </p>
+            <h3>Suggest budgets (Budgets)</h3>
+            <p>
+              &#34;Suggest budgets&#34; lists an amount for each category that has no budget yet. It is
+              calculated from your recent spending and what is already planned for the period, and
+              works without AI. With AI on, you can add a short instruction, such as &#34;spend less on
+              dining out&#34;, and choose &#34;Suggest with AI&#34;. Each row shows whether its amount comes
+              from AI or from the calculation. Budgets you already set do not change, and nothing is
+              saved until you apply the rows you want.
             </p>
             <h3>Rebalance (Budgets)</h3>
             <p>
