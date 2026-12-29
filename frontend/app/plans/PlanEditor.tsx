@@ -234,8 +234,8 @@ export function PlanEditor({
           Could not load goal progress.
         </p>
       )}
-      {progress.data?.needs_attention.map((reason) => (
-        <p role="alert" className={warning} key={reason}>
+      {progress.data?.needs_attention.map((reason, i) => (
+        <p role="alert" className={warning} key={i}>
           {maskMoneyText(reason)}
         </p>
       ))}

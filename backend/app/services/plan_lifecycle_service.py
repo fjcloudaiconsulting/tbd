@@ -717,35 +717,36 @@ async def attention(db: AsyncSession, plan: Scenario) -> list[str]:
     out = []
     master = await _live(db, Category, plan.category_id, plan.org_id)
     if master is None or master.parent_id is not None:
-        out.append("the plan's category is gone or no longer a master category")
+        out.append("The plan's category is gone or no longer a master category")
     if await _live(db, Tag, plan.tag_id, plan.org_id) is None:
-        out.append("the plan's tag is gone")
+        out.append("The plan's tag is gone")
     goals = [g for g in await plan_draft_service.list_goals(db, plan=plan) if g.enabled]
     today = datetime.date.today()
     specs = {g.id: _series_spec(plan, g, today) for g in goals}
     draws = any(s and s["account_id"] == plan.funding_account_id for s in specs.values())
     if (plan.funding_account_id is not None or draws) and await _live(
             db, Account, plan.funding_account_id, plan.org_id) is None:
-        out.append("the plan's funding account is gone")
+        out.append("The plan's funding account is gone")
     for g in goals:
+        goal = f'Goal "{g.name}"'
         child = await _live(db, Category, g.category_id, plan.org_id)
         if child is None:
-            out.append(f"goal {g.id}: its category is gone")
+            out.append(f"{goal}: its category is gone")
         elif child.parent_id != plan.category_id:
-            out.append(f"goal {g.id}: its category is no longer under the plan's category")
+            out.append(f"{goal}: its category is no longer under the plan's category")
         if (g.account_id is not None or g.kind in _TRANSFER_KINDS and g.monthly_amount) and await _live(
                 db, Account, g.account_id, plan.org_id) is None:
-            out.append(f"goal {g.id}: its account is gone")
+            out.append(f"{goal}: its account is gone")
         spec = specs[g.id]
         if spec is None and g.funding_recurring_id is None:
             continue
         series = await _live(db, RecurringTransaction, g.funding_recurring_id, plan.org_id)
         if series is None:
-            out.append(f"goal {g.id}: its funding series is gone or stopped")
+            out.append(f"{goal}: its funding series is gone or stopped")
         elif (series.category_id, series.account_id, series.to_account_id) != (
                 g.category_id, (spec or {}).get("account_id", series.account_id),
                 (spec or {}).get("to_account_id", series.to_account_id)):
-            out.append(f"goal {g.id}: its funding series was moved to another category or account")
+            out.append(f"{goal}: its funding series was moved to another category or account")
     return out
 
 
