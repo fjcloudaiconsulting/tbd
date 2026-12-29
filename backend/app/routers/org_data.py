@@ -2,7 +2,7 @@
 on the org's own data."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import logging
@@ -43,6 +43,7 @@ def _request_id() -> str | None:
 async def reset_org_data(
     body: OrgDataResetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_org_owner),
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
@@ -172,9 +173,10 @@ async def reset_org_data(
     # admin of the org whose data was reset. Fires only after the
     # audit row is durably persisted (dispatch-after-audit idiom). The reset commits
     # per batch internally, so the notification rows need their own
-    # commit here.
+    # commit here. The emails go out after the response.
     if audit_event_id is not None:
         title, body, link_url = _tpl_org_data_reset(actor_email=actor_email)
+        emails: list[notification_service.DeferredEmail] = []
         await notification_service.dispatch_notification_to_org_admins(
             db,
             org_id=org_id,
@@ -184,6 +186,8 @@ async def reset_org_data(
             body=body,
             link_url=link_url,
             audit_event_id=audit_event_id,
+            defer_email_to=emails,
         )
         await db.commit()
+        background_tasks.add_task(notification_service.send_deferred_emails, emails)
     return {"deleted_rows_by_table": counts}
