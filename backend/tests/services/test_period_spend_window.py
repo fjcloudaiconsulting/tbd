@@ -45,6 +45,7 @@ from app.models.forecast_plan import (
     ForecastPlanItem,
     ItemSource,
 )
+from app.models.recurring import Frequency, RecurringTransaction
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Organization
 from app.schemas.budget import BudgetUpdate
@@ -53,6 +54,7 @@ from app.services import (
     budget_rebalance_service,
     budget_service,
     forecast_plan_service,
+    forecast_service,
 )
 from app.services.ai_dispatch import NoRoutingConfigured
 
@@ -328,6 +330,36 @@ async def test_forecast_actuals_healthy_roster_excludes_future_rows(
     # D5: the emitted `period_end` stays the RAW stored column, never the
     # derived window.
     assert plan.period_end is None
+
+
+@pytest.mark.asyncio
+async def test_forecast_and_plan_actuals_share_a_late_successor_boundary(session_factory):
+    """The 50-day window includes the annual bill and the final day, but not the next period."""
+    seed = await _seed_base(session_factory)
+    org_id, category = seed["org_id"], seed["groceries_id"]
+    start = _d(-10)
+    period_id = await _add_period(session_factory, org_id, start)
+    await _add_period(session_factory, org_id, _d(40), _d(70))
+    await _add_plan_with_item(session_factory, org_id, period_id, category)
+    await _add_expense(session_factory, seed, category, "10.00", TODAY)
+    await _add_expense(session_factory, seed, category, "20.00", _d(39))
+    await _add_expense(session_factory, seed, category, "40.00", _d(40))
+
+    async with session_factory() as db:
+        db.add(RecurringTransaction(
+            org_id=org_id, account_id=seed["account_id"], category_id=category,
+            description="Annual bill", amount=Decimal("70"), type="expense",
+            frequency=Frequency.YEARLY, next_due_date=_d(35), is_active=True,
+        ))
+        await db.commit()
+        forecast = await forecast_service.compute_forecast(db, org_id, start, today=TODAY)
+        plan = await forecast_plan_service.get_plan_for_period(db, org_id, start, today=TODAY)
+
+    assert forecast["period_end"] == _d(39).isoformat()
+    assert plan is not None
+    assert plan.period_end is None  # The response exposes the stored end.
+    assert Decimal(forecast["executed_expense"]) == plan.total_actual_expense == Decimal("30")
+    assert Decimal(forecast["recurring_expense"]) == Decimal("70")
 
 
 @pytest.mark.asyncio
