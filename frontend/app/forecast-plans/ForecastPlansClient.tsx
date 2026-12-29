@@ -10,7 +10,9 @@ import Spinner from "@/components/ui/Spinner";
 import StatCard from "@/components/ui/StatCard";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import CategorySelect, { OWN_ITEM_SUFFIX } from "@/components/ui/CategorySelect";
+import ForecastSuggestModal from "@/components/forecast/ForecastSuggestModal";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
+import { useAiStatus } from "@/lib/hooks/use-ai-status";
 import { useAuth } from "@/components/auth/AuthProvider";
 import FeatureDisabledNotice from "@/components/features/FeatureDisabledNotice";
 import { isAdmin } from "@/lib/auth";
@@ -152,6 +154,9 @@ export default function ForecastPlansClient({
   const [refreshError, setRefreshError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  // Suggested plan amounts: calculated, AI on request, saved only on Apply.
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const forecastAi = useAiStatus()?.forecast;
 
   // Add form
   const [formCategoryId, setFormCategoryId] = useState<number | "">("");
@@ -281,6 +286,10 @@ export default function ForecastPlansClient({
   // `isOpenPeriod(row) ⟺ periodStatus(row, anyToday) === "open"`.
   const isCurrentPeriod = selectedPeriod ? isOpenPeriod(selectedPeriod) : false;
   const isPastPeriod = _planStatus === "past";
+  // The suggestion API takes only the open period and the one right after it.
+  // `periods` is newest first, so that one sits just before the open row.
+  const currentIdx = selectCurrentPeriodIndex(periods);
+  const canSuggest = currentIdx >= 0 && (periodIdx === currentIdx || periodIdx === currentIdx - 1);
 
   // Refs mirroring `periods` / `periodIdx` so the long-lived
   // ensure-future async closure below can read the latest values
@@ -521,6 +530,7 @@ export default function ForecastPlansClient({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset transient add/edit form state when the visible period changes so an edit doesn't bleed across periods
     setShowForm(false);
     setEditingId(null);
+    setSuggestOpen(false);
   }, [periodStart]);
 
   // ── Actions ──────────────────────────────────────────────────────────────
@@ -854,6 +864,11 @@ export default function ForecastPlansClient({
                   </button>
                   <HelpIcon label="Refresh from sources" text={HELP_REFRESH} />
                 </>
+              )}
+              {canSuggest && (
+                <button onClick={() => setSuggestOpen(true)} className={btnPrimary}>
+                  Suggest amounts
+                </button>
               )}
               <button
                 onClick={() => setShowForm(!showForm)}
@@ -1296,6 +1311,17 @@ export default function ForecastPlansClient({
             </div>
           )}
         </div>
+      )}
+      {plan && isDraft && canSuggest && (
+        <ForecastSuggestModal
+          open={suggestOpen}
+          planId={plan.id}
+          periodStart={periodStart}
+          aiAvailable={!!forecastAi?.entitled && !!forecastAi?.configured}
+          aiNotSetUp={!!forecastAi?.entitled && !forecastAi.configured}
+          onApplied={(p) => void mutatePlan(p, { revalidate: false })}
+          onClose={() => setSuggestOpen(false)}
+        />
       )}
       <ConfirmModal
         open={confirmAction !== null}

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  fireEvent,
   renderWithSWR,
   screen,
   waitFor,
@@ -245,4 +246,42 @@ describe("ForecastPlans page — proportional layout", () => {
     expect(screen.getByTestId("forecast-chart-container")).toBeInTheDocument();
     expect(screen.getByTestId("forecast-chart-legend")).toBeInTheDocument();
   });
+});
+
+// The suggestion API refuses any other period, though each of these is an editable draft.
+it("offers suggested amounts for the open period and the next one only", async () => {
+  const roster: BillingPeriod[] = [
+    { id: 3, start_date: "2026-07-01", end_date: "2026-07-31" },
+    { id: 2, start_date: "2026-06-01", end_date: "2026-06-30" },
+    PERIOD,
+    { id: 4, start_date: "2026-04-01", end_date: "2026-04-30" },
+  ];
+  const plan = makePlan([{ category_id: 20, type: "expense", planned_amount: 500 }]);
+  mockApiFetch(plan);
+  const byPlan = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init) => {
+    if (path === "/api/v1/settings/billing-periods") return Promise.resolve(roster);
+    const period = roster.find((p) => path === `/api/v1/forecast-plans?period_start=${p.start_date}`);
+    return period
+      ? Promise.resolve({ ...plan, billing_period_id: period.id, period_start: period.start_date, period_end: period.end_date })
+      : byPlan(path, init);
+  });
+  renderWithSWR(
+    <ForecastPlansClient initialPeriods={roster} initialCategories={CATEGORIES} initialPlan={plan} />,
+  );
+  const offered = async () => {
+    await screen.findByRole("button", { name: "+ Add Item" });
+    return screen.queryByRole("button", { name: "Suggest amounts" }) !== null;
+  };
+  const go = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  expect(await offered()).toBe(true); // open
+  go("Newer period");
+  expect(await offered()).toBe(true); // next
+  go("Newer period");
+  expect(await offered()).toBe(false); // the one after
+  go("Older period");
+  go("Older period");
+  go("Older period");
+  expect(await offered()).toBe(false); // past
 });
