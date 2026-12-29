@@ -341,7 +341,10 @@ export default async function DocsPage() {
               <li>
                 <strong>Recurring bills</strong> that will fire in the
                 period (rent, Netflix, salary). Their amounts are added
-                up.
+                up. A plan you started on the Plans page counts here:
+                its payments due in the period plus its monthly budget,
+                the same amount as its budget. A draft does not count,
+                and neither do transfers to savings.
               </li>
               <li>
                 <strong>Your recent months of activity</strong>, averaged.
@@ -424,8 +427,8 @@ export default async function DocsPage() {
               sources is for later. Use it when something about your
               setup has changed since you first built the plan. Maybe
               you added a new subscription, ended an old one, edited
-              the amount of a recurring bill, or imported new
-              transactions that should feed the average.
+              the amount of a recurring bill, started a plan, or
+              imported new transactions that should feed the average.
             </p>
             <p>
               Refresh drops every row whose source is Recurring or Auto

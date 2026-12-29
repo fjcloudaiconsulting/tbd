@@ -1117,6 +1117,11 @@ def _rebalance(a):
     ]}
 
 
+async def _zero_budget(f, a):
+    """Rent has a 0 budget, as a started plan's category does with nothing due."""
+    await _add(f, Budget(org_id=a["org"], category_id=a["rent"], amount=Decimal("0.00"), period_start=P_START))
+
+
 async def _subs(f, a):
     """Snacks under Food, Cinema and Games under Fun."""
     a["snacks"], a["cinema"], a["games"] = await _ids(f, *(
@@ -1172,6 +1177,8 @@ async def _owner_missing_some(f, a):
 
 PLANNING_SCENARIOS = [
     ("budget-create-in-the-open-period", _tool("budgets_create", category_id="@rent", amount="900.00"), _rent, False),
+    ("budget-create-over-a-zero-budget", _tool("budgets_create", category_id="@rent", amount="900.00"),
+     _seq(_rent, _zero_budget), False),
     ("budget-create-in-a-closed-period", _tool("budgets_create", category_id="@rent", amount="900.00",
                                                period_start=NEXT.isoformat()), _seq(_rent, _next_period), False),
     ("budget-create-bulk", lambda a: ("budgets_create_bulk", {"items": [

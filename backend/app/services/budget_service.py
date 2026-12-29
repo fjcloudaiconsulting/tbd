@@ -16,6 +16,7 @@ from app.models.billing import BillingPeriod
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.forecast_plan import ForecastItemType, ForecastPlan
+from app.models.scenario import Scenario, ScenarioStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.budget import (
     BudgetBulkCreate,
@@ -175,11 +176,20 @@ async def list_budgets(
     # resolving it per row would be one extra query per budget.
     currency_scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
 
+    plan_cat_ids = set((await db.scalars(select(Scenario.category_id).where(
+        Scenario.org_id == org_id, Scenario.status != ScenarioStatus.DRAFT,
+        Scenario.category_id.is_not(None),
+    ))).all())
+
     responses = []
     for b in budgets:
         spent = await _compute_spent(
             db, org_id, b.category_id, period.start_date, window_end, currency_scope
         )
+        # TBD-900: a started plan keeps a 0 Budget in a period with nothing due
+        # (the rollover needs the row). It says nothing until money is spent.
+        if not b.amount and not spent and b.category_id in plan_cat_ids:
+            continue
         responses.append(_to_response(b, spent))
 
     return responses
@@ -208,28 +218,31 @@ async def create_budget(
 
     period = await resolve_period(db, org_id, period_start, today=today)
 
-    existing = await db.scalar(
-        select(Budget.id).where(
+    budget = await db.scalar(
+        select(Budget).where(
             Budget.org_id == org_id,
             Budget.category_id == body.category_id,
             Budget.period_start == period.start_date,
         )
     )
-    if existing:
+    if budget is None:
+        budget = Budget(
+            org_id=org_id,
+            category_id=body.category_id,
+            amount=body.amount,
+            period_start=period.start_date,
+            # RAW `end_date`, never the derived window (TBD-240 D5). This column
+            # means "what the period's end was", refreshed only by `close_period`;
+            # freezing a clock-dependent value into it would be a new lie in the
+            # same column that TBD-241 just made honest.
+            period_end=period.end_date,
+        )
+        db.add(budget)
+    elif budget.amount:
         raise ConflictError("Budget already exists for this category in the current period")
-
-    budget = Budget(
-        org_id=org_id,
-        category_id=body.category_id,
-        amount=body.amount,
-        period_start=period.start_date,
-        # RAW `end_date`, never the derived window (TBD-240 D5). This column
-        # means "what the period's end was", refreshed only by `close_period`;
-        # freezing a clock-dependent value into it would be a new lie in the
-        # same column that TBD-241 just made honest.
-        period_end=period.end_date,
-    )
-    db.add(budget)
+    else:
+        # A 0 Budget can be hidden (``list_budgets``), so creating one sets it.
+        budget.amount = body.amount
     await db.commit()
     await db.refresh(budget, ["category"])
 
