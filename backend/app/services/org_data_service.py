@@ -25,7 +25,7 @@ otherwise refund the org's metered quota on demand.
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account, AccountType
@@ -72,6 +72,21 @@ async def _decrement_dictionary_counts_for_org(
     return await tag_service.withdraw_dictionary_contributions(db, org_id=org_id)
 
 
+async def _goals_follow_their_plan(db: AsyncSession, *, org_id: int) -> None:
+    """Give every goal that touches ``org_id`` its plan's ``org_id``. The app
+    never writes another one, but the deletes below and the cascade on the
+    organization go by the column, and would take a goal off another org's
+    plan. The export scopes goals by their plan too."""
+    plans = select(Scenario.id).where(Scenario.org_id == org_id)
+    plan_org = select(Scenario.org_id).where(Scenario.id == PlanGoal.scenario_id).scalar_subquery()
+    await db.execute(
+        update(PlanGoal)
+        .where(or_(PlanGoal.org_id == org_id, PlanGoal.scenario_id.in_(plans)), PlanGoal.org_id != plan_org)
+        .values(org_id=plan_org)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def wipe_org_data(
     db: AsyncSession, *, org_id: int
 ) -> dict[str, int]:
@@ -97,6 +112,7 @@ async def wipe_org_data(
 
     # Order matters: delete children before parents.
     # Plans go first, so a budget rollover cannot act on a half-wiped plan.
+    await _goals_follow_their_plan(db, org_id=org_id)
     counts["plan_goals"] = (
         await db.execute(delete(PlanGoal).where(PlanGoal.org_id == org_id))
     ).rowcount or 0
@@ -298,6 +314,7 @@ async def reset_org_data(
     counts: dict[str, int] = {}
 
     # Plans first, as in ``wipe_org_data``.
+    await _goals_follow_their_plan(db, org_id=org_id)
     counts["plan_goals"] = await _batch_delete_by_pk(
         db, PlanGoal, org_id, "plan_goals", batch_size
     )

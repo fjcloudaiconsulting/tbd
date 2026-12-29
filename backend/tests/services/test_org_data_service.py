@@ -47,7 +47,7 @@ from app.models.transaction import Transaction, TransactionStatus, TransactionTy
 from app.models.transaction_batch_key import TransactionBatchKey
 from app.models.user import Organization, Role, User
 from app.security import hash_password
-from app.services import org_data_service
+from app.services import admin_orgs_service, org_data_service
 
 
 @pytest_asyncio.fixture
@@ -461,6 +461,35 @@ async def test_wipe_does_not_touch_other_orgs(session_factory):
             assert await _count(db, model, org_id=keep["org_id"]) >= 1, (
                 f"{model.__name__} for keep org unexpectedly wiped"
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["wipe", "reset", "delete the org"])
+async def test_a_goal_goes_with_its_plan_whatever_its_own_org_says(session_factory, path):
+    """Both ways of a goal whose ``org_id`` disagrees with its plan's: the one
+    on the other org's plan stays, the one on this org's plan goes. The org
+    delete would also cascade over ``plan_goals.org_id``."""
+    target = (await _seed_full_org(session_factory, name="Target"))["org_id"]
+    keep = (await _seed_full_org(session_factory, name="Keep"))["org_id"]
+    async with session_factory() as db:
+        plan_of = dict((await db.execute(select(Scenario.org_id, Scenario.id))).all())
+        for own, plan in ((target, keep), (keep, target)):
+            db.add(PlanGoal(org_id=own, scenario_id=plan_of[plan], name="Misfiled", tier="want", kind="lump"))
+        await db.commit()
+
+    async with session_factory() as db:
+        if path == "wipe":
+            counts = await org_data_service.wipe_org_data(db, org_id=target)
+        elif path == "reset":
+            counts = await org_data_service.reset_org_data(db, org_id=target, batch_size=1)
+        else:
+            counts = await admin_orgs_service.delete_org_cascade(db, org_id=target)
+        await db.commit()
+
+    assert counts["plan_goals"] == 2
+    async with session_factory() as db:
+        left = (await db.execute(select(PlanGoal.scenario_id, PlanGoal.org_id, PlanGoal.name))).all()
+    assert sorted(left) == [(plan_of[keep], keep, "Flights"), (plan_of[keep], keep, "Misfiled")]
 
 
 @pytest.mark.asyncio
