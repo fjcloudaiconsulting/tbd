@@ -95,6 +95,8 @@ OVERRIDABLE_ENDPOINT_PATTERNS: frozenset[str] = frozenset({
     "agent_tokens.revoke",
     "agent_tokens.revoke_all",
     "agent_tokens.update",
+    # ai_budget router (TBD-882). Keyed per user (``user_rate_limit_key``).
+    "ai_budget.suggest",
     # api-tokens router (superadmin PAT mint)
     "api_tokens.mint",
     # auth router (post-auth resend, requires get_current_user)

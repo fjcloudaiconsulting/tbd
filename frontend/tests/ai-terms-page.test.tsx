@@ -25,6 +25,11 @@ describe("/ai-terms", () => {
     expect(t).not.toMatch(/—/);
   });
 
+  it("covers budget and forecast plan suggestions (TBD-882)", () => {
+    const t = render(<AiTermsPage />).container.textContent ?? "";
+    expect(t).toMatch(/budget suggestions,\s+forecast plan suggestions,/);
+  });
+
   it("names the own-key providers and no longer offers Ollama (TBD-584)", () => {
     // An editorial edit that narrows processing keeps the version (the fence above).
     const t = render(<AiTermsPage />).container.textContent ?? "";
