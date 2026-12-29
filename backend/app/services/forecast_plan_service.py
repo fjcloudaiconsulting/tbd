@@ -260,8 +260,9 @@ async def _build_response(
     #     is for queries only, and `ForecastPlanResponse.period_end` keeps
     #     meaning "what the period row says".
     #   * `window_end` — the spend window. `_compute_actuals_batch` sums
-    #     SETTLED rows, so leaving it on `p_end` let an open period's actuals
-    #     run unbounded forward and swallow every future stub's window.
+    #     SETTLED rows and pending card purchases, so leaving it on `p_end`
+    #     let an open period's actuals run unbounded forward and swallow every
+    #     future stub's window.
     #
     # ⚠ `populate_from_sources` in this same file uses a THIRD expression
     # (`p_start + 1 month - 1 day`) and still does — but NOT for the reason

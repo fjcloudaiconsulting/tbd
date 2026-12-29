@@ -282,11 +282,11 @@ export default function OnTrackTile({
   // it into each branch is how the two drift apart.
   //
   // ⚠ KEYED ON THE SCOPE, NEVER ON AN AMOUNT. `executedExpense === 0` is a
-  // LEGITIMATE value -- a fully-pending month -- and rendering it as ON TRACK
-  // is a previously reported bug that `on-track-tile.test.tsx` fences. Guarding
-  // on zero re-opens it. Only `excluded_account_count` distinguishes "the scope
-  // deleted your spending" from "nothing has settled yet"; no arithmetic on the
-  // numerator can.
+  // LEGITIMATE value -- a month where nothing counts as spent yet -- and it
+  // must read ON TRACK: `on-track-tile.test.tsx` fences that reported bug.
+  // Guarding on zero re-opens it. Only `excluded_account_count` distinguishes
+  // "the scope deleted your spending" from "nothing is spent yet"; no
+  // arithmetic on the numerator can.
   //
   // ⚠ SAFE BY MEASUREMENT, NOT BY CONSTRUCTION. As of 2026-09-12 no API path
   // produces `excluded_account_count > 0`: account rows are built at exactly

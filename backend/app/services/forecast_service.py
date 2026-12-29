@@ -107,9 +107,9 @@ async def compute_forecast(
     )
     currency_clause = org_currency_filter(org_id, currency_scope)
 
-    # ── Executed (settled) — uses settled_date for period assignment ─────
-    # Transactions count against the period in which they settled,
-    # not when the purchase happened (important for CC late settlements).
+    # ── Executed — settled rows, plus pending card purchases ─────────────
+    # Settled rows count against the period in which they settled, not when
+    # the purchase happened (important for CC late settlements).
     #
     # Transfer halves are persisted as type=income/expense with a non-null
     # linked_transaction_id; excluding them keeps executed/pending totals

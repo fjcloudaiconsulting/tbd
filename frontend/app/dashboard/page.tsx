@@ -853,7 +853,7 @@ function LegacyDashboard() {
   // ── Chart-filter label (TBD-221) ──────────────────────────────────────────
   // The badge reads its name off the chart data already in memory, so the
   // label and the tile it describes have ONE source of truth. Budget and
-  // Forecast bars can filter a category with no settled spend this period and
+  // Forecast bars can filter a category with no spend this period and
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
   // the NUMBER always comes from the server. The spending legend shows masters
   // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
