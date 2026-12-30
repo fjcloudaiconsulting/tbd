@@ -134,12 +134,13 @@ OVERRIDABLE_ENDPOINT_PATTERNS: frozenset[str] = frozenset({
     "reports.sankey_query",
     # scenarios router (TBD-726): the engine routes, and the lifecycle's
     # start and finish (TBD-602). Keyed per user (``user_rate_limit_key``),
-    # not per IP. Simulate, start and finish carry ``{scenario_id}``, so they
-    # use ``shared_limit``.
+    # not per IP. Simulate, start, finish and the purchase schedule carry
+    # ``{scenario_id}``, so they use ``shared_limit``.
     "scenarios.compare",
     "scenarios.finish",
     "scenarios.projection",
     "scenarios.projection_compare",
+    "scenarios.purchase_schedule",
     "scenarios.simulate",
     "scenarios.start",
     # tags router (BE-18): the two routes that create tags. The transaction

@@ -121,6 +121,7 @@ const TOOL_LABELS: Record<string, string> = {
   plans_start: "Start a plan",
   plans_project: "Projected plans",
   plans_compare: "Compared plans",
+  plans_purchase_schedule: "Checked when purchases fit",
   tags_create: "Create a tag",
   tags_rename: "Rename a tag",
   tags_delete: "Delete a tag",

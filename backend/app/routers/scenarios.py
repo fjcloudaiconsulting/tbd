@@ -64,8 +64,11 @@ from app.schemas.plan_projection import (
     LifetimeResponse,
     PlanComparisonResponse,
     PlanProjectionResponse,
+    PurchaseScheduleResponse,
 )
-from app.services import plan_draft_service, plan_lifecycle_service, plan_projection_service
+from app.services import (
+    plan_draft_service, plan_lifecycle_service, plan_projection_service, plan_purchase_service,
+)
 from app.services.feature_gate import Feature, require_feature
 from app.services.scenario_engine import (
     SimulationRequest,
@@ -270,6 +273,39 @@ async def compare_plan_projections(
         ))
         for plan in plans
     ]
+
+
+@router.get(
+    "/{scenario_id}/purchase-schedule",
+    response_model=PurchaseScheduleResponse,
+    dependencies=[Depends(load_rate_limit_overrides)],
+)
+@limiter.shared_limit(
+    dynamic_limit("scenarios.purchase_schedule", "30/minute"),
+    scope="scenarios.purchase_schedule", key_func=user_rate_limit_key,
+)
+async def get_purchase_schedule(
+    request: Request,
+    scenario_id: int,
+    buffer: Optional[Decimal] = Query(default=None, ge=0, max_digits=12, decimal_places=2),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """When the plan's purchases can be paid, in the household's order (TBD-888).
+
+    ``buffer`` is what must stay in the accounts; left out, it is what was there
+    when the current period started. The org's other active plans' money is not
+    free. Read-only."""
+    [plan], goals = await _projection_inputs(db, current_user, [scenario_id], [], [])
+    if plan.status == ScenarioStatus.FINISHED:
+        raise HTTPException(status_code=409, detail="a finished plan has no purchase schedule")
+    active = await db.scalars(select(Scenario.id).where(
+        Scenario.org_id == plan.org_id, Scenario.status == ScenarioStatus.ACTIVE,
+        Scenario.currency == plan.currency, Scenario.id != plan.id,
+    ).order_by(Scenario.id))
+    others, other_goals = await _projection_inputs(db, current_user, list(active), [], [])
+    return await plan_purchase_service.purchase_schedule(
+        db, plan, goals, others, other_goals, today=date.today(), buffer=buffer)
 
 
 @router.get("/{scenario_id}", response_model=ScenarioResponse)

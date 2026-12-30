@@ -16,7 +16,8 @@ provider, which no agent tool reaches.
 
 ``plans_project`` and ``plans_compare`` (TBD-875) read the projection the Plans
 screens draw. Simulate and compare above run the old engine, which knows
-nothing of a plan's goals.
+nothing of a plan's goals. ``plans_purchase_schedule`` (TBD-888) reads when a
+plan's purchases can be paid.
 
 Finish (``plans_finish``, TBD-604) is a hand-written tool over the route's
 handler: the route takes a raw ``Request`` for its rate limit.
@@ -45,6 +46,7 @@ from app.models.user import Role
 from app.routers import plan_goals as plan_goals_router
 from app.routers import scenarios as scenarios_router
 from app.schemas.plan_goal import PlanGoalCreate, PlanGoalUpdate
+from app.schemas.plan_projection import PurchaseScheduleResponse
 from app.schemas.scenario import (
     PLAN_FIELDS, CompareRequest, ScenarioCreate, ScenarioResponse, ScenarioUpdate, SimulateRequest,
 )
@@ -227,6 +229,33 @@ register(ToolSpec(
         "Per account or goal: plans_project."
     ),
     run=_plans_compare, route_limit=R.compare_plan_projections,
+))
+
+
+class PurchaseScheduleArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scenario_id: int
+    buffer: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2,
+        description="What must stay in the accounts. Left out: what was there when this period started.")
+
+
+async def _plans_purchase_schedule(ctx: ToolContext, args: PurchaseScheduleArgs) -> dict:
+    with refusals():  # the handler past its rate-limit decorator: it writes nothing
+        out = await R.get_purchase_schedule.__wrapped__(
+            request=None, scenario_id=args.scenario_id, buffer=args.buffer, current_user=ctx.user, db=ctx.db)
+    return PurchaseScheduleResponse.model_validate(out).model_dump(mode="json")
+
+
+register(ToolSpec(
+    name="plans_purchase_schedule", risk="read", args=PurchaseScheduleArgs, product_area=PLANS,
+    min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/scenarios/{scenario_id}/purchase-schedule"),
+    description=(
+        "When a plan's purchases can be paid, in the household's order, over 24 billing periods: whether "
+        "each fits its date and why not, and the money each period adds after everyday spending, card debt "
+        "and every active plan's commitments."
+    ),
+    run=_plans_purchase_schedule, route_limit=R.get_purchase_schedule,
 ))
 
 

@@ -161,6 +161,7 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("plans_start", "s", [])).toBe("Start a plan");
     expect(changeLabel(c({ entity: "scenarios", field: "status" }))).toBe("Plan status");
     expect(toolLabel("scenarios_simulate")).toBe("Projected a plan");
+    expect(toolLabel("plans_purchase_schedule")).toBe("Checked when purchases fit");
     const item = c({ entity: "forecast_plan_items", id: "new:2", field: "plan_id", after: "new:1" });
     expect(rowLabel(item)).toBe("New forecast item 2");
     expect(changeValue(item, "after", undefined, {})).toBe("the new forecast plan");

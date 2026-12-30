@@ -1,9 +1,9 @@
-"""Responses of the plan projection routes (TBD-601), read from
-``plan_projection_service``'s results."""
+"""Responses of the plan projection routes (TBD-601) and the purchase schedule
+(TBD-888), read from their services' results."""
 
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -71,3 +71,72 @@ class PlanProjectionResponse(_FromService):
 class PlanComparisonResponse(BaseModel):
     plan_id: int
     projection: PlanProjectionResponse
+
+
+Verdict = Literal["fits", "tight", "not_yet"]
+
+
+class ReasonResponse(_FromService):
+    code: Literal["missing", "late", "same_period", "small_margin", "after_outlook",
+                  "no_price", "short_history", "below_buffer"]
+    goal_id: Optional[int]
+    amount: Optional[Decimal]
+    on: Optional[date]
+
+
+class EverydayMoneyResponse(_FromService):
+    basis: Literal["average", "recent", "not_compared"]
+    history_months: int
+    average_spending: Decimal
+    average_income: Decimal
+    average_net: Decimal
+    recent_net: Optional[Decimal]
+    used_net: Decimal
+
+
+class SchedulePeriodResponse(_FromService):
+    start: date
+    end: date
+    cash: Decimal
+    card_debt: Decimal
+    commitments: Decimal
+    everyday_spending: Decimal
+    everyday_income: Decimal
+    purchase_account_growth: Decimal
+    position: Decimal
+    available: Decimal
+    leftover: Decimal
+    held_back_by: Optional[date]
+
+
+class ShareResponse(_FromService):
+    period_start: date
+    amount: Decimal
+
+
+class SchedulePurchaseResponse(_FromService):
+    goal_id: int
+    name: str
+    target_date: Optional[date]
+    price: Decimal
+    paid: Decimal
+    saved: Decimal
+    needed: Decimal
+    status: Literal["paid", "fits", "tight", "not_yet"]
+    ready_period_start: Optional[date]
+    ready_by: Optional[date]
+    missing: Decimal
+    shares: list[ShareResponse]
+
+
+class PurchaseScheduleResponse(_FromService):
+    plan_id: int
+    currency: str
+    buffer: Decimal
+    buffer_is_default: bool
+    answer: Optional[Verdict]  # None: no priced purchase
+    reasons: list[ReasonResponse]
+    everyday: EverydayMoneyResponse
+    periods: list[SchedulePeriodResponse]
+    purchases: list[SchedulePurchaseResponse]
+    unpriced_goal_ids: list[int]
