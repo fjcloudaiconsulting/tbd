@@ -288,6 +288,9 @@ async def get_purchase_schedule(
     request: Request,
     scenario_id: int,
     buffer: Optional[Decimal] = Query(default=None, ge=0, max_digits=12, decimal_places=2),
+    off: list[int] = Query(default=[]),
+    on: list[int] = Query(default=[]),
+    with_plan: list[int] = Query(default=[], max_length=MAX_PROJECTED_PLANS - 1),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -295,15 +298,19 @@ async def get_purchase_schedule(
 
     ``buffer`` is what must stay in the accounts; left out, it is what was there
     when the current period started. The org's other active plans' money is not
-    free. Read-only."""
-    [plan], goals = await _projection_inputs(db, current_user, [scenario_id], [], [])
+    free. ``off`` and ``on`` switch goals and ``with_plan`` adds drafts, for
+    this answer only. Read-only."""
+    [plan], goals = await _projection_inputs(db, current_user, [scenario_id], off, on)
     if plan.status == ScenarioStatus.FINISHED:
         raise HTTPException(status_code=409, detail="a finished plan has no purchase schedule")
     active = await db.scalars(select(Scenario.id).where(
         Scenario.org_id == plan.org_id, Scenario.status == ScenarioStatus.ACTIVE,
         Scenario.currency == plan.currency, Scenario.id != plan.id,
     ).order_by(Scenario.id))
-    others, other_goals = await _projection_inputs(db, current_user, list(active), [], [])
+    others, other_goals = await _projection_inputs(
+        db, current_user, [*active, *(pid for pid in with_plan if pid != plan.id)], [], [])
+    if any(p.status == ScenarioStatus.FINISHED for p in others):
+        raise HTTPException(status_code=409, detail="a finished plan holds no money back")
     return await plan_purchase_service.purchase_schedule(
         db, plan, goals, others, other_goals, today=date.today(), buffer=buffer)
 

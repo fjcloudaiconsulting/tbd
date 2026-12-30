@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 
-import { PlanProjection } from "@/components/scenarios/PlanProjection";
+import { PlanOutlook } from "@/components/scenarios/PlanOutlook";
+import { PlanLongView } from "@/components/scenarios/PlanProjection";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import Switch from "@/components/ui/Switch";
 import { apiFetch, extractErrorMessage } from "@/lib/api";
@@ -15,6 +16,7 @@ import {
   type Plan,
   type PlanGoal,
   type PlanProjectionResponse,
+  type PurchaseSchedule,
 } from "@/lib/plans";
 import { btnDanger, btnPrimary, btnSecondary, card, error, warning } from "@/lib/styles";
 import { GoalForm, PlanForm } from "./PlanForms";
@@ -36,14 +38,16 @@ const messages = {
 };
 
 function total(goals: PlanGoal[], currency: string) {
-  // Monthly contributions and one-time costs have different units.
-  const amounts = (field: "monthly_amount" | "target_amount") =>
-    goals.reduce((sum, goal) => sum + Math.round(Number(goal[field]) * 100), 0) / 100;
+  // Monthly contributions, prices and savings targets have different units.
+  const amounts = (field: "monthly_amount" | "target_amount", of = goals) =>
+    of.reduce((sum, goal) => sum + Math.round(Number(goal[field]) * 100), 0) / 100;
   const monthly = amounts("monthly_amount");
-  const targets = amounts("target_amount");
+  const prices = amounts("target_amount", goals.filter((g) => g.kind === "lump"));
+  const targets = amounts("target_amount", goals.filter((g) => g.kind !== "lump"));
   return [
     monthly && formatMoney(monthly, currency) + " / month",
-    targets && formatMoney(targets, currency) + " in targets",
+    prices && formatMoney(prices, currency) + " one-time",
+    targets && formatMoney(targets, currency) + " to save",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -76,28 +80,42 @@ export function PlanEditor({
   const [remove, setRemove] = useState<PlanGoal | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const [withPlans, setWithPlans] = useState(true);
   const [others, setOthers] = useState<number[]>([]);
   const [flipped, setFlipped] = useState<number[]>([]);
   const included = (g: PlanGoal) => g.enabled !== flipped.includes(g.id);
+  // Active plans always count: only a draft is a choice.
   const eligible = plans.filter(
-    (p) => p.id !== plan.id && p.currency === plan.currency && p.status !== "finished",
+    (p) => p.id !== plan.id && p.currency === plan.currency && p.status === "draft",
   );
   const selected = eligible.filter((p) => others.includes(p.id));
-  const preview = new URLSearchParams({ lifetime: "true" });
+  const preview = new URLSearchParams();
   for (const goal of goals ?? []) {
     if (flipped.includes(goal.id)) preview.append(goal.enabled ? "off" : "on", String(goal.id));
   }
-  const url = projectionPath([plan.id, ...selected.map((p) => p.id)]) + "&" + preview;
+  for (const p of selected) preview.append("with_plan", String(p.id));
+  const url = path + "/purchase-schedule?" + preview;
   const [debounced, setDebounced] = useState(url);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(url), 350);
     return () => clearTimeout(timer);
   }, [url]);
-  const projection = useSWR(
-    goals && (draft || active) && debounced === url
+  const ready = goals && (draft || active) && debounced === url;
+  const once = { revalidateOnFocus: false, shouldRetryOnError: false };
+  const schedule = useSWR(
+    ready ? [url, plan.status, plan.monthly_budget, plan.funding_account_id, goals] : null,
+    () => apiFetch<PurchaseSchedule>(url),
+    once,
+  );
+  // A lifetime means something only for a plan that looks that far.
+  const long = plan.birth_year != null || goals?.some((g) => included(g) && g.kind === "retirement");
+  const lifetimeUrl =
+    projectionPath([plan.id, ...selected.map((p) => p.id)]) +
+    "&lifetime=true" +
+    flipped.map((id) => (goals?.find((g) => g.id === id)?.enabled ? "&off=" : "&on=") + id).join("");
+  const lifetime = useSWR(
+    ready && long
       ? [
-          url,
+          lifetimeUrl,
           plan.status,
           plan.monthly_budget,
           plan.funding_account_id,
@@ -107,8 +125,8 @@ export function PlanEditor({
           goals,
         ]
       : null,
-    () => apiFetch<PlanProjectionResponse>(url),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
+    () => apiFetch<PlanProjectionResponse>(lifetimeUrl),
+    once,
   );
 
   function resetPreview() {
@@ -208,8 +226,8 @@ export function PlanEditor({
                   !goals ||
                   !!flipped.length ||
                   !!selected.length ||
-                  !projection.data ||
-                  !!projection.error
+                  !schedule.data ||
+                  !!schedule.error
                 }
                 onClick={() => setAction("Start")}
               >
@@ -347,7 +365,6 @@ export function PlanEditor({
                             pending={busy}
                             disabled={!!form}
                             onChange={() => {
-                              setWithPlans(true);
                               setFlipped((ids) =>
                                 ids.includes(g.id) ? ids.filter((id) => id !== g.id) : [...ids, g.id],
                               );
@@ -412,10 +429,11 @@ export function PlanEditor({
             {!!eligible.length && (
               <details className={card + " px-4 py-3"}>
                 <summary className="cursor-pointer font-medium">
-                  Include other plans {selected.length ? "(" + selected.length + ")" : ""}
+                  Include other drafts {selected.length ? "(" + selected.length + ")" : ""}
                 </summary>
                 <p className="my-2 text-sm text-text-secondary">
-                  See the combined impact using this plan’s timeline. These choices only affect the preview.
+                  See what fits if you start those too. Your active plans always count. These choices only
+                  affect the preview.
                 </p>
                 {eligible.map((p) => (
                   <label key={p.id} className="flex min-h-11 items-center gap-3 text-sm">
@@ -424,11 +442,10 @@ export function PlanEditor({
                       checked={others.includes(p.id)}
                       disabled={!others.includes(p.id) && selected.length >= 19}
                       onChange={(e) => {
-                        setWithPlans(true);
                         setOthers(e.target.checked ? [...others, p.id] : others.filter((id) => id !== p.id));
                       }}
                     />
-                    {p.name} ({p.status})
+                    {p.name}
                   </label>
                 ))}
               </details>
@@ -436,19 +453,26 @@ export function PlanEditor({
             {!!selected.length && draft && (
               <p className={warning}>Clear the other plans before starting this one.</p>
             )}
-            {projection.error ? (
+            {schedule.error ? (
               <p className={error} role="alert">
-                {maskMoneyText(extractErrorMessage(projection.error, "Could not project this plan."))}
+                {maskMoneyText(extractErrorMessage(schedule.error, "Could not work out if this plan fits."))}
               </p>
-            ) : projection.data && goals ? (
-              <PlanProjection
-                projection={projection.data}
-                goals={goals.filter(included).map((g) => (g.enabled ? g : { ...g, enabled: true }))}
-                withPlans={withPlans}
-                onWithPlansChange={setWithPlans}
-              />
+            ) : schedule.data && goals ? (
+              <PlanOutlook schedule={schedule.data} names={new Map(goals.map((g) => [g.id, g.name]))} />
             ) : (
-              !goalError && <p role="status">Updating projection…</p>
+              !goalError && <p role="status">Working out if this plan fits…</p>
+            )}
+            {long && lifetime.error && (
+              <p className={error} role="alert">
+                {maskMoneyText(extractErrorMessage(lifetime.error, "Could not load the long view."))}
+              </p>
+            )}
+            {long && lifetime.data && goals && (
+              <PlanLongView
+                projection={lifetime.data}
+                goals={goals.filter(included)}
+                leftOutIncome={Number(schedule.data?.everyday.average_income ?? 0)}
+              />
             )}
           </section>
         )}
