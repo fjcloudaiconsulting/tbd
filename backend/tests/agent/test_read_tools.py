@@ -188,6 +188,9 @@ async def _call(factory, user, name, args=None):
         if args is None and name in ("plans_project", "plans_compare"):  # TBD-875
             args = {"plan_id": [await db.scalar(select(Scenario.id).where(
                 Scenario.org_id == u.org_id, Scenario.currency.is_not(None)))]}
+        if args is None and name == "plans_purchase_schedule":  # TBD-888
+            args = {"scenario_id": await db.scalar(select(Scenario.id).where(
+                Scenario.org_id == u.org_id, Scenario.currency.is_not(None)))}
         return await invoke(db, u, name, _args(name) if args is None else args, channel="in_app")
 
 
@@ -237,6 +240,7 @@ async def test_invoke_runs_all_six_reads_for_an_entitled_user(factory):
     # TBD-875
     assert out["plans_project"]["currency"] == "EUR"
     assert len(out["plans_project"]["with_plans"]) == 24
+    assert len(out["plans_purchase_schedule"]["periods"]) == 24  # TBD-888
     for name in PERIOD_TOOLS:
         assert out[name]["currency_scope"]["currency"] == "EUR", name
         assert out[name]["period_start"] == str(P_START), name
