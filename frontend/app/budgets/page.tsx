@@ -223,9 +223,6 @@ export default function BudgetsPage() {
       const updated = await apiFetch<Budget[]>(url, { method: "POST" });
       setBudgets(updated ?? []);
     } catch (err) {
-      // Most common case: no plan exists for this period — the backend's
-      // ValidationError message tells the user to create one on the
-      // Forecasts page first.
       setError(extractErrorMessage(err));
     }
   }
@@ -390,7 +387,7 @@ export default function BudgetsPage() {
       {error && (
         <div className={`mb-6 ${errorCls}`}>
           {error}
-          {error.toLowerCase().includes("no forecast plan") && (
+          {error.toLowerCase().includes("forecast plan") && (
             <>
               {" "}
               <Link href="/forecast-plans" className="underline hover:no-underline">
@@ -589,7 +586,7 @@ export default function BudgetsPage() {
                     {isCurrentPeriod
                       ? forecastDisabled
                         ? <>No budgets set. Use <strong>+ Add Budget</strong> to add one.</>
-                        : <>No budgets set. Use <strong>+ Add Budget</strong> to add one, or <strong>From Forecast</strong> to seed them from your plan.</>
+                        : <>No budgets set. Use <strong>+ Add Budget</strong> to add one, or <strong>From Forecast</strong> to create them from your finalized plan.</>
                       : <>No budgets were set for this period.</>
                     }
                   </div>

@@ -964,7 +964,7 @@ async def _next_period(f, a):
                                     end_date=start + relativedelta(months=1) - datetime.timedelta(days=1)))
 
 
-async def _forecast(f, a):
+async def _forecast(f, a, status=PlanStatus.ACTIVE):
     """A plan for the open period: Rent's own item and a Rent subcategory's sum
     into one Rent budget; Food (budgeted already) is skipped."""
     await _rent(f, a)
@@ -972,7 +972,7 @@ async def _forecast(f, a):
                                            parent_id=a["rent"]))
     async with f() as db:
         pid = await db.scalar(select(BillingPeriod.id).where(BillingPeriod.org_id == a["org"]))
-    [plan] = await _ids(f, ForecastPlan(org_id=a["org"], billing_period_id=pid))
+    [plan] = await _ids(f, ForecastPlan(org_id=a["org"], billing_period_id=pid, status=status))
     await _add(f, *(ForecastPlanItem(plan_id=plan, org_id=a["org"], category_id=c, type=ForecastItemType.EXPENSE,
                                      planned_amount=Decimal(v))
                     for c, v in ((a["rent"], "800.00"), (a["garage"], "75.50"), (a["c1"], "300.00"))))

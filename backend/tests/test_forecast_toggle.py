@@ -100,7 +100,7 @@ async def _seed(factory: async_sessionmaker[AsyncSession]) -> dict:
         return {"org_id": org.id, "admin_id": admin.id}
 
 
-async def _seed_period_and_plan(factory, org_id: int) -> None:
+async def _seed_period_and_plan(factory, org_id: int, status=PlanStatus.ACTIVE) -> None:
     """Seed an OPEN billing period plus a forecast plan with one expense item.
 
     ⚠ F8's control needs this. ``create_budgets_from_forecast`` raises
@@ -124,7 +124,7 @@ async def _seed_period_and_plan(factory, org_id: int) -> None:
         plan = ForecastPlan(
             org_id=org_id,
             billing_period_id=period.id,
-            status=PlanStatus.ACTIVE,
+            status=status,
         )
         db.add(plan)
         await db.flush()
@@ -314,6 +314,22 @@ async def test_f8_control_forecast_on_seeds_budgets(session_factory):
         res = client.post("/api/v1/budgets/from-forecast")
     assert res.status_code == 200, res.text
     assert len(res.json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_from_forecast_rejects_a_draft_without_creating_budgets(session_factory):
+    from app.main import validation_handler
+    from app.services.exceptions import ValidationError
+
+    ids = await _seed(session_factory)
+    await _seed_period_and_plan(session_factory, ids["org_id"], PlanStatus.DRAFT)
+    app = _make_app(session_factory, [budgets_router], ids["admin_id"])
+    app.add_exception_handler(ValidationError, validation_handler)
+    with TestClient(app) as client:
+        res = client.post("/api/v1/budgets/from-forecast?period_start=2026-05-01")
+        assert res.status_code == 400, res.text
+        assert "Finalize" in res.json()["detail"]
+        assert client.get("/api/v1/budgets").json() == []
 
 
 @pytest.mark.asyncio

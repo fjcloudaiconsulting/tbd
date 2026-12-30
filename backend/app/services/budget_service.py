@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.billing import BillingPeriod
 from app.models.budget import Budget
 from app.models.category import Category
-from app.models.forecast_plan import ForecastItemType, ForecastPlan
+from app.models.forecast_plan import ForecastItemType, ForecastPlan, PlanStatus
 from app.models.scenario import Scenario, ScenarioStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.budget import (
@@ -509,7 +509,7 @@ async def forecast_budget_amounts(
 ) -> dict[int, Decimal]:
     """Master category id -> the amount :func:`create_budgets_from_forecast`
     inserts for ``period``. Read-only, shared with the agent preview (TBD-666).
-    Raises ValidationError if the period has no forecast plan."""
+    Requires a finalized forecast plan for the selected period."""
     plan_result = await db.execute(
         select(ForecastPlan).where(
             ForecastPlan.org_id == org_id,
@@ -522,7 +522,9 @@ async def forecast_budget_amounts(
             "No forecast plan exists for this period. "
             "Create one on the Forecasts page first."
         )
-    await db.refresh(plan, ["items"])
+    await db.refresh(plan, ["status", "items"])
+    if plan.status != PlanStatus.ACTIVE:
+        raise ValidationError("Finalize this period's forecast plan before creating budgets.")
 
     existing_cat_ids = await _get_existing_budget_cat_ids(db, org_id, period.start_date)
 
@@ -563,9 +565,7 @@ async def create_budgets_from_forecast(
     the next-period BillingPeriod stub is materialized on demand so
     ``resolve_period`` can find it.
 
-    Raises ValidationError if no plan exists for the resolved period;
-    the user is expected to create or copy one on the Forecasts page
-    first. Returns the full budget list for the period.
+    Requires a finalized forecast plan. Returns the full budget list for the period.
     """
     # Only touch the future-stub machinery when explicitly targeting a
     # named period, so the current-period path stays side-effect-free.
