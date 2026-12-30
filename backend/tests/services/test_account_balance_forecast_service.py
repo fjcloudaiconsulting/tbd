@@ -675,6 +675,52 @@ async def test_cc_synth_two_due_dates_s_prev(db_session: AsyncSession):
     assert cc_row["cc_payments"] == [{"amount": "1000.00", "date": "2026-05-01"}]
 
 
+# ---------- A statement already paid is not projected again (TBD-904) ----------
+
+
+async def _statement_paid(db: AsyncSession, *, paid_on: datetime.date):
+    """300.00 owed at the Apr 25 close (due May 1), 120.00 charged on May 12,
+    and the 300.00 paid from checking on ``paid_on``; balances as in the books."""
+    seed = await _seed_cc(db)
+    cc, source = seed["cc"], seed["source"]
+    leg = dict(org_id=seed["org_id"], category_id=seed["cat_transfer"], amount=Decimal("300.00"),
+               status=TransactionStatus.SETTLED, date=paid_on, settled_date=paid_on)
+    out = _new_tx(account_id=source.id, type=TransactionType.EXPENSE, **leg)
+    into = _new_tx(account_id=cc.id, type=TransactionType.INCOME, **leg)
+    db.add_all([
+        _charge(seed, cc, amount="300.00", on=datetime.date(2026, 4, 10)),
+        _charge(seed, cc, amount="120.00", on=datetime.date(2026, 5, 12)),
+        out, into,
+    ])
+    await db.flush()
+    out.linked_transaction_id, into.linked_transaction_id = into.id, out.id
+    cc.balance = Decimal("-120.00")
+    source.balance -= Decimal("300.00")
+    await db.commit()
+    return seed
+
+
+@pytest.mark.parametrize("paid_on, today", [
+    # Two days late, read later in the same period.
+    (datetime.date(2026, 5, 3), datetime.date(2026, 5, 29)),
+    # Paid after the period ended, and the period viewed again after that.
+    (datetime.date(2026, 6, 3), datetime.date(2026, 6, 20)),
+])
+async def test_cc_synth_statement_paid_late_is_not_paid_again(db_session: AsyncSession, paid_on, today):
+    """FENCE. No payment is projected, the card ends the month owing its new
+    charges and checking ends it at its balance. Wrong implementations: the
+    kernel not passing the clock (300 paid again), or passing ``walk_start``,
+    which a past period clamps to its own end (the second case)."""
+    seed = await _statement_paid(db_session, paid_on=paid_on)
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START, today=today)
+    rows = {a["account_id"]: a for a in result["accounts"]}
+    cc_row, source_row = rows[seed["cc"].id], rows[seed["source"].id]
+    assert cc_row["cc_payments"] == []
+    assert cc_row["expected_month_end_balance"] == "-120.00"
+    assert source_row["expected_month_end_balance"] == source_row["balance"]
+
+
 # ---------- Slice 3 fix: reconcile-matched reverted duplicates excluded ----------
 
 

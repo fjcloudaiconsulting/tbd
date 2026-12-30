@@ -7,8 +7,9 @@ owns the query, ``cc_forecast_service`` owns the arithmetic.
 ``statement_outstanding`` computes a card's owed-at-close amount using the
 EXACT same ledger reconstruction the Slice 3 forecast synthesis uses
 (``projection_kernel.baseline``'s
-credit-card block), so the close-day alert (Task 9) can never drift from
-what the forecast bills for the same card and close date.
+credit-card block), so the close-day alert (Task 9) and the forecast agree on
+what the card owed at that close. What comes in after it (a payment, a refund)
+lowers the forecast's payment only (TBD-904).
 """
 from __future__ import annotations
 
@@ -102,8 +103,8 @@ async def statement_outstanding(
     Single-card convenience wrapper over ``load_cc_ledgers`` +
     ``cc_forecast_service.balance_at_close`` /
     ``cc_forecast_service.outstanding_at_close`` -- the same reconstruction
-    the forecast uses, so the close-day alert amount matches the forecast
-    exactly. 0 when the card is paid off or in credit.
+    the forecast starts from; what came in since the close lowers only the
+    forecast's payment. 0 when the card is paid off or in credit.
     """
     ledgers = await load_cc_ledgers(db, org_id, [account.id], close_date)
     b_k = ccf.balance_at_close(
