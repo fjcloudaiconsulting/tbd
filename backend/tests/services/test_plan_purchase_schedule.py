@@ -608,23 +608,25 @@ async def test_a_salary_that_really_stopped_is_not_expected_again(db, a_year_of_
     assert s.periods[0].without_plan == 1000 + D(december) - 9000
 
 
-@pytest.mark.parametrize("recurs,ready", [(True, DAY(2027, 3, 31)), (False, None)])
-async def test_another_income_still_due_does_not_hide_the_salary_that_came(db, a_year_of_history, recurs, ready):
-    """3000 on every 25th, as always. Until it is in, it is expected in full,
-    and the salary that came by hand counts in full too."""
+@pytest.mark.parametrize("recurs,december,ready", [
+    (True, 8000, DAY(2027, 3, 31)), (False, 8000, None), (True, 0, DAY(2027, 7, 31)), (False, 0, None)])
+async def test_each_income_is_judged_on_its_own(db, a_year_of_history, recurs, december, ready):
+    """3000 on every 25th, as always: expected in full until it is in. That
+    neither hides a salary that came by hand nor brings back one that did not."""
     home = await _salary_stopped(db)
     side = await home.category("Side", CategoryType.INCOME)
     for month in range(5, 12):
         await home.row(DAY(2026, month, 25), "3000", side, kind="income")
     if recurs:
         await home.series("8000", NEW_YEAR)
-    await home.row(DEC, "8000", home.pay, kind="income", moves=True)
+    if december:
+        await home.row(DEC, "8000", home.pay, kind="income", moves=True)
     plan = await home.plan(_buy("9000"))
     before = await home.schedule(plan, today=DAY(2026, 12, 10), buffer="0")
     await home.row(DAY(2026, 12, 25), "3000", side, kind="income", moves=True)
     after = await home.schedule(plan, today=DAY(2026, 12, 26), buffer="0")
     for s in (before, after):
-        assert s.periods[0].without_plan == 1000 + 8000 + 3000 - 9000
+        assert s.periods[0].without_plan == 1000 + december + 3000 - 9000
         assert s.purchases[0].ready_by == ready
     assert _dates(before) == _dates(after)
 
