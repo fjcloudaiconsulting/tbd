@@ -402,7 +402,7 @@ async def delete_org_cascade(
         await db.execute(delete(Invitation).where(Invitation.org_id == org_id))
     ).rowcount or 0
 
-    counts["settings"] = (
+    counts["org_settings"] = (
         await db.execute(delete(OrgSetting).where(OrgSetting.org_id == org_id))
     ).rowcount or 0
 
