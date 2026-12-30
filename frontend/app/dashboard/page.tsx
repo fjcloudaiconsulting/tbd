@@ -434,7 +434,7 @@ function LegacyDashboard() {
   const txQueryTail =
     chartFilter !== null && rollupFrom && rollupTo
       ? `&category_id=${chartFilter}&category_match=${chartFilterMatch}&reportable=true`
-        + `&type=expense&status=settled`
+        + `&type=expense&spent=true`
         + `&date_from=${rollupFrom}&date_to=${rollupTo}`
       : `&collapse_transfers=true&date_from=${monthFrom}`
         + `${monthTo ? `&date_to=${monthTo}` : ""}`;
@@ -738,7 +738,7 @@ function LegacyDashboard() {
   // that no other tile counted, (b) used a client calendar window, and (c)
   // dropped the oldest rows of any period past 200.
   //
-  // `executed` is SETTLED expense — exactly what the donut has always shown.
+  // `executed` is settled expense plus pending card purchases (TBD-860).
   //
   // ⚠ THE SOURCE IS THE UNGATED ENDPOINT, NOT `forecastProjection.categories`.
   // Both payloads carry the same per-category numbers, so reading the
@@ -853,7 +853,7 @@ function LegacyDashboard() {
   // ── Chart-filter label (TBD-221) ──────────────────────────────────────────
   // The badge reads its name off the chart data already in memory, so the
   // label and the tile it describes have ONE source of truth. Budget and
-  // Forecast bars can filter a category with no settled spend this period and
+  // Forecast bars can filter a category with no spend this period and
   // therefore no rollup row, so those two in-memory lists back the LABEL up;
   // the NUMBER always comes from the server. The spending legend shows masters
   // only (TBD-339), so the remaining ambiguous case is a forecast bar on a
@@ -1581,7 +1581,7 @@ function LegacyDashboard() {
                         await loadRefs();
                         void loadForecastProjection();
                         // A settled/pending toggle moves the row in and out of
-                        // the donut's SETTLED bucket, so the rollup must
+                        // the donut (or its period, for a card), so the rollup must
                         // refresh alongside the projection.
                         void loadSpendingRollup();
                         void loadAccountMonthEndForecast();

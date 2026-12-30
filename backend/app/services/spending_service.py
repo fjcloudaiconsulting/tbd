@@ -3,8 +3,9 @@
 ⚠⚠ **DEPENDENCY DIRECTION: ``forecast_service`` imports THIS module, never the
 reverse.** ⚠⚠
 
-Spending-by-Category is a **historical actuals** rollup: SETTLED, reportable
-``EXPENSE`` rows inside a billing period's spend window. A forecast is that
+Spending-by-Category is a **historical actuals** rollup: reportable ``EXPENSE``
+rows inside a billing period's spend window that are SETTLED, or are pending
+card purchases (TBD-860: made, and not yet on the card). A forecast is that
 same figure plus projections — but the actuals half does not become a Forecast
 feature by being one of a forecast's addends, and TBD-197 gives every org a
 Forecast opt-out that 404s ``GET /api/v1/forecast``. While these queries lived
@@ -42,7 +43,6 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 
-from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,10 +51,12 @@ from app.models.category import Category
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import currency_service, feature_service
 from app.services.billing_service import period_spend_window_end, resolve_period_for_read
+from app.services.date_utils import roster_tail_end
 from app.services.transaction_filters import (
     effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
+    spent_in_window_filter,
 )
 
 
@@ -113,9 +115,7 @@ async def resolve_spend_window(
         window_end = period.end_date
     else:
         derived = await period_spend_window_end(db, org_id, period, today=today)
-        window_end = derived if derived is not None else (
-            p_start + relativedelta(months=1) - datetime.timedelta(days=1)
-        )
+        window_end = derived if derived is not None else roster_tail_end(p_start)
     return p_start, window_end
 
 
@@ -251,12 +251,12 @@ async def executed_expense_by_category(
     window_end: datetime.date,
     currency_scope: dict | None = None,
 ) -> dict[int, Decimal]:
-    """SETTLED reportable EXPENSE in ``[p_start, window_end]``, grouped by the
+    """Reportable EXPENSE spent in ``[p_start, window_end]``, grouped by the
     row's **own** ``category_id``.
 
-    Buckets by ``settled_date``, not purchase date: a transaction counts against
-    the period in which it settled (cash basis — important for credit-card late
-    settlements).
+    Spent is ``spent_in_window_filter``: SETTLED rows by ``settled_date``, not
+    purchase date (cash basis — important for credit-card late settlements), and
+    pending card purchases by their own date (TBD-860).
 
     ``reportable_transaction_filter()`` — not a hand-rolled
     ``linked_transaction_id IS NULL`` — is load-bearing and is the whole of D1
@@ -291,9 +291,7 @@ async def executed_expense_by_category(
         ).where(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.EXPENSE,
-            Transaction.status == TransactionStatus.SETTLED,
-            Transaction.settled_date >= p_start,
-            Transaction.settled_date <= window_end,
+            spent_in_window_filter(org_id, p_start, window_end),
             reportable_transaction_filter(),
             org_currency_filter(org_id, currency_scope),
         ).group_by(Transaction.category_id)

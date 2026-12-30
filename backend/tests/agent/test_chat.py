@@ -1070,7 +1070,7 @@ def _largest_round_schemas():
     ``load_tools``."""
     def round_of(domain):
         return [*({"type": "function", "function": {
-            "name": s.name, "description": s.description, "parameters": s.args.model_json_schema(),
+            "name": s.name, "description": s.description, "parameters": chat._untitled(s.args.model_json_schema()),
         }} for s in registry.all_tools() if s.risk == "read" or s.domain == domain),
             chat._load_tools_schema()]
     return max(map(round_of, registry.domains()), key=lambda t: chat._estimate([], t))

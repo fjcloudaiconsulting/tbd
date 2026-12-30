@@ -51,7 +51,7 @@ from decimal import Decimal
 from typing import Any
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, event, func, or_, select
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -74,6 +74,7 @@ from app.services import (
     plan_draft_service,
     plan_projection_service,
     recurring_service,
+    spending_service,
     tag_service,
     transaction_service,
 )
@@ -81,9 +82,11 @@ from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.transaction_filters import (
+    effective_period_date_expr,
     non_reverted_transaction_filter,
     reportable_transaction_filter,
     signed_amount_expr,
+    spent_status_filter,
 )
 
 logger = logging.getLogger(__name__)
@@ -750,20 +753,29 @@ async def attention(db: AsyncSession, plan: Scenario) -> list[str]:
     return out
 
 
-async def progress(db: AsyncSession, *, plan: Scenario) -> list[dict[str, Any]]:
+async def progress(
+    db: AsyncSession, *, plan: Scenario, today: datetime.date | None = None,
+) -> list[dict[str, Any]]:
     """Per goal, ``saved`` (its account's balance less its start balance) and,
     for a spend goal, ``spent`` (settled spending in its category since Start,
-    up to Finish). Keyed on category and account only (module docstring)."""
+    up to Finish, plus pending card purchases due by the end of the current
+    period: one planned for a later month is not spent yet, TBD-860). Keyed on
+    category and account only (module docstring)."""
     out = []
+    window_end = None
     for g in await plan_draft_service.list_goals(db, plan=plan):
         saved = spent = None
         account = await _live(db, Account, g.account_id, plan.org_id)
         if account is not None and g.start_balance is not None:
             saved = (account.balance - g.start_balance).quantize(_CENTS)
         if g.kind in _SPEND_KINDS and g.category_id is not None and plan.started_at is not None:
+            if window_end is None:
+                _start, window_end = await spending_service.resolve_spend_window(
+                    db, plan.org_id, None, today=today or datetime.date.today())
             spent = Decimal(str(await db.scalar(select(func.coalesce(func.sum(-signed_amount_expr()), 0)).where(
                 Transaction.org_id == plan.org_id, Transaction.category_id == g.category_id,
-                Transaction.status == TransactionStatus.SETTLED, reportable_transaction_filter(),
+                spent_status_filter(plan.org_id), reportable_transaction_filter(),
+                or_(Transaction.status == TransactionStatus.SETTLED, effective_period_date_expr() <= window_end),
                 Transaction.date >= plan.started_at.date(),
                 *([Transaction.date <= plan.finished_at.date()] if plan.finished_at else []),
             )))).quantize(_CENTS)
