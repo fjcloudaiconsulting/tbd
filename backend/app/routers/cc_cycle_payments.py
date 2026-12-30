@@ -28,7 +28,7 @@ from app.models.account import Account
 from app.models.cc_cycle_payment import CcCyclePayment
 from app.models.user import User
 from app.rate_limit import get_client_ip
-from app.routers.accounts import _is_admin_user, _request_id
+from app.routers.accounts import _is_admin_user
 from app.services import audit_service
 from app.services import cc_cycle_payment_service as cycle_svc
 
@@ -124,7 +124,6 @@ async def _audit_cycle_payment(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=client_ip,
         outcome="success",
         detail={"account_id": account_id, "year": year, "month": month, **detail_extra},

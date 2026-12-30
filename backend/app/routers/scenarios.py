@@ -560,7 +560,6 @@ async def simulate_scenario(
             horizon_months=horizon,
             options=payload.options,
             smooth_with_regression=payload.smooth_with_regression,
-            request_id=getattr(request.state, "request_id", None),
             ip_address=get_client_ip(request),
         )
         engine_name = result.get("engine_name") or "ai_enhanced"

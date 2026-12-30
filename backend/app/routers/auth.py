@@ -607,10 +607,6 @@ async def register(
         actor_email=user.email,
         target_org_id=org.id,
         target_org_name=org.name,
-        # See the `auth.register.captcha_failed` call above: contextvars, not the
-        # raw header, or an oversized inbound `X-Request-Id` silently drops the row
-        # and the client suppresses itself from the denominator.
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -660,8 +656,7 @@ async def signup_start(
     email_norm = normalize_email(body.email)
     captcha_result = await verify_captcha(body.captcha_token, get_client_ip(request))
     if not captcha_result.ok:
-        # Same event as register's, so the TBD-291 funnel stays whole. See the
-        # register call for why request_id comes from the log context.
+        # Same event as register's, so the TBD-291 funnel stays whole.
         await audit_service.record_audit_event(
             session_factory,
             event_type="auth.register.captcha_failed",
@@ -669,7 +664,6 @@ async def signup_start(
             actor_email=email_norm,
             target_org_id=None,
             target_org_name=None,
-            request_id=logs.CONTEXT.get({}).get("request_id"),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -699,7 +693,6 @@ async def signup_start(
         actor_email=email_norm,
         target_org_id=None,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"path": path},
@@ -842,7 +835,6 @@ async def signup_complete(
         actor_email=user.email,
         target_org_id=org.id,
         target_org_name=org.name,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -2393,7 +2385,6 @@ async def logout(
     _clear_legacy_refresh_cookie(response)
 
     # ── 5. Audit, but only when the call identified something ──────────
-    request_id = logs.CONTEXT.get({}).get("request_id")
     detail: dict[str, Any] = {
         "sid_count": len(sids),
         "jti_count": jti_count,
@@ -2437,18 +2428,13 @@ async def logout(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=request_id,
             ip_address=get_client_ip(request),
             outcome="success",
             detail=detail,
         )
     else:
-        _LOGGER.info(
-            "auth.session.terminated.anonymous",
-            extra={
-                "request_id": request_id,
-            },
-        )
+        # The log context puts the request_id on this line.
+        _LOGGER.info("auth.session.terminated.anonymous")
 
     body: dict[str, Any] = {"detail": "Logged out"}
     if redis_partial_revoke:
@@ -2591,7 +2577,6 @@ async def reset_password(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,
@@ -2851,7 +2836,6 @@ async def _record_email_promoted(
         actor_email=old_email,
         target_org_id=org_id,
         target_org_name=org_name,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"old_email": old_email, "new_email": new_email},
@@ -3399,7 +3383,6 @@ async def _record_google_callback_failure(
     in rows. Truncate here, at the one shared writer, rather than at each
     call site (TBD-353 review).
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     detail: dict[str, Any] = {"reason": reason}
     if detail_extra:
         detail.update(
@@ -3412,7 +3395,6 @@ async def _record_google_callback_failure(
         actor_email=actor_email or "",
         target_org_id=None,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="failure",
         detail=detail,
@@ -3661,7 +3643,6 @@ async def _record_google_callback_created_user(
     from "Google identity logged into an existing local user". No
     token values are persisted, matching ``_record_login_success``.
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     await audit_service.record_audit_event(
         session_factory,
         event_type="auth.google.callback.created_user",
@@ -3669,7 +3650,6 @@ async def _record_google_callback_created_user(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -3698,7 +3678,6 @@ async def _record_login_success(
     schema change. PII (e.g. password, TOTP code) is never recorded;
     only the actor identity, request id, and IP travel into the row.
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     await audit_service.record_audit_event(
         session_factory,
         event_type="user.login.success",
@@ -3706,7 +3685,6 @@ async def _record_login_success(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"method": method},
@@ -3734,7 +3712,6 @@ async def _record_session_grace_accept(
     pass the app-side GET HIT and only one wins). The
     ``via_already_rotated`` flag lets ops disaggregate the two shapes.
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     await audit_service.record_audit_event(
         session_factory,
         event_type="auth.session.grace_accept",
@@ -3742,7 +3719,6 @@ async def _record_session_grace_accept(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -3769,7 +3745,6 @@ async def _record_session_rotated_failed(
     log event below mirrors the audit row so log-based alerts
     can fire even if the DB write fails.
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     logger = logging.getLogger(__name__)
     logger.error(
         "auth.session.rotated.failed",
@@ -3787,7 +3762,6 @@ async def _record_session_rotated_failed(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="failure",
         detail={"old_jti": old_jti, "sid": sid, "reason": reason},
@@ -3880,7 +3854,6 @@ async def _record_session_reuse_detected(
     ``RefreshBothMissError`` before this await, so the write survives a
     rolled-back request session (audit-on-failure pattern).
     """
-    request_id = logs.CONTEXT.get({}).get("request_id")
     await audit_service.record_audit_event(
         session_factory,
         event_type="auth.session.reuse_detected",
@@ -3888,7 +3861,6 @@ async def _record_session_reuse_detected(
         actor_email=user_email,
         target_org_id=user_org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=get_client_ip(request),
         outcome="failure",
         detail={"old_jti": old_jti, "sid": sid, "jti_count": jti_count},
@@ -3997,7 +3969,6 @@ async def mfa_enable(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,
@@ -4081,7 +4052,6 @@ async def mfa_disable(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,
@@ -4164,7 +4134,6 @@ async def mfa_regenerate_codes(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,
@@ -4246,7 +4215,6 @@ async def mfa_email_fallback(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,
@@ -5574,7 +5542,6 @@ async def sso_stepup_callback(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"action": action},

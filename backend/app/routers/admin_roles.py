@@ -40,18 +40,12 @@ from app.services.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from app import logs
 
 
 logger = logging.getLogger(__name__)
 
 
 router = APIRouter(tags=["admin-roles"])
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 # ── Permissions catalog ──────────────────────────────────────────────────
@@ -176,7 +170,6 @@ async def create_role(
         actor_email=current_user.email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -283,7 +276,6 @@ async def update_role(
         actor_email=current_user.email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -353,7 +345,6 @@ async def delete_role(
         actor_email=current_user.email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={

@@ -75,11 +75,6 @@ router = APIRouter(prefix="/api/v1/admin/orgs", tags=["admin-orgs"])
 _SWEEP_AUDIT_ENTRY_CAP = 50
 
 
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 @router.get(
     "",
     dependencies=[Depends(require_permission("orgs.view"))],
@@ -163,7 +158,6 @@ async def update_org_subscription(
         actor_email=current_user.email,
         target_org_id=org_id,
         target_org_name=detail["name"],
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"before": before, "after": after},
@@ -186,7 +180,6 @@ async def update_org_subscription(
             actor_email=current_user.email,
             target_org_id=org_id,
             target_org_name=detail["name"],
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={
@@ -317,7 +310,6 @@ async def delete_org(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=detail["name"],
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={"snapshot": org_snapshot},
@@ -359,7 +351,6 @@ async def delete_org(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=detail["name"],
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={"reason": e.code or "conflict"},
@@ -394,7 +385,6 @@ async def delete_org(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=detail["name"],
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -590,7 +580,6 @@ async def sweep_expired_feature_overrides(
             actor_email=user.email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail=detail,
@@ -689,7 +678,6 @@ async def set_feature_override(
         actor_email=user.email,
         target_org_id=org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -766,7 +754,6 @@ async def revoke_feature_override(
         actor_email=user.email,
         target_org_id=org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"feature_key": feature_key, "old_value": old_value},
@@ -897,7 +884,6 @@ async def set_limit_override(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,
@@ -961,7 +947,6 @@ async def revoke_limit_override(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,
@@ -1237,7 +1222,6 @@ async def update_org_member(
             actor_email=current_user.email,
             target_org_id=org_id,
             target_org_name=target_org_name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail=detail,
