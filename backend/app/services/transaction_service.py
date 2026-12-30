@@ -50,6 +50,7 @@ from app.services.transaction_filters import (
     is_reciprocal_pair,
     is_reportable_transaction,
     reportable_transaction_filter,
+    spent_status_filter,
 )
 from app import tracing
 
@@ -3981,6 +3982,7 @@ def _apply_transaction_filters(
     tag_match: str,
     category_match: str = "subtree",
     reportable: bool = False,
+    spent: bool = False,
 ):
     """Apply all transaction list filters to a query. Used for BOTH the page
     query and the count query so `total` is computed over the same filtered
@@ -4057,6 +4059,10 @@ def _apply_transaction_filters(
         # Do NOT pair this with ``collapse_transfers``: this clause already
         # excludes every non-null ``linked_transaction_id``, a strict superset.
         q = q.where(reportable_transaction_filter())
+    if spent:
+        # The status half of every "spent" aggregate (TBD-860), for a drilldown
+        # into one of them: ``status=settled`` would miss its pending card rows.
+        q = q.where(spent_status_filter(org_id))
     if tx_type is not None:
         q = q.where(Transaction.type == TransactionType(tx_type))
     if status is not None:
@@ -4176,6 +4182,7 @@ async def list_transactions(
     *,
     category_match: str = "subtree",
     reportable: bool = False,
+    spent: bool = False,
 ) -> tuple[list[Transaction], int]:
     """List one page of transactions plus the total over the same filtered set.
 
@@ -4204,10 +4211,11 @@ async def list_transactions(
     ``category_id``) nor by ``update_transaction``'s arm 4d (``amount``). ``amount`` is order-neutral (both legs positive and equal by
     pair invariant 4) and ``category_name`` is shared by ``_link_pair``.
 
-    ``category_match`` and ``reportable`` (TBD-221 PR A, both opt-in) let a
-    caller reproduce the ``/api/v1/forecast`` per-category rollup's WHERE
+    ``category_match`` and ``reportable`` (TBD-221 PR A) and ``spent``
+    (TBD-860), all opt-in, let a caller reproduce the ``/api/v1/forecast``
+    per-category rollup's WHERE
     clause exactly, so a drilldown into a rollup slice returns that slice and
-    not a superset of it. Both go into ``filter_kwargs``, so page, count and
+    not a superset of it. All go into ``filter_kwargs``, so page, count and
     the collapse subquery see one filtered set by construction.
 
     They sit AFTER the ``*`` rather than in argument order next to
@@ -4221,7 +4229,7 @@ async def list_transactions(
         account_id=account_id, category_id=category_id, tx_type=tx_type,
         status=status, date_from=date_from, date_to=date_to, search=search,
         tags=tags, tags_exclude=tags_exclude, tag_match=tag_match,
-        category_match=category_match, reportable=reportable,
+        category_match=category_match, reportable=reportable, spent=spent,
     )
 
     opts = _load_opts()

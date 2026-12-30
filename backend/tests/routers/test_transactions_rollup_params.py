@@ -61,7 +61,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -490,7 +490,7 @@ def test_b3_reportable_composes_with_the_drilldown_query(rollup):
     client, seed = rollup
     body = client.get(
         f"/api/v1/transactions?category_id={seed['misc_id']}"
-        f"&category_match=exact&reportable=true&type=expense&status=settled"
+        f"&category_match=exact&reportable=true&type=expense&spent=true"
         f"&date_from={P_START}&date_to={P_END}&limit=200"
     ).json()
     slice_total = sum(Decimal(r["amount"]) for r in body["items"])
@@ -501,6 +501,42 @@ def test_b3_reportable_composes_with_the_drilldown_query(rollup):
     assert slice_total == Decimal(misc[0]["executed"]) == Decimal("5.00")
     # ROWS: the envelope's own count, not len(items).
     assert body["total"] == len(body["items"]) == 1
+
+
+async def test_spent_drilldown_lists_the_pending_card_purchase_in_its_slice(rollup, session_factory):
+    """TBD-860, over HTTP: the slice counts a pending card purchase, so the
+    list it opens must show it. Kills ``spent`` not passed on by the route: the
+    pending checking row would then be listed too (5 + 30 + 40)."""
+    client, seed = rollup
+    async with session_factory() as db:
+        misc = await db.get(Category, seed["misc_id"])
+        card_type = AccountType(org_id=misc.org_id, name="Card", slug="credit_card", is_system=True)
+        checking = await db.scalar(select(Account).where(Account.org_id == misc.org_id))
+        db.add(card_type)
+        await db.flush()
+        card = Account(org_id=misc.org_id, name="Card", account_type_id=card_type.id,
+                       balance=Decimal("0"), currency="EUR")
+        db.add(card)
+        await db.flush()
+        db.add_all([
+            Transaction(org_id=misc.org_id, account_id=account.id, category_id=misc.id,
+                        description="not settled", amount=Decimal(amount),
+                        type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+                        date=date(2026, 1, 18))
+            for account, amount in ((card, "30.00"), (checking, "40.00"))
+        ])
+        await db.commit()
+
+    body = client.get(
+        f"/api/v1/transactions?category_id={seed['misc_id']}"
+        f"&category_match=exact&reportable=true&type=expense&spent=true"
+        f"&date_from={P_START}&date_to={P_END}&limit=200"
+    ).json()
+    spending = client.get(
+        f"/api/v1/transactions/spending-by-category?period_start={P_START}").json()
+    [slice_] = [c for c in spending["categories"] if c["category_id"] == seed["misc_id"]]
+    assert sum(Decimal(r["amount"]) for r in body["items"]) == Decimal(slice_["executed"]) == Decimal("35.00")
+    assert body["total"] == 2
 
 
 # ── B3b — fence: reportable WITHOUT a category filter (review fold) ────────

@@ -22,6 +22,12 @@ def advance_date(current: datetime.date, freq: Frequency) -> datetime.date:
     return current + relativedelta(months=1)
 
 
+def roster_tail_end(start: datetime.date) -> datetime.date:
+    """Last day of a period with no end and no later period to bound it: one
+    calendar month. ``spending_service.resolve_spend_window`` says why."""
+    return start + relativedelta(months=1) - datetime.timedelta(days=1)
+
+
 def _next_occurrence(
     d: datetime.date, freq: Frequency
 ) -> datetime.date | None:

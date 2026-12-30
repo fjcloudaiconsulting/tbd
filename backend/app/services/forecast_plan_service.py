@@ -52,6 +52,7 @@ from app.services.transaction_filters import (
     non_reverted_transaction_filter,
     org_currency_filter,
     reportable_transaction_filter,
+    spent_in_window_filter,
 )
 
 
@@ -195,6 +196,8 @@ async def _compute_actuals_batch(
     #   - settled_date for period assignment (transactions count when they
     #     settle, not when purchased — a card swipe on Apr 28 that settles
     #     May 2 belongs to May, same as the budget treats it).
+    #   - a pending card purchase counts too, by its own date (TBD-860). Only
+    #     purchases: a pending refund is no income yet.
     #   - linked_transaction_id IS NULL excludes transfer halves so a
     #     budgeted category isn't inflated by an account-to-account move.
     q = select(
@@ -204,8 +207,7 @@ async def _compute_actuals_batch(
     ).where(
         Transaction.org_id == org_id,
         Transaction.category_id.in_(all_cat_ids),
-        Transaction.status == TransactionStatus.SETTLED,
-        Transaction.settled_date >= period_start,
+        spent_in_window_filter(org_id, period_start, period_end),
         Transaction.type.in_(["income", "expense"]),
         reportable_transaction_filter(),
         # TBD-325 PR 2. Currency lives only on ``accounts.currency`` --
@@ -214,10 +216,7 @@ async def _compute_actuals_batch(
         # single-currency plan is meaningless. There is no FX in the system,
         # so scope rather than convert.
         org_currency_filter(org_id, currency_scope),
-    )
-    if period_end is not None:
-        q = q.where(Transaction.settled_date <= period_end)
-    q = q.group_by(Transaction.category_id, Transaction.type)
+    ).group_by(Transaction.category_id, Transaction.type)
 
     result = await db.execute(q)
 
@@ -261,8 +260,9 @@ async def _build_response(
     #     is for queries only, and `ForecastPlanResponse.period_end` keeps
     #     meaning "what the period row says".
     #   * `window_end` — the spend window. `_compute_actuals_batch` sums
-    #     SETTLED rows, so leaving it on `p_end` let an open period's actuals
-    #     run unbounded forward and swallow every future stub's window.
+    #     SETTLED rows and pending card purchases, so leaving it on `p_end`
+    #     let an open period's actuals run unbounded forward and swallow every
+    #     future stub's window.
     #
     # ⚠ `populate_from_sources` in this same file uses a THIRD expression
     # (`p_start + 1 month - 1 day`) and still does — but NOT for the reason

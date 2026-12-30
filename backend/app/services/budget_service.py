@@ -1,8 +1,8 @@
 """Budget service — CRUD and spend computation.
 
 Budgets are allocated at the master category level per billing period.
-Spend is computed by summing settled expense transactions across all
-subcategories of that master within the period dates.
+Spend is computed by summing settled expenses and pending card purchases
+across all subcategories of that master within the period dates.
 """
 
 import datetime
@@ -17,7 +17,7 @@ from app.models.budget import Budget
 from app.models.category import Category
 from app.models.forecast_plan import ForecastItemType, ForecastPlan, PlanStatus
 from app.models.scenario import Scenario, ScenarioStatus
-from app.models.transaction import Transaction, TransactionStatus, TransactionType
+from app.models.transaction import Transaction, TransactionType
 from app.schemas.budget import (
     BudgetBulkCreate,
     BudgetCreate,
@@ -34,9 +34,9 @@ from app.services.billing_service import (
 )
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.transaction_filters import (
-    effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
+    spent_in_window_filter,
 )
 
 
@@ -45,7 +45,9 @@ async def _compute_spent(
     period_start: datetime.date, period_end: datetime.date | None,
     currency_scope: dict | None = None,
 ) -> Decimal:
-    """Sum settled expense transactions for a master category and all its subcategories.
+    """Sum what is spent in a master category and all its subcategories: settled
+    expenses and pending card purchases (TBD-860), each in the period it settles
+    or is expected to (``spent_in_window_filter``).
 
     ``period_end`` is the **spend window end**, not the period row's stored
     ``end_date``. Every caller resolves it through
@@ -68,32 +70,14 @@ async def _compute_spent(
     sub_ids = [r[0] for r in sub_ids_result.all()]
     all_cat_ids = [master_category_id] + sub_ids
 
-    # Bucket by the shared effective_period_date_expr() (= coalesce(
-    # settled_date, date)) — transactions count against the billing period
-    # in which they settled, not when the purchase happened. For the SETTLED
-    # rows summed here settled_date is always populated, so this is
-    # behavior-identical to a raw settled_date comparison while staying
-    # aligned with the list/reports/forecast bucketing expression.
     # Transfer halves are persisted as type=expense with a non-null
     # linked_transaction_id; excluding them keeps budget spent aligned with
     # the dashboard donut when a transfer is tagged under a budgeted category.
-    q = select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-        Transaction.org_id == org_id,
-        Transaction.category_id.in_(all_cat_ids),
-        Transaction.type == TransactionType.EXPENSE,
-        Transaction.status == TransactionStatus.SETTLED,
-        effective_period_date_expr() >= period_start,
-        reportable_transaction_filter(),
-        # TBD-325 PR 2. Currency lives only on ``accounts.currency`` --
-        # ``transactions`` has no currency column -- so without this the bar
-        # sums EUR and USD into one unlabelled number. There is no FX in the
-        # system, so the only honest answer is to scope to the org's primary
-        # currency rather than convert.
-        org_currency_filter(org_id, currency_scope),
-    )
-    # `None` means UNBOUNDED, and after TBD-240 it no longer means "the period
-    # is open": an open period with a later period on the roster is bounded at
-    # that period's start minus one day, floored at today.
+    #
+    # `period_end=None` means UNBOUNDED for settled rows, and after TBD-240 it
+    # no longer means "the period is open": an open period with a later period
+    # on the roster is bounded at that period's start minus one day, floored at
+    # today. (A pending card purchase always has an end: see the filter.)
     #
     # For every caller that resolves its bound through
     # `billing_service.period_spend_window_end`, `None` now narrows to exactly
@@ -106,10 +90,19 @@ async def _compute_spent(
     # `period_start`, and that snapshot is NULL for a budget created while its
     # period was open. On that (production-unreachable) path `None` still
     # carries the old, weaker "no known bound" meaning.
-    if period_end is not None:
-        q = q.where(effective_period_date_expr() <= period_end)
-
-    spent = await db.scalar(q)
+    spent = await db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.org_id == org_id,
+        Transaction.category_id.in_(all_cat_ids),
+        Transaction.type == TransactionType.EXPENSE,
+        spent_in_window_filter(org_id, period_start, period_end),
+        reportable_transaction_filter(),
+        # TBD-325 PR 2. Currency lives only on ``accounts.currency`` --
+        # ``transactions`` has no currency column -- so without this the bar
+        # sums EUR and USD into one unlabelled number. There is no FX in the
+        # system, so the only honest answer is to scope to the org's primary
+        # currency rather than convert.
+        org_currency_filter(org_id, currency_scope),
+    ))
     return Decimal(str(spent))
 
 

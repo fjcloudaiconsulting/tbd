@@ -7,7 +7,7 @@
 //
 // Semantic intent — keep these mappings stable across surfaces:
 //   PLANNED   → accent (gold)            the user's intended commitment
-//   ACTUAL    → success (green)          settled spending under plan
+//   ACTUAL    → success (green)          actual spending under plan
 //   SPENT     → accent (gold)            same gold as PLANNED, intentional
 //   WATCH     → text-secondary (neutral) 80%-100% utilization
 //   OVER      → danger (red)             over plan / over budget

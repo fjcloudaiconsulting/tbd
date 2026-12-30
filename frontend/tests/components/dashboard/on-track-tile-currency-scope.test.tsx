@@ -15,10 +15,10 @@
  *
  * ⚠⚠ THIS FILE IS SEPARATE FROM on-track-tile.test.tsx ON PURPOSE, AND MUST
  * NOT DRIFT INTO ITS TERRITORY. That file pins `executed_expense: "0"` as ON
- * TRACK for a fully-pending month — itself a previously reported bug. The
- * guard here keys on `currency_scope.excluded_account_count`, NEVER on an
+ * TRACK for a month with nothing spent yet — itself a previously reported bug.
+ * The guard here keys on `currency_scope.excluded_account_count`, NEVER on an
  * amount: no arithmetic on the numerator can tell "the scope deleted your
- * spending" from "nothing has settled yet".
+ * spending" from "nothing is spent yet".
  * `renders the verdict for a zero amount when nothing was excluded` below is
  * the assertion that keeps the two from colliding.
  *
@@ -170,8 +170,8 @@ describe("OnTrackTile — the guard keys on the SCOPE, never on an amount", () =
   });
 
   it("renders the verdict for a ZERO amount when nothing was excluded", () => {
-    // ⚠⚠ THE COLLISION FENCE. on-track-tile.test.tsx:60-79 pins
-    // `executed_expense: "0"` as ON TRACK for a fully-pending month — a
+    // ⚠⚠ THE COLLISION FENCE. on-track-tile.test.tsx pins
+    // `executed_expense: "0"` as ON TRACK for a month with nothing spent yet — a
     // previously reported bug. A guard written as `executedExpense === 0`
     // re-opens it and would still pass every other test in THIS file. This is
     // the one that goes red for it.

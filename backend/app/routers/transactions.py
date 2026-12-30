@@ -132,6 +132,15 @@ async def list_transactions(
             "linked_transaction_id, a strict superset of it."
         ),
     ),
+    spent: bool = Query(
+        default=False,
+        description=(
+            "Restrict to rows that count as spent: settled rows, and pending "
+            "expenses on a credit card account. It is about status only, so a "
+            "drilldown into a spent figure also sends type=expense and "
+            "reportable=true, and does not send status. Default false."
+        ),
+    ),
     sort_by: str | None = Query(default=None),
     sort_dir: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -182,6 +191,7 @@ async def list_transactions(
             tag_match=tag_match,
             category_match=category_match,
             reportable=reportable,
+            spent=spent,
             sort_by=sort_by,
             sort_dir=sort_dir,
             limit=limit,
@@ -554,7 +564,8 @@ async def spending_by_category(
     db: AsyncSession = Depends(get_db),
     period_start: datetime.date | None = Query(default=None),
 ):
-    """Per-category SETTLED, reportable expense for a billing period.
+    """Per-category reportable expense for a billing period: settled rows, and
+    pending card purchases by their own date (TBD-860).
 
     ⚠⚠ **DELIBERATELY UNGATED, and deliberately NOT on the forecast router.**
 
@@ -599,6 +610,7 @@ async def spending_by_category(
     still grouped by own category and sends ``category_match=exact``. Pairing
     a figure with the other mode opens a list that disagrees with the number
     the user clicked: 90.00 of rows under a 250.00 slice, or the reverse.
+    It also sends ``spent=true``, not ``status=settled``, for the same reason.
     """
     return await spending_service.compute_spending_by_category(
         db, current_user.org_id, period_start=period_start

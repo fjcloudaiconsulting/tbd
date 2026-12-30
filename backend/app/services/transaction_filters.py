@@ -34,11 +34,14 @@ Excluded from reportable aggregates:
 Future-proofed to grow additional reasons (voided, refunded) without
 renaming call sites.
 """
+import datetime
+
 from sqlalchemy import and_, case, exists, func, not_, or_, select, true
 from sqlalchemy.orm import aliased
 
-from app.models.account import Account
+from app.models.account import Account, AccountType
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
+from app.services.date_utils import roster_tail_end
 
 
 # L3.2 Wave 2B (PR #247 P1): states whose rows are excluded from
@@ -292,6 +295,67 @@ def effective_period_date_expr():
     only signal we have for hand-keyed pending entries.
     """
     return func.coalesce(Transaction.settled_date, Transaction.date)
+
+
+def card_pending_purchase_filter(org_id: int):
+    """SQL clause: PENDING purchases on a credit card (TBD-860).
+
+    They count as spent although they have not settled: the money is committed,
+    and card purchases are entered as pending by default. Pending rows on any
+    other account type, and pending refunds on a card, do not.
+
+    Safe under ``not_()``: the three columns are NOT NULL, and an account type
+    without a slug (a user's own) is simply not in the subquery.
+    """
+    return and_(
+        Transaction.status == TransactionStatus.PENDING,
+        Transaction.type == TransactionType.EXPENSE,
+        Transaction.account_id.in_(
+            select(Account.id)
+            .join(AccountType, AccountType.id == Account.account_type_id)
+            .where(Account.org_id == org_id, AccountType.slug == "credit_card")
+        ),
+    )
+
+
+def spent_status_filter(org_id: int):
+    """SQL clause: rows that count as spent, whatever their date: SETTLED ones
+    and pending card purchases. An aggregate wants ``spent_in_window_filter``."""
+    return or_(
+        Transaction.status == TransactionStatus.SETTLED,
+        card_pending_purchase_filter(org_id),
+    )
+
+
+def spent_in_window_filter(
+    org_id: int, start: datetime.date, end: datetime.date | None,
+):
+    """SQL clause: rows that count as spent in the period ``[start, end]``.
+
+    The ONE definition behind the budget, the donut, the forecast's executed
+    half, the plan actuals and the rebalance's current actual, so they agree.
+    It says nothing about type, reportability or currency.
+
+    ``end=None`` is the roster tail (``billing_service.period_spend_window_end``)
+    and leaves SETTLED rows unbounded. A pending purchase planned for next month
+    must not count in this one (owner's rule), so it stops at
+    ``roster_tail_end``, where the donut and the forecast stop.
+    """
+    on = effective_period_date_expr()
+    settled = [
+        Transaction.status == TransactionStatus.SETTLED,
+        Transaction.settled_date >= start,
+    ]
+    if end is not None:
+        settled.append(Transaction.settled_date <= end)
+    return or_(
+        and_(*settled),
+        and_(
+            card_pending_purchase_filter(org_id),
+            on >= start,
+            on <= (end if end is not None else roster_tail_end(start)),
+        ),
+    )
 
 
 def is_reportable_transaction(tx: Transaction) -> bool:
