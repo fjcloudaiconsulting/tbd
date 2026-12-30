@@ -119,7 +119,10 @@ def _make_app(session_factory, user_id: int):
 
     @app.exception_handler(ValidationError)
     async def _ve(request, exc):
-        return JSONResponse(status_code=400, content={"detail": exc.detail})
+        content = {"detail": exc.detail}
+        if exc.code:
+            content["code"] = exc.code
+        return JSONResponse(status_code=400, content=content)
 
     @app.exception_handler(ConflictError)
     async def _ce(request, exc):
@@ -529,22 +532,240 @@ async def test_create_period_rejects_swallowing_an_open_rows_start(session_facto
     assert len(await _periods(session_factory, ids["org"])) == 1
 
 
+# TBD-335 — limits on span and start, and at most one open period.
+
+_LIMITS_TODAY = datetime.date(2026, 3, 10)
+
+
+def _days(n: int) -> datetime.timedelta:
+    return datetime.timedelta(days=n)
+
+
 @pytest.mark.asyncio
-async def test_create_open_period_rejects_a_later_open_rows_start(session_factory):
-    """Same rule with an open CANDIDATE: its window is the single day
-    `start_date`, so only an open row starting on that exact day collides,
-    and that is already the exact-start check's job. One day later is
-    outside the candidate window and must still be allowed."""
+@pytest.mark.parametrize(("span", "status"), [(366, 200), (367, 422)])
+async def test_create_period_span_limit_is_366_days_inclusive(
+    session_factory, monkeypatch, span, status
+):
+    """Kills: no limit, 365 or 367, and counting `end - start` without the
+    first day."""
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+    start = datetime.date(2026, 3, 1)
+
+    resp = client.post(
+        "/api/v1/settings/billing-period",
+        json={
+            "start_date": start.isoformat(),
+            "end_date": (start + _days(span - 1)).isoformat(),
+        },
+    )
+
+    assert resp.status_code == status, resp.text
+    if status == 422:
+        assert "366 days" in resp.text
+    assert len(await _periods(session_factory, ids["org"])) == (status == 200)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_end", [True, False])
+@pytest.mark.parametrize(
+    ("offset", "status"), [(-3654, 400), (-3653, 200), (366, 200), (367, 400)]
+)
+async def test_create_period_start_window(
+    session_factory, monkeypatch, offset, status, with_end
+):
+    """Both boundaries, both sides, for closed and open candidates."""
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+    start = _LIMITS_TODAY + _days(offset)
+    body = {"start_date": start.isoformat()}
+    if with_end:
+        body["end_date"] = (start + _days(29)).isoformat()
+
+    resp = client.post("/api/v1/settings/billing-period", json=body)
+
+    assert resp.status_code == status, resp.text
+    if status == 400:
+        assert resp.json()["code"] == "billing_period_out_of_range"
+        # The message names both ends of the allowed range.
+        assert (_LIMITS_TODAY - _days(3653)).isoformat() in resp.json()["detail"]
+        assert (_LIMITS_TODAY + _days(366)).isoformat() in resp.json()["detail"]
+    assert len(await _periods(session_factory, ids["org"])) == (status == 200)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored", [datetime.date(2010, 1, 1), datetime.date(2026, 2, 1)]
+)
+async def test_create_open_period_duplicate_start_still_answers_exists(
+    session_factory, monkeypatch, stored
+):
+    """The exact-start check stays ahead of the start window (2010 is outside
+    it) and of the open-period rule (the stored row is open)."""
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    await _add_period(session_factory, ids["org"], stored)
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    resp = client.post(
+        "/api/v1/settings/billing-period", json={"start_date": stored.isoformat()}
+    )
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "billing_period_exists"
+
+
+async def _post_open(client, session_factory, org_id, start: datetime.date):
+    """POST an open period; return the response and how many rows it added."""
+    before = len(await _periods(session_factory, org_id))
+    resp = client.post(
+        "/api/v1/settings/billing-period", json={"start_date": start.isoformat()}
+    )
+    return resp, len(await _periods(session_factory, org_id)) - before
+
+
+@pytest.mark.asyncio
+async def test_create_open_period_rejects_a_later_open_rows_start(
+    session_factory, monkeypatch
+):
+    """A second open period is refused, also when the stored one starts later.
+    It starts after today here, so only the one-open-period rule can refuse."""
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
     ids = await _seed(session_factory)
     await _add_period(session_factory, ids["org"], datetime.date(2026, 3, 21))
     client = TestClient(_make_app(session_factory, ids["owner"]))
 
-    resp = client.post(
-        "/api/v1/settings/billing-period", json={"start_date": "2026-03-20"}
+    resp, added = await _post_open(
+        client, session_factory, ids["org"], datetime.date(2026, 3, 20)
+    )
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "billing_period_overlap"
+    assert "2026-03-21" in resp.json()["detail"]
+    assert added == 0
+
+
+@pytest.mark.asyncio
+async def test_create_open_period_rejects_an_earlier_open_row(
+    session_factory, monkeypatch
+):
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    await _add_period(session_factory, ids["org"], datetime.date(2026, 2, 1))
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    resp, added = await _post_open(
+        client, session_factory, ids["org"], datetime.date(2026, 3, 1)
+    )
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "billing_period_overlap"
+    assert "2026-02-01" in resp.json()["detail"]
+    assert added == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("later_start", "status"),
+    [
+        (_LIMITS_TODAY - _days(5), 409),
+        (_LIMITS_TODAY, 409),  # starts today: it has started
+        (_LIMITS_TODAY + _days(1), 200),  # created ahead: does not block
+    ],
+)
+async def test_create_open_period_behind_a_later_closed_period(
+    session_factory, monkeypatch, later_start, status
+):
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    await _add_period(
+        session_factory, ids["org"], later_start, later_start + _days(29)
+    )
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    resp, added = await _post_open(
+        client, session_factory, ids["org"], datetime.date(2026, 2, 1)
+    )
+
+    assert resp.status_code == status, resp.text
+    assert added == (status == 200)
+    if status == 409:
+        assert resp.json()["code"] == "billing_period_overlap"
+        assert later_start.isoformat() in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_create_open_period_ignores_other_orgs_periods(
+    session_factory, monkeypatch
+):
+    """Org isolation of both open-period rules: the other org has an open row
+    and a closed one that started after the candidate."""
+    _freeze_today(monkeypatch, _LIMITS_TODAY)
+    ids = await _seed(session_factory)
+    async with session_factory() as db:
+        other = Organization(name="Other", billing_cycle_day=1)
+        db.add(other)
+        await db.commit()
+        other_id = other.id
+    await _add_period(
+        session_factory, other_id, datetime.date(2026, 2, 5), datetime.date(2026, 3, 4)
+    )
+    await _add_period(session_factory, other_id, datetime.date(2026, 3, 5))
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    resp, added = await _post_open(
+        client, session_factory, ids["org"], datetime.date(2026, 2, 1)
     )
 
     assert resp.status_code == 200, resp.text
-    assert len(await _periods(session_factory, ids["org"])) == 2
+    assert added == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second_anchor", "outcomes"),
+    [
+        # Same anchor: every start already exists.
+        (datetime.date(2026, 3, 24), ["exists"] * 3),
+        # Next day, other regime: the third closed period collides with the
+        # open row's start, and the later open period is refused.
+        (datetime.date(2026, 3, 25), ["exists"] * 3 + ["overlaps"]),
+        # Next month: every window lands across the old rows.
+        (datetime.date(2026, 4, 10), ["overlaps"] * 3),
+        # Months later: the closed periods are new, the open one is refused.
+        (datetime.date(2026, 9, 10), ["created"] * 2 + ["overlaps"]),
+    ],
+)
+async def test_seed_periods_posted_twice_leave_one_open_period(
+    session_factory, monkeypatch, second_anchor, outcomes
+):
+    """The seed's own plan, posted twice over the real route without the reset
+    in between: every answer is one `billing_period_outcome` absorbs."""
+    ids = await _seed(session_factory)
+    client = TestClient(_make_app(session_factory, ids["owner"]))
+
+    def post_plan(anchor: datetime.date) -> list[str]:
+        _freeze_today(monkeypatch, anchor)
+        closed, current_start = seed.plan_billing_periods(anchor)
+        bodies = [
+            {"start_date": s.isoformat(), "end_date": e.isoformat()}
+            for s, e in closed
+        ] + [{"start_date": current_start.isoformat()}]
+        return [
+            seed.billing_period_outcome(
+                client.post("/api/v1/settings/billing-period", json=b)
+            )
+            for b in bodies
+        ]
+
+    assert post_plan(datetime.date(2026, 3, 24)) == ["created"] * 3
+    assert post_plan(second_anchor) == outcomes
+    rows = await _periods(session_factory, ids["org"])
+    assert [p.start_date for p in rows if p.end_date is None] == [
+        datetime.date(2026, 2, 24)
+    ]
 
 
 # ── POST /billing-period/close ────────────────────────────────────────────

@@ -27,6 +27,8 @@ from app.schemas.billing_roster import (
     to_wire_anomaly,
 )
 from app.schemas.settings import (
+    BILLING_PERIOD_MAX_FUTURE_DAYS,
+    BILLING_PERIOD_MAX_PAST_DAYS,
     BillingCycleUpdate,
     BillingPeriodCreate,
     ManualBalanceAdjustmentResponse,
@@ -952,6 +954,12 @@ async def create_period(
     the response to ``seed.billing_period_outcome``, which absorbs the 409
     below (the seed dataset is re-runnable and its start dates are
     deterministic) and raises on everything else.
+
+    Refusals, in order: a start that already exists (409), a start too far
+    from today (400), an overlap with an existing period (409), and an open
+    period while another is open or a later one has already started (409). The
+    span limit is the schema's (422). Stored rows outside these limits are
+    left as they are (TBD-335).
     """
     _require_admin(current_user)
 
@@ -967,10 +975,21 @@ async def create_period(
             code="billing_period_exists",
         )
 
-    # Containment (TBD-239 §3). The exact-start check above is deliberately
-    # first: `./tbd seed` re-runs post start dates that already exist and
-    # `seed.billing_period_outcome` reads the code, so those rows must keep
-    # answering `billing_period_exists`.
+    # The exact-start check above is deliberately first: `./tbd seed` re-runs
+    # post start dates that already exist and `seed.billing_period_outcome`
+    # reads the code, so those rows must keep answering
+    # `billing_period_exists`.
+    today = datetime.date.today()
+    earliest = today - datetime.timedelta(days=BILLING_PERIOD_MAX_PAST_DAYS)
+    latest = today + datetime.timedelta(days=BILLING_PERIOD_MAX_FUTURE_DAYS)
+    if not earliest <= body.start_date <= latest:
+        raise ValidationError(
+            f"A billing period must start between {earliest.isoformat()} "
+            f"and {latest.isoformat()}",
+            code="billing_period_out_of_range",
+        )
+
+    # Containment (TBD-239 §3).
     #
     # NULL semantics, pinned in both directions:
     #
@@ -988,8 +1007,9 @@ async def create_period(
     # * The CANDIDATE is checked on its `start_date` alone when it carries no
     #   `end_date` (`BillingPeriodCreate.end_date` is optional and
     #   `seed.py`'s current-open-period POST posts exactly that shape).
-    #   Treating an open candidate as unbounded would make seeding an
-    #   open period after any closed period conflict every time.
+    #   Treating an open candidate as unbounded would make it conflict with
+    #   every period created ahead. The rows that do rule out an open
+    #   candidate are checked separately below.
     candidate_end = body.end_date or body.start_date
     overlap = (
         await db.execute(
@@ -1030,6 +1050,39 @@ async def create_period(
             "Choose dates outside that range.",
             code="billing_period_overlap",
         )
+
+    if body.end_date is None:
+        # TBD-335: the open period is the one the org is in now, so there is
+        # one, and nothing that already started comes after it. Periods
+        # created ahead (`ensure_future_periods`) start after today and do
+        # not block it. Best-effort like the check above.
+        blocker = (
+            await db.execute(
+                select(BillingPeriod)
+                .where(
+                    BillingPeriod.org_id == current_user.org_id,
+                    or_(
+                        BillingPeriod.end_date.is_(None),
+                        and_(
+                            BillingPeriod.start_date > body.start_date,
+                            BillingPeriod.start_date <= today,
+                        ),
+                    ),
+                )
+                .order_by(BillingPeriod.start_date)
+                .limit(1)
+            )
+        ).scalars().first()
+        if blocker is not None:
+            blocker_start = blocker.start_date.isoformat()
+            raise ConflictError(
+                f"The billing period starting on {blocker_start} is still open. "
+                "Close it before opening another."
+                if blocker.end_date is None
+                else f"A later billing period already started on {blocker_start}. "
+                "Give this one an end date before that.",
+                code="billing_period_overlap",
+            )
 
     period = BillingPeriod(
         org_id=current_user.org_id,

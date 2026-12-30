@@ -335,10 +335,11 @@ def billing_period_outcome(r: httpx.Response) -> str:
 
     ⚠ The mechanism, measured against the real endpoint (TBD-345), because
     the obvious reading of it is wrong in BOTH directions. The endpoint runs
-    two gates in order: an exact-start pre-flight answering 409
-    ``billing_period_exists``, then a containment check answering 409
-    ``billing_period_overlap``. ``plan_billing_periods`` derives every
-    boundary from the anchor's MONTH, so the windows do not move within a
+    its gates in order: an exact-start pre-flight answering 409
+    ``billing_period_exists``, then the start window (400), then a containment
+    check and, for an open period, the one-open-period check (TBD-335), both
+    answering 409 ``billing_period_overlap``. ``plan_billing_periods`` derives
+    every boundary from the anchor's MONTH, so the windows do not move within a
     month at all. Therefore:
 
     * re-run at the SAME anchor → every start is identical, the pre-flight
@@ -348,31 +349,21 @@ def billing_period_outcome(r: httpx.Response) -> str:
       POSTs still answer ``exists`` (the windows are a function of the month,
       and the third collides with the previous run's OPEN row's start), but if
       the two anchors straddle the day-24/25 regime boundary the open POST
-      computes a later start, misses both gates, and answers ``created``. So
-      "same month" is NOT uniformly safe — see the ⚠ below;
+      computes a later start and answers ``overlaps``;
     * anchor moved 1-2 months → the windows shift far enough to land across
       the old rows but near enough to still intersect them → ``overlaps``;
-    * anchor moved 3+ months → the new windows miss the old ones entirely,
-      so there is no 409 at all and every POST answers ``created``.
+    * anchor moved 3+ months → the new windows miss the old ones entirely, so
+      the CLOSED POSTs answer ``created`` and the open one ``overlaps``.
+
+    In every shape the previous run's open row stays the only one: the
+    endpoint refuses a second (TBD-335).
 
     Raising on ``overlaps`` would abort ``./tbd seed`` at step 5, before
-    recurring, budgets, forecast plans and reports — which is why it is
-    absorbed unconditionally rather than being made conditional on whether
-    the anchor was pinned. A pinned anchor does make the overlap branch
-    unreachable for benign reasons, but conditioning on that would be an
-    alarm on the wrong door: in two of the three changed-anchor shapes above
-    there is no 409 to condition on at all.
-
-    ⚠ What none of this absorbs, and what a re-seed actually costs: whenever a
-    re-run's open-period start moves later than the existing open row's start,
-    that POST misses both gates — the containment check's open arm only rejects
-    an existing open row whose ``start_date >= body.start_date`` — so no
-    conflict fires and a SECOND open row is created, reported here as
-    ``created``. That is the shape ``billing_service`` calls ``duplicate_open``
-    and warns about at ``get_current_period``. Since TBD-398 ``prepare_org``
-    resets any org holding a billing period before this runs, so on the seed's
-    own path every POST here answers ``created``; the absorption stays for a
-    period created concurrently mid-run.
+    recurring, budgets, forecast plans and reports, which is why it is
+    absorbed unconditionally. Since TBD-398 ``prepare_org`` resets any org
+    holding a billing period before this runs, so on the seed's own path every
+    POST here answers ``created``; the absorption stays for a period created
+    concurrently mid-run.
 
     Every OTHER non-2xx still raises. That is the contract-drift guard the
     endpoint needs: TBD-232 also moved it from query params to a Pydantic
@@ -428,7 +419,8 @@ async def prepare_org(c: httpx.AsyncClient, headers: dict, *, assume_yes: bool,
 
     Dirty is any account or any billing period. Accounts alone is not enough: a
     lone open period (``get_current_period`` auto-creates one on first use) is
-    what lets the open-period POST below land a second ``end_date IS NULL`` row.
+    enough for the API to refuse the open-period POST below (409), which would
+    leave the dataset on the old one.
     Replacing goes through ``POST /api/v1/orgs/data/reset``, the audited, locked
     path the UI uses, so a re-seed always starts from zero periods.
     """

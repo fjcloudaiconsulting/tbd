@@ -13,6 +13,13 @@ class BillingCycleUpdate(BaseModel):
     billing_cycle_day: int = Field(ge=1, le=28)
 
 
+# TBD-335: limits on POST /billing-period. The span is checked by the schema,
+# the start window by the route, because it depends on today.
+BILLING_PERIOD_MAX_DAYS = 366
+BILLING_PERIOD_MAX_PAST_DAYS = 3653
+BILLING_PERIOD_MAX_FUTURE_DAYS = 366
+
+
 class BillingPeriodCreate(BaseModel):
     """Request body for ``POST /api/v1/settings/billing-period``.
 
@@ -21,19 +28,28 @@ class BillingPeriodCreate(BaseModel):
     default was supplied and Pydantic v2 does not validate defaults, so
     ``None`` reached the handler and died at commit as an unhandled 500.
 
-    Ordering is enforced here as a ``model_validator`` (yielding a
+    Ordering and span are enforced here as a ``model_validator`` (yielding a
     framework-shaped 422) rather than in the router, matching
     ``schemas/announcement.py`` / ``schemas/org_ai_caps.py``. One endpoint
-    returning both 400 and 422 for shape errors would be incoherent.
+    returning both 400 and 422 for shape errors would be incoherent. The
+    allowed range of ``start_date`` moves with today, so it is not a shape
+    error: the route answers it with a 400.
     """
 
     start_date: datetime.date
     end_date: datetime.date | None = None
 
     @model_validator(mode="after")
-    def _check_order(self):
-        if self.end_date is not None and self.end_date < self.start_date:
+    def _check_order_and_span(self):
+        if self.end_date is None:
+            return self
+        if self.end_date < self.start_date:
             raise ValueError("end_date cannot be before start_date")
+        # Both ends belong to the period.
+        if (self.end_date - self.start_date).days + 1 > BILLING_PERIOD_MAX_DAYS:
+            raise ValueError(
+                f"A billing period cannot be longer than {BILLING_PERIOD_MAX_DAYS} days"
+            )
         return self
 
 
