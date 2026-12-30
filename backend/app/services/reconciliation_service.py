@@ -822,7 +822,7 @@ async def _settle_occurrence_from_bank(
     a frontier field, and never commits. An existing occurrence's frontier was
     spent when the row was written, so there is nothing to advance; and taking
     the template lock here would invert generation's occurrence -> account ->
-    template order (TBD-512).
+    template order (TBD-926).
 
     The result: ``amount = bank amount``, ``date = min(due, paid)``,
     ``settled_date = paid``, SETTLED. The bank amount ends in
@@ -1010,7 +1010,7 @@ async def _apply_match(
     helper's own account / type / frontier / already-bound refusals. The link
     is written BEFORE the helper runs (link-first, the gap-lock fix; see the
     helper). No template lock is taken: an existing occurrence's frontier is
-    already spent, and the template-first order is the TBD-512 inversion
+    already spent, and the template-first order is the TBD-926 inversion
     against generation. A refusal after the link write rolls back with
     ``reconcile_request``'s savepoint.
     """

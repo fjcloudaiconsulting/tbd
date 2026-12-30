@@ -59,6 +59,10 @@ class RecurringTransaction(Base):
     )
     next_due_date: Mapped[date] = mapped_column(Date, nullable=False)
     auto_settle: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The day ``auto_settle`` was switched on (TBD-512): payments due before it
+    # stay pending. NULL means no bound: auto-settle is off, was on before this
+    # column existed, or was on from the series' creation.
+    auto_settle_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # ── Instalment series (TBD-275) ───────────────────────────────────────
