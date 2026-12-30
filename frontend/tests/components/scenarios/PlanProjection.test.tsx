@@ -77,7 +77,9 @@ describe("PlanLongView", () => {
   it("names the income it leaves out, and only when there is some", () => {
     const projection = { ...base, lifetime: lifetime() };
     const { rerender } = render(<PlanLongView projection={projection} goals={[]} leftOutIncome={2500} />);
-    expect(screen.getByText(/About €2,500\.00 a month of your income is not a recurring item/)).toBeInTheDocument();
+    // Before the "runs out" line: it explains it.
+    const missing = screen.getByText(/About €2,500\.00 a month of your income is not a recurring item/);
+    expect(missing.compareDocumentPosition(screen.getByText(/runs out in/))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByRole("link", { name: "Recurring" })).toHaveAttribute("href", "/recurring");
     rerender(<PlanLongView projection={projection} goals={[]} leftOutIncome={0} />);
     expect(screen.queryByText(/is not a recurring item/)).not.toBeInTheDocument();

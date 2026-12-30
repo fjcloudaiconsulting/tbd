@@ -118,7 +118,6 @@ function LongView({ lifetime, hasGoalAccounts, goals, leftOutIncome, money }: {
   return (
     <div className={`${card} space-y-3 p-4`}>
       <h3 className={cardTitle}>The long view</h3>
-      <p className={`text-sm ${gone ? "font-medium text-danger" : "text-text-primary"}`}>{summary}</p>
       {leftOutIncome > 0 && (
         <p className="text-sm text-text-secondary">
           About {money(leftOutIncome)} a month of your income is not a recurring item, so it is
@@ -129,6 +128,7 @@ function LongView({ lifetime, hasGoalAccounts, goals, leftOutIncome, money }: {
           .
         </p>
       )}
+      <p className={`text-sm ${gone ? "font-medium text-danger" : "text-text-primary"}`}>{summary}</p>
       <Chart label={summary}>
         <LineChart data={rows} margin={{ top: 20, right: 16, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--color-border)" vertical={false} />
