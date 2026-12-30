@@ -726,10 +726,10 @@ export default async function DocsPage() {
               against for this period. The bar chart on the Budgets page
               colors each row by utilization (under, near, over), and
               the Dashboard&#39;s Budget Progress card pulls the same
-              numbers. Budgets are scoped to the open billing period.
-              For future periods, use Forecast Plans instead, and click
-              From Forecast to seed the current period&#39;s budgets from
-              the matching plan.
+              numbers. To use a forecast for the current or next period,
+              choose Finalize Plan on the Forecasts page for that period.
+              Then choose From Forecast on the Budgets page.
+              Existing budgets stay unchanged.
             </p>
           </section>
 

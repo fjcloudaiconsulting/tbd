@@ -66,6 +66,18 @@ beforeEach(() => {
   });
 });
 
+it("shows how to finalize a draft and keeps existing budgets", async () => {
+  render(<BudgetsPage />);
+  await screen.findByText("Groceries");
+  const message = "Finalize this period's forecast plan before creating budgets.";
+  vi.mocked(apiFetch).mockRejectedValueOnce(new Error(message));
+  fireEvent.click(screen.getByRole("button", { name: "From Forecast" }));
+
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Go to Forecasts/ })).toHaveAttribute("href", "/forecast-plans");
+  expect(screen.getByText("Groceries")).toBeInTheDocument();
+});
+
 it("offers the four seed actions in an empty next period", async () => {
   render(<BudgetsPage />);
   // Loads on the current period first.

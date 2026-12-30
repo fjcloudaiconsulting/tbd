@@ -178,7 +178,7 @@ register(route_tool(
     fields=("period_start",), product_area=BUDGETS, extra_areas=(Feature.FORECAST,),
     min_role=Role.MEMBER,
     description=(
-        "Create budgets for a billing period (default: the open period) from its forecast "
+        "Create budgets for a billing period (default: the open period) from its finalized forecast "
         "plan: one per master category, summing its subcategories' planned expenses. "
         f"Categories that already have a budget there are skipped. {CONFIRM}"
     ),

@@ -21,6 +21,7 @@ from app.models.audit_event import AuditEvent
 from app.models.billing import BillingPeriod
 from app.models.budget import Budget
 from app.models.category import Category, CategoryType
+from app.models.forecast_plan import ForecastPlan, PlanStatus
 from app.models.settings import OrgSetting
 from app.models.user import Role, User
 from app.services.feature_gate import Feature
@@ -97,6 +98,28 @@ async def test_from_forecast_needs_both_product_areas(factory, w):
     assert (err.code, err.detail) == ("feature_disabled", "forecast")
     # budgets_list carries only the Budgets gate and still works
     assert (await _invoke(factory, a["member"], "budgets_list", {}))["budgets"]
+
+
+async def test_from_forecast_refuses_a_draft_before_staging_an_action(factory, w):
+    a = w["A"]
+    await _forecast(factory, a, PlanStatus.DRAFT)
+    err = await _refused(_invoke(factory, a["member"], "budgets_from_forecast", {}))
+    assert err.code == "invalid_arguments" and "Finalize" in err.detail
+    assert await _rows(factory) == []
+    assert await _count(factory, Budget, Budget.category_id == a["rent"]) == 0
+
+
+async def test_from_forecast_rechecks_finalization_at_confirmation(factory, w):
+    a = w["A"]
+    await _forecast(factory, a)
+    out = await _invoke(factory, a["member"], "budgets_from_forecast", {})
+    async with factory() as db:
+        plan = await db.scalar(select(ForecastPlan).where(ForecastPlan.org_id == a["org"]))
+        plan.status = PlanStatus.DRAFT
+        await db.commit()
+    err = await _refused(_confirm(factory, a["member"], out["action_id"]))
+    assert err.code == "invalid_arguments" and "Finalize" in err.detail
+    assert await _count(factory, Budget, Budget.category_id == a["rent"]) == 0
 
 
 async def test_from_forecast_without_a_plan_or_with_nothing_left_is_refused(factory, w):

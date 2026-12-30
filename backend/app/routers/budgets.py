@@ -91,7 +91,7 @@ async def create_from_forecast(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Seed a period's budgets from its forecast plan.
+    """Seed a period's budgets from its finalized forecast plan.
 
     Copies expense forecast items into Budget rows for the same period.
     ``period_start`` defaults to the current period; pass a future
