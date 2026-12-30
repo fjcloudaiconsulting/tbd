@@ -1,0 +1,538 @@
+"""``purchase_schedule`` (TBD-888): the money a household can put aside per billing
+period, and when a plan's purchases can be paid from it.
+
+The books are real rows; Start is the real one, so "a draft and a started plan
+come out the same" is checked against the series and categories Start writes.
+"""
+import datetime
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import event, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models import Account, AccountType, Category, Organization, Transaction
+from app.models.base import Base
+from app.models.billing import BillingPeriod
+from app.models.category import CategoryType
+from app.models.recurring import RecurringTransaction
+from app.models.scenario import PlanGoal, Scenario
+from app.models.transaction import TransactionStatus, TransactionType
+from app.models.user import Role, User
+from app.services import feature_service, plan_draft_service, plan_lifecycle_service
+from app.services.plan_purchase_service import PERIODS, purchase_schedule
+
+D = Decimal
+DAY = datetime.date
+TODAY = DAY(2026, 5, 10)
+JAN, FEB, MAR, APR = (DAY(2026, m, 10) for m in (1, 2, 3, 4))
+
+
+@pytest_asyncio.fixture
+async def db():
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as session:
+        yield session
+    await engine.dispose()
+
+
+@pytest.fixture
+def a_year_of_history(monkeypatch):
+    async def entitlements(*_a, **_k):
+        return SimpleNamespace(history_lookback_months=12)
+    monkeypatch.setattr(feature_service, "get_entitlements", entitlements)
+
+
+class Home:
+    """One household: 1000 in checking, a card, and two empty savings accounts."""
+
+    def __init__(self, db):
+        self.db = db
+
+    @classmethod
+    async def make(cls, db, *, cycle_day=1, start=DAY(2026, 5, 1)):
+        self = cls(db)
+        org = Organization(name="Home", billing_cycle_day=cycle_day, primary_currency="EUR")
+        db.add(org)
+        await db.flush()
+        self.org = org.id
+        user = User(org_id=org.id, username=f"a{org.id}", email=f"a{org.id}@x.test", password_hash="x", role=Role.OWNER,
+                    is_active=True, email_verified=True)
+        types = {s: AccountType(org_id=org.id, name=s, slug=s, is_system=True)
+                 for s in ("checking", "savings", "credit_card")}
+        db.add_all([user, *types.values(), BillingPeriod(org_id=org.id, start_date=start)])
+        await db.flush()
+        self.user = user.id
+        for name, slug, balance in (("main", "checking", "1000"), ("card", "credit_card", "0"),
+                                    ("pot", "savings", "0"), ("nest", "savings", "0")):
+            account = Account(org_id=org.id, name=name, account_type_id=types[slug].id, balance=D(balance),
+                              currency="EUR", is_default=name == "main", is_active=True)
+            db.add(account)
+            await db.flush()
+            setattr(self, name, account)
+        self.food = await self.category("Food")
+        self.pay = await self.category("Pay", CategoryType.INCOME)
+        await db.commit()
+        return self
+
+    async def category(self, name, kind=CategoryType.EXPENSE, parent=None):
+        cat = Category(org_id=self.org, name=name, slug=name.lower(), type=kind, parent_id=parent)
+        self.db.add(cat)
+        await self.db.flush()
+        return cat.id
+
+    async def row(self, day, amount, category=None, account=None, *, kind="expense", moves=False, **fields):
+        """A settled row; ``moves``: the account's balance has it (its own period's rows)."""
+        account = account or self.main
+        self.db.add(Transaction(
+            org_id=self.org, account_id=account.id, category_id=category or self.food, description="x",
+            amount=D(amount), type=TransactionType(kind), date=day, settled_date=day,
+            **{"status": TransactionStatus.SETTLED, **fields}))
+        if moves:
+            account.balance += D(amount) if kind == "income" else -D(amount)
+        await self.db.commit()
+
+    async def series(self, amount, due, *, kind="income", category=None, account=None, frequency="monthly", **fields):
+        r = RecurringTransaction(
+            org_id=self.org, account_id=(account or self.main).id, description="s", amount=D(amount), type=kind,
+            category_id=category or (self.pay if kind == "income" else self.food), frequency=frequency,
+            next_due_date=due, auto_settle=False, is_active=True, **fields)
+        self.db.add(r)
+        await self.db.commit()
+        return r
+
+    async def plan(self, *goals, name="Move", **fields):
+        plan = Scenario(org_id=self.org, user_id=self.user, name=name, scenario_type="custom", params_json={},
+                        currency="EUR", funding_account_id=self.main.id, **fields)
+        self.db.add(plan)
+        await self.db.flush()
+        for i, goal in enumerate(goals):
+            self.db.add(PlanGoal(**{"org_id": self.org, "scenario_id": plan.id, "name": f"g{i}", "tier": "want",
+                                    "kind": "lump", "sort_order": i, **goal}))
+        await self.db.commit()
+        return plan
+
+    async def schedule(self, plan, *others, today=TODAY, buffer=None):
+        async def goals(p):
+            return await plan_draft_service.list_goals(self.db, plan=p)
+        return await purchase_schedule(
+            self.db, plan, await goals(plan), others, [g for p in others for g in await goals(p)],
+            today=today, buffer=None if buffer is None else D(buffer))
+
+
+def _buy(price, by=None, **fields):
+    return {"target_amount": D(price), "target_date": by, **fields}
+
+
+def _available(s, n=4):
+    return [p.available for p in s.periods[:n]]
+
+
+def _dates(s):
+    """All that a household reads: it may not move with Start or with the day."""
+    return (s.answer, s.buffer, [(p.name, p.needed, p.status, p.ready_by, p.missing, p.shares) for p in s.purchases],
+            [(p.start, p.end, p.position, p.available, p.leftover, p.held_back_by) for p in s.periods], s.reasons)
+
+
+def _adds_up(s):
+    for p in s.periods:
+        assert p.position == (p.cash - p.card_debt - p.commitments - p.everyday_spending + p.everyday_income
+                              + p.purchase_account_growth - s.buffer), p
+
+
+async def _eats(home, *amounts, days=(FEB, MAR, APR)):
+    for day, amount in zip(days, amounts, strict=True):
+        await home.row(day, amount)
+
+
+# ── new money, everyday spending, the yearly bill ────────────────────────────
+
+async def test_everyday_spending_moves_the_dates_later(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("3500", DAY(2026, 12, 1)))
+    before = await home.schedule(plan)
+    assert _available(before) == [D("2000.00")] * 4
+    assert before.purchases[0].ready_by == DAY(2026, 6, 30)
+
+    await _eats(home, "500", "500", "500")
+    after = await home.schedule(plan)
+    assert _available(after) == [D("1500.00")] * 4
+    assert after.purchases[0].ready_by == DAY(2026, 7, 31)
+    assert (after.answer, after.reasons) == ("fits", [])
+    assert [(s.period_start, s.amount) for s in after.purchases[0].shares] == [
+        (DAY(2026, 5, 1), D("1500.00")), (DAY(2026, 6, 1), D("1500.00")), (DAY(2026, 7, 1), D("500.00"))]
+    assert len(after.periods) == PERIODS
+    _adds_up(after)
+
+
+async def test_a_yearly_bill_lowers_every_period_before_it(db):
+    """1550, 1650, 550, 650 at the ends: what July's 1200 takes was never free in May."""
+    home = await Home.make(db)
+    home.main.balance = D("1450")
+    await home.series("100", DAY(2026, 5, 15))
+    await home.series("1200", DAY(2026, 7, 20), kind="expense", frequency="yearly")
+    s = await home.schedule(await home.plan(_buy("600")), buffer="0")
+    assert [p.position for p in s.periods[:4]] == [D(1550), D(1650), D(550), D(650)]
+    assert _available(s)[1:3] == [D(0), D(0)]
+    # The year after's 1200 is beyond the first year's savings too: 550 is the low of both.
+    assert _available(s)[0] == min(p.position for p in s.periods)
+    assert s.periods[0].held_back_by is not None
+    _adds_up(s)
+
+
+async def test_the_days_before_payday_hold_money_back(db):
+    home = await Home.make(db)
+    await _eats(home, "600", "600", "600")
+    await home.series("600", DAY(2026, 5, 28))
+    s = await home.schedule(await home.plan(_buy("900")), buffer="0")
+    # Every period ends on 1000; on 27 June, 27/30 of June's 600 is gone and nothing came in.
+    assert s.periods[0].position == D("1000.00")
+    assert min(p.available for p in s.periods) >= 0
+    assert s.periods[0].available < D("500.00")
+    assert s.periods[0].held_back_by.day == 27
+    # Asked to keep 1000, the ends rule and the days between need only stay above zero.
+    kept = await home.schedule(await home.plan(_buy("900")), buffer="1000")
+    assert sum(_available(kept, PERIODS)) == 0 and kept.answer == "not_yet"
+
+
+async def test_everyday_income_counts_once_next_to_the_recurring_salary(db):
+    """Side jobs paid by hand count. The old salary, before its recurring item
+    was set up with a raise no template matches, is not a second one."""
+    home = await Home.make(db)
+    side = await home.category("Side", CategoryType.INCOME)
+    for day in (FEB, MAR, APR):
+        await home.row(day, "300", side, kind="income")
+        await home.row(day, "1500", home.pay, kind="income")
+    await home.series("2000", DAY(2026, 5, 15))
+    s = await home.schedule(await home.plan(_buy("100")))
+    assert s.everyday.average_income == D("300.00")
+    assert _available(s) == [D("2300.00")] * 4
+    _adds_up(s)
+
+
+async def test_a_home_without_accounts_has_nothing_to_put_aside(db):
+    home = await Home.make(db)
+    plan = await home.plan(_buy("100"))
+    plan.funding_account_id = None
+    for account in (home.main, home.card, home.pot, home.nest):
+        await db.delete(account)
+    await db.commit()
+    s = await home.schedule(plan)
+    assert (s.answer, s.buffer, _available(s)) == ("not_yet", D(0), [D(0)] * 4)
+
+
+# ── the same dates on every day, before and after Start ──────────────────────
+
+async def _full_plan(home):
+    return await home.plan(
+        _buy("900", DAY(2026, 9, 1), name="Sofa", account_id=home.pot.id),
+        {"name": "Nest", "kind": "retirement", "monthly_amount": D(120), "account_id": home.nest.id},
+        {"name": "Fun", "kind": "monthly_spend", "monthly_amount": D(80)},
+        _buy("2600", DAY(2027, 3, 1), name="Fridge"),
+        monthly_budget=D(300))
+
+
+@pytest.mark.parametrize("cycle_day,start", [(1, DAY(2026, 5, 1)), (25, DAY(2026, 4, 25))])
+@pytest.mark.parametrize("today", [DAY(2026, 5, 2), DAY(2026, 5, 10), DAY(2026, 5, 24)])  # payday: the 23rd
+@pytest.mark.parametrize("buffer", [None, "0"])  # 0: the days before payday decide
+async def test_start_moves_no_date(db, cycle_day, start, today, buffer):
+    home = await Home.make(db, cycle_day=cycle_day, start=start)
+    await home.series("2000", DAY(2026, 5, 23))
+    await _eats(home, "700", "600", "800")
+    await home.row(JAN, "700")  # a period from 25 April has its last whole month in March
+    plan = await _full_plan(home)
+    draft = await home.schedule(plan, today=today, buffer=buffer)
+    assert draft.answer == "fits", draft.reasons
+    assert buffer is None or any(p.held_back_by for p in draft.periods)
+    await plan_lifecycle_service.start(db, plan=plan, today=today)
+    await db.commit()
+    started = await home.schedule(plan, today=today, buffer=buffer)
+    assert _dates(started) == _dates(draft)
+    _adds_up(started)
+
+
+@pytest.mark.parametrize("started", [False, True])
+async def test_the_day_it_is_read_moves_no_date(db, started):
+    """Within one period: the cycle starts on the 25th, so the calendar month turns in it."""
+    home = await Home.make(db, cycle_day=25, start=DAY(2026, 4, 25))
+    await home.series("2000", DAY(2026, 5, 23))
+    await _eats(home, "700", "600", "800", days=(JAN, FEB, MAR))
+    plan = await _full_plan(home)
+    if started:
+        await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 20))
+        await db.commit()
+    reads = [_dates(await home.schedule(plan, today=day))
+             for day in (DAY(2026, 4, 25), DAY(2026, 4, 30), DAY(2026, 5, 1), DAY(2026, 5, 19))]
+    for read in reads[1:]:
+        assert read == reads[0]
+
+
+async def test_groceries_bought_today_are_the_ones_expected(db):
+    """120 of the usual 500 spent on day 10: in the books now, no longer to come."""
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", "500")
+    plan = await home.plan(_buy("3500", DAY(2026, 12, 1)))
+    before = await home.schedule(plan)
+    await home.row(TODAY, "120", moves=True)
+    after = await home.schedule(plan)
+    assert _dates(after) == _dates(before)
+    assert after.periods[0].everyday_spending == D("380.00")
+
+
+async def test_a_lapsed_open_period_does_not_stretch_the_first(db):
+    """The open period ended weeks ago and nobody closed it: one month's money
+    is set against the current cycle, not against several."""
+    home = await Home.make(db, cycle_day=25, start=DAY(2026, 2, 25))
+    s = await home.schedule(await home.plan(_buy("10")))
+    assert [(p.start, p.end) for p in s.periods[:3]] == [
+        (DAY(2026, 4, 25), DAY(2026, 5, 24)), (DAY(2026, 5, 25), DAY(2026, 6, 24)),
+        (DAY(2026, 6, 25), DAY(2026, 7, 24))]
+    assert all(b.start - a.end == datetime.timedelta(days=1) for a, b in zip(s.periods, s.periods[1:]))
+
+
+# ── what is not free ─────────────────────────────────────────────────────────
+
+async def test_a_card_purchase_counts_on_its_day(db):
+    """The same 700 from checking or on the card: the card's debt counts with the cash."""
+    async def figures(on_card):
+        async with async_sessionmaker(db.bind, class_=AsyncSession, expire_on_commit=False)() as own:
+            home = await Home.make(own)
+            if on_card:
+                home.card.close_day, home.card.due_day = 20, 5
+                home.card.payment_source_account_id = home.main.id
+            await home.series("2000", DAY(2026, 5, 15))
+            await home.row(TODAY, "700", await home.category("TV"), home.card if on_card else home.main, moves=True)
+            return await home.schedule(await home.plan(_buy("3500", DAY(2026, 12, 1))))
+    card, cash = await figures(True), await figures(False)
+    assert [p.card_debt for p in card.periods[:1]] == [D("700.00")]
+    assert _dates(card) == _dates(cash)
+    assert card.periods[0].available == D("1300.00")
+
+
+@pytest.mark.parametrize("started", [False, True])
+async def test_another_active_plan_keeps_its_money(db, started):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("3500", DAY(2026, 12, 1)))
+    other = await home.plan(
+        {"name": "Nest", "kind": "savings_target", "monthly_amount": D(400), "account_id": home.nest.id},
+        _buy("1000", DAY(2026, 7, 10), name="Trip"), name="Trip", monthly_budget=D(100))
+    if started:
+        await plan_lifecycle_service.start(db, plan=other, today=TODAY)
+        await db.commit()
+    s = await home.schedule(plan, other)
+    # 400 and 100 a month, and July's trip.
+    assert [p.position for p in s.periods[:4]] == [D(1500), D(3000), D(3500), D(5000)]
+    _adds_up(s)
+
+
+async def test_a_monthly_goal_ends_on_its_date(db):
+    home = await Home.make(db)
+    plan = await home.plan({"name": "Nest", "kind": "savings_target", "monthly_amount": D(50),
+                            "target_date": DAY(2026, 6, 20), "account_id": home.nest.id})
+    assert [p.commitments for p in (await home.schedule(plan)).periods[:3]] == [D(50), D(100), D(100)]
+
+
+async def test_a_draft_s_linked_bill_stays_in_the_books(db):
+    """Start would not adopt it, so the household still pays it."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    bill = await home.series("300", DAY(2026, 5, 20), kind="expense")
+    s = await home.schedule(await home.plan(_buy("100", DAY(2026, 9, 1), funding_recurring_id=bill.id)))
+    assert _available(s) == [D("700.00")] * 4
+
+
+async def test_a_goal_switched_off_reserves_nothing(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15), account=home.nest)
+    off = {"name": "Old", "kind": "savings_target", "monthly_amount": D(400), "account_id": home.nest.id,
+           "enabled": False}
+    assert _available(await home.schedule(await home.plan(_buy("9"), off))) == [D("2000.00")] * 4
+
+
+async def test_a_purchase_already_made_is_not_a_habit(db):
+    """Last months' spending in the plan's own category is the plan's, not everyday money."""
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    house = await home.category("House")
+    for day in (FEB, MAR, APR):
+        await home.row(day, "900", await home.category(f"Sofa{day}", parent=house))
+    s = await home.schedule(await home.plan(_buy("1000"), category_id=house))
+    assert s.everyday.average_spending == 0
+    assert _available(s) == [D("2000.00")] * 4
+
+
+# ── what the purchase still needs ────────────────────────────────────────────
+
+async def test_money_saved_in_the_purchase_s_own_account_counts_once(db):
+    home = await Home.make(db)
+    home.pot.balance = D(250)
+    await home.series("100", DAY(2026, 5, 15))
+    s = await home.schedule(await home.plan(_buy("400", account_id=home.pot.id)))
+    [sofa] = s.purchases
+    assert (sofa.saved, sofa.needed, sofa.ready_by) == (D(250), D(150), DAY(2026, 6, 30))
+    assert s.buffer == D(1000)  # checking alone
+
+
+async def test_a_payment_since_start_lowers_what_is_needed_and_a_paid_one_takes_nothing(db):
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"), _buy("500", DAY(2026, 10, 1), name="Lamp"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    sofa, lamp = await plan_draft_service.list_goals(db, plan=plan)
+    await home.row(TODAY, "300", sofa.category_id, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(300), D(600)), (D(0), D(500))]
+    assert s.periods[0].available == D("700.00")
+
+    await home.row(TODAY, "500", lamp.category_id, moves=True, recurring_id=lamp.funding_recurring_id)
+    s = await home.schedule(plan)
+    assert [(p.status, p.needed) for p in s.purchases] == [("fits", D(600)), ("paid", D(0))]
+
+
+# ── fits, tight, not yet ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("price,by,answer,code", [
+    ("2900", DAY(2026, 12, 1), "fits", None),
+    ("2900", DAY(2026, 6, 20), "tight", "same_period"),  # the money is there by the 30th
+    ("2990", DAY(2026, 7, 5), "tight", "small_margin"),  # 10% more on food, and it is July
+    ("9000", DAY(2026, 7, 5), "not_yet", "late"),
+    ("90000", None, "not_yet", "missing"),
+    ("90000", DAY(2030, 1, 1), "tight", "after_outlook"),
+])
+async def test_the_verdict_and_its_reason(db, price, by, answer, code):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", "500")
+    s = await home.schedule(await home.plan(_buy(price, by)))
+    assert (s.answer, [r.code for r in s.reasons]) == (answer, [code] if code else [])
+
+
+async def test_the_plan_takes_its_worst_purchase_and_says_what_has_no_price(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", "500")
+    s = await home.schedule(await home.plan(
+        _buy("100", DAY(2026, 12, 1)), {"name": "Rug"}, _buy("9000", DAY(2026, 6, 1))))
+    assert [p.status for p in s.purchases] == ["fits", "not_yet"] and s.answer == "not_yet"
+    assert [r.code for r in s.reasons] == ["late", "no_price"] and len(s.unpriced_goal_ids) == 1
+    none = await home.schedule(await home.plan({"name": "Rug"}))
+    assert (none.answer, none.purchases, none.reasons) == (None, [], [])
+
+
+async def test_a_short_history_never_fits(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", days=(MAR, APR))
+    s = await home.schedule(await home.plan(_buy("100", DAY(2026, 12, 1))))
+    assert (s.answer, [r.code for r in s.reasons]) == ("tight", ["short_history"])
+
+
+async def test_a_buffer_the_money_does_not_reach_is_said(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", "500")
+    s = await home.schedule(await home.plan(_buy("100", DAY(2027, 12, 1))), buffer="4500")
+    assert s.answer == "tight" and not s.buffer_is_default
+    [reason] = s.reasons
+    assert (reason.code, reason.amount, reason.on) == ("below_buffer", D("2000.00"), DAY(2026, 5, 31))
+
+
+# ── recent months ────────────────────────────────────────────────────────────
+
+async def _months(home, *amounts):
+    """Food per month, the last one April."""
+    for i, amount in enumerate(reversed(amounts)):
+        m = 4 - i
+        await home.row(DAY(2026 + (m - 1) // 12, (m - 1) % 12 + 1, 10), amount)
+
+
+@pytest.mark.parametrize("recent,basis", [
+    (("500", "500", "1400"), "average"),  # one odd month: the mean is worse, the median is not
+    (("500", "900", "900"), "recent"),
+    (("100", "100", "100"), "average"),  # better months promise nothing
+])
+async def test_only_a_worse_run_of_months_replaces_the_average(db, a_year_of_history, recent, basis):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _months(home, *["500"] * 6, *recent)
+    s = await home.schedule(await home.plan(_buy("100")))
+    e = s.everyday
+    assert (e.basis, e.history_months) == (basis, 9)
+    assert e.used_net == (e.recent_net if basis == "recent" else e.average_net)
+    # The recurring salary is in the books: everyday money is the food.
+    assert abs(_available(s)[1] - (2000 + e.used_net)) <= D("0.01")
+
+
+async def test_what_is_already_overspent_is_not_expected_again(db, a_year_of_history):
+    """Used: 766.67 a month, not the 588.89 average. 700 of food so far is in the books."""
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _months(home, *["500"] * 6, "500", "900", "900")
+    await home.row(TODAY, "700", moves=True)
+    first = (await home.schedule(await home.plan(_buy("100")))).periods[0]
+    assert abs(first.position - (2000 - D("766.67"))) <= D("0.01")
+
+
+async def test_three_months_are_not_compared(db):
+    home = await Home.make(db)
+    await _eats(home, "100", "500", "900")
+    assert (await home.schedule(await home.plan(_buy("1")))).everyday.basis == "not_compared"
+
+
+# ── the default buffer ───────────────────────────────────────────────────────
+
+async def test_the_default_buffer_is_the_balance_the_period_started_with(db):
+    home = await Home.make(db)
+    plan = await home.plan(_buy("100"))
+    assert (await home.schedule(plan)).buffer == D("1000.00")
+    await home.row(DAY(2026, 5, 3), "2000", home.pay, kind="income", moves=True)
+    await home.row(DAY(2026, 5, 4), "300", await home.category("TV"), home.card, moves=True)
+    s = await home.schedule(plan)
+    assert (s.buffer, s.buffer_is_default) == (D("1000.00"), True)
+    assert s.periods[0].available == D("1700.00")
+
+
+async def test_correcting_a_balance_is_not_new_money(db):
+    home = await Home.make(db)
+    plan = await home.plan(_buy("100"))
+    await home.row(DAY(2026, 5, 3), "4000", home.pay, kind="income", moves=True, is_manual_adjustment=True)
+    s = await home.schedule(plan)
+    assert s.buffer == D("5000.00") and s.periods[0].available == 0
+
+
+# ── cost ─────────────────────────────────────────────────────────────────────
+
+async def test_it_writes_nothing_and_its_queries_do_not_grow_with_the_books(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "500", "500", "500")
+    await home.series("5", DAY(2026, 6, 1), kind="expense")
+    plan = await _full_plan(home)
+    statements = []
+
+    @event.listens_for(db.bind.sync_engine, "before_cursor_execute")
+    def _seen(_c, _cur, sql, *_a):
+        statements.append(sql)
+
+    await home.schedule(plan)
+    first = len(statements)
+    assert not [q for q in statements if not q.lstrip().upper().startswith(("SELECT", "WITH"))]
+    for i in range(10):
+        await home.row(APR, "5", await home.category(f"c{i}"))
+        await home.series("5", DAY(2026, 6, 1 + i), kind="expense")
+    statements.clear()
+    await home.schedule(plan)
+    assert not [q for q in statements if not q.lstrip().upper().startswith(("SELECT", "WITH"))]
+    assert len(statements) <= first + 5
+    assert await db.scalar(select(func.count()).select_from(BillingPeriod)) == 1

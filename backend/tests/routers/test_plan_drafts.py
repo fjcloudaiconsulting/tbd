@@ -189,6 +189,7 @@ def _every_route_call(pid: int, gid: int) -> list[tuple[str, str, dict | None]]:
         ("POST", f"{base}/start", None),
         ("POST", f"{base}/finish", None),
         ("GET", f"{base}/progress", None),
+        ("GET", f"{base}/purchase-schedule", None),
     ]
 
 

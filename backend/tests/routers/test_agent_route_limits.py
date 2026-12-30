@@ -190,9 +190,12 @@ PROJECT = ("/api/v1/scenarios/projection?plan_id=999999", "plans_project", {"pla
 PLANS_COMPARE = ("/api/v1/scenarios/projection/compare?plan_id=999999", "plans_compare", {"plan_id": [999999]})
 
 
+SCHEDULE = ("/api/v1/scenarios/999999/purchase-schedule", "plans_purchase_schedule", {"scenario_id": 999999})
+
+
 def _rest_admitted(client: TestClient, u: User, url: str, body: dict, *, cap: int) -> int:
     for n in range(cap):
-        r = client.get(url, headers=_jwt(u)) if "plan_id=" in url else client.post(url, headers=_jwt(u), json=body)
+        r = client.get(url, headers=_jwt(u)) if "plan_id=" in url or "schedule" in url else client.post(url, headers=_jwt(u), json=body)
         if r.status_code == 429:
             return n
         assert r.status_code == 404, (r.status_code, r.text)
@@ -207,11 +210,12 @@ async def test_the_31st_compare_in_a_minute_is_refused(factory):
     assert codes == ["not_found"] * 30 + ["route_rate_limited"]
 
 
-@pytest.mark.parametrize("url,tool,body", [COMPARE, SIMULATE, PROJECT, PLANS_COMPARE],
-                         ids=["compare", "simulate", "project", "plans-compare"])
+@pytest.mark.parametrize("url,tool,body", [COMPARE, SIMULATE, PROJECT, PLANS_COMPARE, SCHEDULE],
+                         ids=["compare", "simulate", "project", "plans-compare", "purchase-schedule"])
 async def test_an_override_tightens_the_plans_limits_and_rest_shares_the_bucket(factory, url, tool, body):
     w = await _world(factory, patterns=(
-        "scenarios.compare", "scenarios.simulate", "scenarios.projection", "scenarios.projection_compare"))
+        "scenarios.compare", "scenarios.simulate", "scenarios.projection", "scenarios.projection_compare",
+        "scenarios.purchase_schedule"))
     a = w["alice"]
     assert await _agent(factory, a, tool, body, w["t1"]) == "not_found"
     assert _rest_admitted(TestClient(app), a, url, {} if tool == "scenarios_simulate" else body, cap=4) == LIMIT - 1

@@ -7,7 +7,7 @@ actual vs planned for each line item.
 
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -586,6 +586,8 @@ class GroupSources:
     recurring: Decimal  # R
     own_rows: Decimal  # B'
     history: Decimal  # H'
+    # H' before averaging: (year, month) -> total, a month whose rows a template took at 0.
+    months: dict[tuple[int, int], Decimal] = field(default_factory=dict, compare=False)
 
 
 async def compute_group_sources(
@@ -949,6 +951,7 @@ async def compute_group_sources(
                 res[0].quantize(Decimal("0.01"))
                 if res is not None and res[1] >= 2 else Decimal("0")
             ),
+            months=hist_monthly.get(key, {}),
         )
     return sources
 
