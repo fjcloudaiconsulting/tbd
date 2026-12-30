@@ -60,7 +60,7 @@ it("says a plan fits, what is left a month and when the money is there", () => {
   expect(purchase).toHaveTextContent(/€900\.00 on .*2027/);
   expect(purchase).toHaveTextContent(/The money is there by .*Mar.*2027/);
   expect(purchase).toHaveTextContent("You would have €2,500.00 at the end of that period.");
-  expect(screen.queryByText("What would make it fit")).toBeNull();
+  expect(screen.queryByText("What would help")).toBeNull();
   expect(container.textContent).not.toMatch(/left over|money without a plan/);
 });
 
@@ -128,18 +128,36 @@ it("offers what would help: money, a later date, and what went up", () => {
     purchases: [{ ...sofa, status: "not_yet", ready_by: "2027-08-28" }],
     rising: [{ category_id: 1, name: "Food", usual: "400.00", recent: "600.00" }],
   });
-  const box = screen.getByText("What would make it fit").parentElement!;
+  expect(screen.getByText(/^Sofa: The money is there by .*Aug.*2027, after its date\.$/)).toBeInTheDocument();
+  const box = screen.getByText("Either of these would be just enough").parentElement!;
   expect(box).toHaveTextContent("About €120.00 more each month");
-  expect(box).toHaveTextContent(/Moving Sofa to after .*Aug.*2027/);
+  expect(box).toHaveTextContent(/Later dates: Sofa after .*Aug.*2027/);
   expect(box).toHaveTextContent("Food: €600.00 a month, usually €400.00");
 });
 
+it("does not promise that later dates are enough when another purchase is never paid", () => {
+  show({
+    answer: "not_yet", extra_monthly: "120.00",
+    reasons: [reason({ on: "2027-08-28" }), reason({ code: "missing", goal_id: 8, amount: "50.00" })],
+    purchases: [
+      { ...sofa, status: "not_yet", ready_by: "2027-08-28" },
+      { ...sofa, goal_id: 8, name: "Lamp", status: "not_yet", ready_by: null },
+    ],
+  });
+  expect(screen.getByText("What would help").parentElement).not.toHaveTextContent("Later dates");
+});
+
+it("says that the money already there is not used, next to the answer", () => {
+  show();
+  expect(screen.getByText(/paid from new money only/)).toBeInTheDocument();
+});
+
 it.each([
-  [reason({ code: "same_period", on: "2027-06-28" }), /Sofa: the money is there by .*Jun.*2027, but maybe not on its date/],
-  [reason({ code: "small_margin" }), "Sofa: late if you spend 10% more and earn 10% less than usual."],
+  [reason({ code: "same_period", on: "2027-06-28" }), /^The money is there by .*Jun.*2027, but maybe not on its date/],
+  [reason({ code: "small_margin" }), "Late if you spend 10% more and earn 10% less than usual."],
   [reason({ code: "small_margin", goal_id: null }), "The monthly amounts no longer fit if you spend 10% more and earn 10% less than usual."],
-  [reason({ code: "after_outlook", amount: "50.00" }), "Sofa: its date is more than 24 months away. €50.00 is not covered yet."],
-  [reason({ code: "after_outlook", amount: "0.00" }), "Sofa: its date is more than 24 months away, so this can still change."],
+  [reason({ code: "after_outlook", amount: "50.00" }), "Its date is more than 24 months away. €50.00 is not covered yet."],
+  [reason({ code: "after_outlook", amount: "0.00" }), "Its date is more than 24 months away, so this can still change."],
   [reason({ code: "no_price", goal_id: 9 }), "Rug has no price, so it is not counted."],
   [reason({ code: "short_history", goal_id: null }), /less than three months of history/],
 ])("explains why it is tight: %#", (r, text) => {

@@ -57,9 +57,11 @@ export function ProjectionScopeNote({
 }
 
 /** The money over a lifetime, for a plan with a retirement goal or a birth year. */
-export function PlanLongView({ projection, goals }: {
+export function PlanLongView({ projection, goals, leftOutIncome = 0 }: {
   projection: PlanProjectionResponse;
   goals: PlanGoal[];
+  /** Monthly income the schedule sees in past months that no recurring item covers. */
+  leftOutIncome?: number;
 }) {
   useBalancesHidden(); // repaint on Hide balances (TBD-527)
   if (!projection.lifetime) return null;
@@ -68,6 +70,7 @@ export function PlanLongView({ projection, goals }: {
       lifetime={projection.lifetime}
       hasGoalAccounts={Object.keys(projection.goal_accounts).length > 0}
       goals={goals}
+      leftOutIncome={leftOutIncome}
       money={(value) => formatMoney(value, projection.currency)}
     />
   );
@@ -75,10 +78,11 @@ export function PlanLongView({ projection, goals }: {
 
 type Money = (value: number | string) => string;
 
-function LongView({ lifetime, hasGoalAccounts, goals, money }: {
+function LongView({ lifetime, hasGoalAccounts, goals, leftOutIncome, money }: {
   lifetime: Lifetime;
   hasGoalAccounts: boolean;
   goals: PlanGoal[];
+  leftOutIncome: number;
   money: Money;
 }) {
   const byAge = lifetime.ages[0] != null;
@@ -101,7 +105,9 @@ function LongView({ lifetime, hasGoalAccounts, goals, money }: {
   const ticks = rows
     .filter((r) => r.month.slice(5, 7) === "01" && (byAge ? r.age! : Number(r.month.slice(0, 4))) % 10 === 0)
     .map((r) => r.i);
-  const whose = hasGoalAccounts ? "The money outside your goal accounts" : "Your money";
+  const whose =
+    "Counting recurring items only, " +
+    (hasGoalAccounts ? "the money outside your goal accounts" : "your money");
   const gone = lifetime.depletion_month;
   const summary = gone
     ? `${whose} runs out in ${formatMonthYear(gone)}` +
@@ -113,6 +119,16 @@ function LongView({ lifetime, hasGoalAccounts, goals, money }: {
     <div className={`${card} space-y-3 p-4`}>
       <h3 className={cardTitle}>The long view</h3>
       <p className={`text-sm ${gone ? "font-medium text-danger" : "text-text-primary"}`}>{summary}</p>
+      {leftOutIncome > 0 && (
+        <p className="text-sm text-text-secondary">
+          About {money(leftOutIncome)} a month of your income is not a recurring item, so it is
+          missing here. Add it in{" "}
+          <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
+            Recurring
+          </Link>
+          .
+        </p>
+      )}
       <Chart label={summary}>
         <LineChart data={rows} margin={{ top: 20, right: 16, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--color-border)" vertical={false} />

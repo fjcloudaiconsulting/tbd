@@ -76,7 +76,7 @@ beforeEach(() => {
     if (path === plansPath && !options?.method)
       return [current, other, { ...draft, id: 7, name: "Rent", status: "active" }, { id: 5, currency: null, name: "Only mine" }];
     if (path === plansPath + "/1/goals" && !options?.method) return [goal];
-    if (path.startsWith(plansPath + "/1/purchase-schedule?")) return {};
+    if (path.startsWith(plansPath + "/1/purchase-schedule?")) return { everyday: { average_income: "0.00" } };
     if (path.startsWith(plansPath + "/projection?")) return {};
     if (path === plansPath + "/1/progress") return { goals: [], needs_attention: ["Check the account"] };
     if (failure) throw failure;

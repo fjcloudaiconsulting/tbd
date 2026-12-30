@@ -77,19 +77,19 @@ function reasonText(r: Reason, names: Map<number, string>, schedule: PurchaseSch
   const name = (r.goal_id != null && names.get(r.goal_id)) || "A purchase";
   switch (r.code) {
     case "missing":
-      return `${name}: ${money(r.amount!)} is still missing after ${periods} months.`;
+      return `${money(r.amount!)} is still missing after ${periods} months.`;
     case "late":
-      return `${name}: the money is there by ${day(r.on!)}, after its date.`;
+      return `The money is there by ${day(r.on!)}, after its date.`;
     case "same_period":
-      return `${name}: the money is there by ${day(r.on!)}, but maybe not on its date.`;
+      return `The money is there by ${day(r.on!)}, but maybe not on its date.`;
     case "small_margin":
       return r.goal_id == null
         ? "The monthly amounts no longer fit if you spend 10% more and earn 10% less than usual."
-        : `${name}: late if you spend 10% more and earn 10% less than usual.`;
+        : "Late if you spend 10% more and earn 10% less than usual.";
     case "after_outlook":
       return Number(r.amount) > 0
-        ? `${name}: its date is more than ${periods} months away. ${money(r.amount!)} is not covered yet.`
-        : `${name}: its date is more than ${periods} months away, so this can still change.`;
+        ? `Its date is more than ${periods} months away. ${money(r.amount!)} is not covered yet.`
+        : `Its date is more than ${periods} months away, so this can still change.`;
     case "no_price":
       return `${name} has no price, so it is not counted.`;
     case "short_history":
@@ -121,8 +121,7 @@ export function PlanOutlook({
       <WhatWouldHelp schedule={schedule} money={money} />
       <p className="text-xs text-text-muted">
         A projection, not advice. It counts your recurring items, pending payments, all card debt,
-        your usual everyday spending and your other active plans. Purchases are paid from new money
-        only: what you had when this period started is never used, and debt is paid off first.
+        your usual everyday spending and your other active plans. Debt is paid off before purchases.
       </p>
     </section>
   );
@@ -182,9 +181,17 @@ function Answer({ schedule, money, say }: {
       {shown.length > 0 && (
         <ul className="space-y-1 text-sm text-text-primary">
           {shown.map((r) => (
-            <li key={r.code + r.goal_id}>{say(r)}</li>
+            <li key={r.code + r.goal_id}>
+              {r.goal_id != null && r.goal_id === worst?.goal_id && `${worst.name}: `}
+              {say(r)}
+            </li>
           ))}
         </ul>
+      )}
+      {purchases.length > 0 && (
+        <p className="text-sm text-text-secondary">
+          Purchases are paid from new money only. What you had when this period started is not used.
+        </p>
       )}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <Figure label="Left each month without this plan" value={money(left)} />
@@ -328,7 +335,7 @@ function Balance({ schedule, money }: { schedule: PurchaseSchedule; money: Money
       <Key items={[PAST, { ...WITHOUT, dashed: true }, WITH]} />
       <p className="text-xs text-text-muted">
         {dots.size > 0 && "The numbers are the purchases in the list below. "}
-        Money kept in a purchase’s own account is not in this chart.
+        Money in a goal’s own account is not in this chart.
       </p>
     </div>
   );
@@ -388,18 +395,21 @@ function WhatWouldHelp({ schedule, money }: { schedule: PurchaseSchedule; money:
   const late = purchases.filter(
     (p) => p.ready_by && reasons.some((r) => r.code === "late" && r.goal_id === p.goal_id),
   );
+  // Later dates are enough only when every purchase that does not fit is late.
+  const move = late.length > 0 && late.length === purchases.filter((p) => p.status === "not_yet").length;
+  const more = Number(extra_monthly) > 0;
   return (
     <div className={`${card} space-y-3 p-4 text-sm`}>
-      <h3 className={cardTitle}>What would make it fit</h3>
+      <h3 className={cardTitle}>{more && move ? "Either of these would be just enough" : "What would help"}</h3>
       <ul className="list-disc space-y-1 pl-5 text-text-primary">
-        {Number(extra_monthly) > 0 && (
+        {more && (
           <li>About {money(extra_monthly)} more each month, by earning more or spending less.</li>
         )}
-        {late.map((p) => (
-          <li key={p.goal_id}>
-            Moving {p.name} to after {day(p.ready_by!)}.
+        {move && (
+          <li>
+            Later dates: {late.map((p) => `${p.name} after ${day(p.ready_by!)}`).join(", ")}.
           </li>
-        ))}
+        )}
       </ul>
       {rising.length > 0 && (
         <>

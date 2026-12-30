@@ -56,7 +56,7 @@ describe("PlanLongView", () => {
 
   it("says when and at what age the money runs out, on an age axis", () => {
     const { container } = show({ lifetime: lifetime() });
-    expect(screen.getByText("Your money runs out in Jan 2045, at age 60.")).toBeInTheDocument();
+    expect(screen.getByText("Counting recurring items only, your money runs out in Jan 2045, at age 60.")).toBeInTheDocument();
     expect(container).toHaveTextContent("Runs out");
     expect(container).toHaveTextContent("Age 50");
   });
@@ -69,14 +69,23 @@ describe("PlanLongView", () => {
         depletion_month: null, depletion_age: null,
       }),
     });
-    expect(screen.getByText("Your money lasts through 2040.")).toBeInTheDocument();
+    expect(screen.getByText("Counting recurring items only, your money lasts through 2040.")).toBeInTheDocument();
     expect(container).toHaveTextContent("2030");
     expect(container).not.toHaveTextContent("Age ");
   });
 
+  it("names the income it leaves out, and only when there is some", () => {
+    const projection = { ...base, lifetime: lifetime() };
+    const { rerender } = render(<PlanLongView projection={projection} goals={[]} leftOutIncome={2500} />);
+    expect(screen.getByText(/About €2,500\.00 a month of your income is not a recurring item/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Recurring" })).toHaveAttribute("href", "/recurring");
+    rerender(<PlanLongView projection={projection} goals={[]} leftOutIncome={0} />);
+    expect(screen.queryByText(/is not a recurring item/)).not.toBeInTheDocument();
+  });
+
   it("does not claim the goal accounts run out", () => {
     show({ goal_accounts: { 3: [] }, lifetime: lifetime() });
-    expect(screen.getByText(/^The money outside your goal accounts runs out/)).toBeInTheDocument();
+    expect(screen.getByText(/the money outside your goal accounts runs out/)).toBeInTheDocument();
   });
 
   it.each([

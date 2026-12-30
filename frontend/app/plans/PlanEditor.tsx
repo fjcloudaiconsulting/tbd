@@ -468,7 +468,11 @@ export function PlanEditor({
               </p>
             )}
             {long && lifetime.data && goals && (
-              <PlanLongView projection={lifetime.data} goals={goals.filter(included)} />
+              <PlanLongView
+                projection={lifetime.data}
+                goals={goals.filter(included)}
+                leftOutIncome={Number(schedule.data?.everyday.average_income ?? 0)}
+              />
             )}
           </section>
         )}
