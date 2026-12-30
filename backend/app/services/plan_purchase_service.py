@@ -38,7 +38,7 @@ which spending rose, and what looks wrong with the income it counted.
 import datetime
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import accumulate
 
@@ -736,9 +736,30 @@ async def purchase_schedule(
         """Within the due date's own period the money may come after it."""
         return ready is not None and (today_pays or due is None or ready < due)
 
+    mine = [c for c in commitments if c.plan_id == plan.id]
+    own_in = [sum((c.monthly for c in mine if c.runs(window)), _ZERO) for window in periods]
+    # What comes into a purchase's own account, so far, is in no position.
+    own_money = [list(accumulate(item.shares))
+                 for item in fund_in_order(needed, [_ZERO] * PERIODS, arrivals).items]
+    # When each leaves the accounts: on its date, or without one when the money is there.
+    paid_in = [None if paid_for >= g.target_amount else due if (due := deadline(g)) is not None
+               else item.complete_in if need else 0
+               for (g, paid_for, *_), need, item in zip(figures, needed, funding.items)]
+
+    # What the household has at each period's end. The plan's money may be in
+    # the books already (Start's series): add all of it back, then take it off.
+    # What is kept in a purchase's own account is in neither, there or on its way.
+    without, with_plan = [], []
+    own_so_far = _ZERO
+    for k, position in enumerate(positions):
+        own_so_far += own_in[k]
+        without.append(_q(position + buffer + own_so_far))
+        gone = sum((need - own[k] for need, own, at_k in zip(needed, own_money, paid_in)
+                    if at_k is not None and at_k <= k), _ZERO)
+        with_plan.append(_q(position + buffer - gone))
+
     reasons: list[Reason] = []
     shown: list[SchedulePurchase] = []
-    paid_in: list[int | None] = []
     for n, (g, paid_for, saved, _) in enumerate(figures):
         need, item = needed[n], funding.items[n]
         due, ready = deadline(g), item.complete_in
@@ -767,13 +788,10 @@ async def purchase_schedule(
             saved=_q(saved), needed=need, status=status,
             ready_period_start=None if ready is None else periods[ready][0],
             ready_by=None if ready is None else ends[ready], missing=item.missing,
-            shares=[Share(start, a) for (start, _), a in zip(periods, item.shares) if a > 0], balance_after=None))
-        # When it leaves the accounts: on its date, or without one when the money is there.
-        paid_in.append(None if need == 0 and status == "paid" else ready if due is None else due)
+            shares=[Share(start, a) for (start, _), a in zip(periods, item.shares) if a > 0],
+            balance_after=None if paid_in[n] in (None, PERIODS) else with_plan[paid_in[n]]))
 
     unpriced = [g.id for g in lumps if not g.target_amount]
-    mine = [c for c in commitments if c.plan_id == plan.id]
-    own_in = [sum((c.monthly for c in mine if c.runs(window)), _ZERO) for window in periods]
     answer = None
     if shown or any(own_in):
         statuses = {p.status for p in shown}
@@ -795,9 +813,6 @@ async def purchase_schedule(
 
     # About what is missing a month: enough to have each purchase's money, and
     # that of the ones before it, when its period starts, and to stay there.
-    # What comes into a purchase's own account, so far, is in no position.
-    own_money = [list(accumulate(item.shares))
-                 for item in fund_in_order(needed, [_ZERO] * PERIODS, arrivals).items]
     extra = _ZERO
     if answer == "not_yet":
         targets = [(0, 0)]
@@ -808,20 +823,6 @@ async def purchase_schedule(
         extra = max(_ZERO, *(
             (sum((need - own[m] for need, own in zip(needed[:n], own_money)), _ZERO) - positions[m]) / (m + 1)
             for since, n in targets for m in range(since, PERIODS)))
-
-    # What the household has at each period's end. The plan's money may be in
-    # the books already (Start's series): add all of it back, then take it off.
-    # What is kept in a purchase's own account is in neither, there or on its way.
-    without, with_plan = [], []
-    own_so_far = _ZERO
-    for k, position in enumerate(positions):
-        own_so_far += own_in[k]
-        without.append(_q(position + buffer + own_so_far))
-        gone = sum((need - own[k] for need, own, at_k in zip(needed, own_money, paid_in)
-                    if at_k is not None and at_k <= k), _ZERO)
-        with_plan.append(_q(position + buffer - gone))
-    shown = [replace(p, balance_after=None if k is None or k == PERIODS else with_plan[k])
-             for p, k in zip(shown, paid_in)]
 
     spending = income = commits = _ZERO
     rows = []
