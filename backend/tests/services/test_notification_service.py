@@ -744,6 +744,7 @@ async def test_dispatch_org_admin_fanout_to_multiple_admins(session_factory):
             event_type="admin.org.plan.changed",
             title="Plan changed",
             body="Body",
+            defer_email_to=[],
         )
         await db.commit()
 
@@ -768,10 +769,8 @@ async def test_dispatch_org_admin_fanout_to_multiple_admins(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_org_admin_fanout_dual_channel_respects_email_optout(
-    session_factory, monkeypatch
-):
-    """The admin fan-out emails each admin best-effort (pref-gated), mirroring
+async def test_org_admin_fanout_dual_channel_respects_email_optout(session_factory):
+    """The admin fan-out collects an email per admin (pref-gated), mirroring
     the member fan-out. An admin who opted out of ``email_org_admin`` still gets
     the in-app row but no email; a MEMBER gets neither channel.
     """
@@ -805,14 +804,7 @@ async def test_org_admin_fanout_dual_channel_respects_email_optout(
         db.add_all([p1, p2])
         await db.commit()
 
-    emails_sent: list[str] = []
-
-    async def _fake_email(to, *, title, body, link_url=None):
-        emails_sent.append(to)
-        return True
-
-    monkeypatch.setattr(notification_service, "send_notification_email", _fake_email)
-
+    deferred: list[notification_service.DeferredEmail] = []
     async with session_factory() as db:
         written = await notification_service.dispatch_notification_to_org_admins(
             db,
@@ -821,6 +813,7 @@ async def test_org_admin_fanout_dual_channel_respects_email_optout(
             event_type="org.renamed",
             title="Org renamed",
             body="Body",
+            defer_email_to=deferred,
         )
         await db.commit()
 
@@ -829,9 +822,7 @@ async def test_org_admin_fanout_dual_channel_respects_email_optout(
     assert written == 3
     # Email: owner + admin_a + admin_inapp_optout (email on). admin_email_optout
     # skipped; member never targeted on either channel.
-    assert set(emails_sent) == {"owner@ex.io", "a@ex.io", "c@ex.io"}
-    assert "b@ex.io" not in emails_sent
-    assert "m@ex.io" not in emails_sent
+    assert sorted(e.email for e in deferred) == ["a@ex.io", "c@ex.io", "owner@ex.io"]
 
 
 @pytest.mark.asyncio
@@ -875,6 +866,7 @@ async def test_dispatch_org_admin_fanout_continues_on_individual_failure(
             event_type="admin.org.plan.changed",
             title="Plan changed",
             body="Body",
+            defer_email_to=[],
         )
         await db.commit()
 
@@ -901,7 +893,7 @@ async def test_org_admin_fanout_emails_even_when_in_app_write_fails(
     """An admin whose in-app row write RAISES must still receive the email.
 
     This pins the load-bearing behavior of the dual-channel change: email is an
-    independent channel sent outside the savepoint, so a failed in-app write must
+    independent channel collected outside the savepoint, so a failed in-app write must
     not suppress it (the removed ``continue`` in the except branch). A future
     re-introduction of that ``continue`` would pass every other test but fail this.
     """
@@ -928,14 +920,7 @@ async def test_org_admin_fanout_emails_even_when_in_app_write_fails(
 
     monkeypatch.setattr(notification_service, "dispatch_notification", flaky_dispatch)
 
-    emails_sent: list[str] = []
-
-    async def _fake_email(to, *, title, body, link_url=None):
-        emails_sent.append(to)
-        return True
-
-    monkeypatch.setattr(notification_service, "send_notification_email", _fake_email)
-
+    deferred: list[notification_service.DeferredEmail] = []
     async with session_factory() as db:
         written = await notification_service.dispatch_notification_to_org_admins(
             db,
@@ -944,14 +929,14 @@ async def test_org_admin_fanout_emails_even_when_in_app_write_fails(
             event_type="admin.org.plan.changed",
             title="Plan changed",
             body="Body",
+            defer_email_to=deferred,
         )
         await db.commit()
 
     assert written == 2  # owner + admin_b in-app rows; admin_a's raised
-    # The load-bearing assertion: admin_a's email is sent DESPITE its in-app
-    # write failing. All three admins are emailed.
-    assert "a@ex.io" in emails_sent
-    assert set(emails_sent) == {"owner@ex.io", "a@ex.io", "b@ex.io"}
+    # The load-bearing assertion: admin_a's email is collected DESPITE its
+    # in-app write failing. All three admins are emailed.
+    assert sorted(e.email for e in deferred) == ["a@ex.io", "b@ex.io", "owner@ex.io"]
 
 
 @pytest.mark.asyncio
@@ -1022,6 +1007,7 @@ async def test_fanout_savepoint_isolates_recipient_flush_failure(
                 event_type="admin.org.plan.changed",
                 title="Plan changed",
                 body="Body",
+                defer_email_to=[],
             )
             # CRITICAL: the outer commit must succeed. Without the
             # savepoint wrap this raises PendingRollbackError because
@@ -1112,6 +1098,7 @@ async def test_fanout_returns_success_and_failure_counts(
                 event_type="admin.org.plan.changed",
                 title="Plan changed",
                 body="Body",
+                defer_email_to=[],
             )
             await db.commit()
 
