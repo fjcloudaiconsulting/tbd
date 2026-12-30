@@ -38,14 +38,16 @@ from app.agent.sensitive_tools import (
     CONFIRM, MONEY, _add, _balance_changes, _batch_changes, _currencies, _deleted, _iso, _signed,
 )
 from app.models import Organization, Transaction
+from app.models.billing import BillingPeriod
+from app.models.budget import Budget
 from app.models.recurring import Frequency, RecurringTransaction
 from app.models.scenario import PlanGoal
 from app.models.tag import TransactionTag
 from app.models.transaction import TransactionStatus, TransactionType
 from app.models.user import Role
 from app.routers import recurring as recurring_router
-from app.services import recurring_service
-from app.services.billing_service import current_cycle_window
+from app.services import plan_lifecycle_service, recurring_service
+from app.services.billing_service import current_cycle_window, find_open_period
 from app.services.date_utils import advance_date
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.recurring_filters import active_series_filter, has_remaining_occurrences
@@ -214,6 +216,55 @@ async def _pair_changes(ctx: ToolContext, r: RecurringTransaction, new: dict) ->
     return out, pairs
 
 
+async def _plan_budget_changes(ctx: ToolContext, r: RecurringTransaction, post) -> list[Change]:
+    """What the confirm's ``series_moved`` writes for the started plans this
+    series funds (TBD-906): the delta on each Budget the plan has, and the
+    whole row where a period it covers has none — ``r`` is the before state,
+    ``post`` the after."""
+    pairs = await plan_lifecycle_service._spend_funders(ctx.db, ctx.org_id, r.id)
+    if not pairs or all(getattr(post, f) == getattr(r, f)
+                        for f in plan_lifecycle_service._SCHEDULE_FIELDS):
+        return []
+    period = await find_open_period(ctx.db, ctx.org_id)
+    if period is None:
+        return []
+    periods = (await ctx.db.scalars(select(BillingPeriod).where(
+        BillingPeriod.org_id == ctx.org_id, BillingPeriod.start_date >= period.start_date)
+        .order_by(BillingPeriod.start_date))).all()
+    cycle_day = (await ctx.db.get(Organization, ctx.org_id)).billing_cycle_day
+    out: list[Change] = []
+    new_k = 0
+    for plan, goal in pairs:
+        budgets = {b.period_start: b for b in (await ctx.db.scalars(select(Budget).where(
+            Budget.org_id == ctx.org_id, Budget.category_id == plan.category_id,
+            Budget.period_start >= period.start_date))).all()}
+        deltas = plan_lifecycle_service._budget_deltas(goal, post, r, periods, cycle_day)
+        goals = [(g, post if s.id == r.id else s)
+                 for g, s in await plan_lifecycle_service._spend_goals(ctx.db, plan)]
+        has_budget = plan_lifecycle_service._has_budget(plan, goals)
+        for i, p in enumerate(periods):
+            b = budgets.get(p.start_date)
+            if b is not None:
+                after = max(b.amount + deltas[p.start_date], Decimal(0))
+                if after != b.amount:
+                    out.append(Change("budgets", b.id, "amount", f"{b.amount:.2f}",
+                                      f"{after:.2f}", plan.currency))
+            elif has_budget:  # ``_ensure_budgets`` adds the whole row
+                new_k += 1
+                gid = f"new:{new_k}"
+                amount = plan_lifecycle_service._amount(
+                    plan, goals, p.start_date,
+                    plan_lifecycle_service._window_end(periods, i, cycle_day))
+                out += [
+                    Change("budgets", gid, "category_id", None, plan.category_id),
+                    Change("budgets", gid, "amount", None, f"{amount:.2f}", plan.currency),
+                    Change("budgets", gid, "period_start", None, p.start_date.isoformat()),
+                ]
+                if p.end_date is not None:
+                    out.append(Change("budgets", gid, "period_end", None, p.end_date.isoformat()))
+    return out
+
+
 async def _update_present(ctx: ToolContext, r: RecurringTransaction, args, changes: list[Change]) -> Preview:
     sent = args.model_fields_set
     new = {f: getattr(args, f) if f in sent else getattr(r, f) for f in UPDATE_FIELDS}
@@ -284,6 +335,9 @@ async def _update_present(ctx: ToolContext, r: RecurringTransaction, args, chang
         siblings += pair_changes
         occurrences += pairs
     siblings.sort(key=lambda c: c.id)
+    # TBD-906: the started plans this series funds get the new schedule's
+    # Budgets on confirm; name them as ``series_moved`` writes them.
+    plan_changes = await _plan_budget_changes(ctx, r, post)
     warnings = []
     if siblings:
         warnings.append(f"Also updates {occurrences} pending occurrence(s) that still had the old value.")
@@ -291,7 +345,8 @@ async def _update_present(ctx: ToolContext, r: RecurringTransaction, args, chang
         warnings.append("Resuming moves the next due date onto the current billing cycle.")
     return Preview(
         summary=f"Change {', '.join(dict.fromkeys(c.field for c in out))} of recurring transaction {r.id}",
-        changes=out + siblings, warnings=warnings, context={"description": r.description},
+        changes=out + siblings + plan_changes, warnings=warnings,
+        context={"description": r.description},
     )
 
 
