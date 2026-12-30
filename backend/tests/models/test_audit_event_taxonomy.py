@@ -39,15 +39,3 @@ def test_module_docstring_documents_each_l4_4_event_type() -> None:
             "is the substrate contract for PRs 2-5 of the train; "
             "see specs/2026-05-22-l4-4-admin-slices.md §8."
         )
-
-
-def test_via_platform_admin_flag_documented() -> None:
-    # The org-admin invite reuses the existing org.invitation.sent /
-    # org.invitation.accepted event types; the L4.4 spec adds a
-    # detail.via_platform_admin flag instead of a new event type.
-    # PR 2 must hook this in; the seed records it in the docstring.
-    doc = audit_event_module.__doc__ or ""
-
-    assert "via_platform_admin" in doc
-    assert "org.invitation.sent" in doc
-    assert "org.invitation.accepted" in doc

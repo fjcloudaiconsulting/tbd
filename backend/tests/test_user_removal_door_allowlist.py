@@ -205,22 +205,17 @@ def test_delete_org_cascade_has_exactly_one_caller():
 def test_remove_member_rolls_back_before_writing_the_audit_row():
     """Ordering fence for `routers/org_members.py::remove_member`.
 
-    The rollback releases this session's connection before
-    ``record_audit_event`` draws a second one. Reversing the two is harmless on
-    SQLite/StaticPool — both sessions share a single connection — and CI runs
-    on aiosqlite, so **no behavioural test in this repo can observe the
-    defect**. Measured: with the two swapped, all 56 behavioural fences stay
-    green.
+    The rollback releases this session's row locks and connection before
+    ``record_audit_event`` draws a second session. Reversing the two is
+    harmless on SQLite/StaticPool — both sessions share a single connection and
+    there are no row locks — so no test of the SQLite suite can observe it.
+    ``tests/services/test_member_removal_mysql.py`` does, on MySQL.
 
-    ⚠ The cost of reversing them is NOT a deadlock (the service issued only
-    plain SELECTs, which take no record locks under InnoDB consistent-snapshot
-    reads). It is connection-pool amplification: the request holds its own
-    connection while a second is drawn, doubling concurrent checkouts. Under a
-    burst of refusals the pool exhausts, ``record_audit_event`` raises
-    TimeoutError, and it SWALLOWS it — so the audit row disappears silently.
-
-    This is the repo's documented MySQL-invisible-to-CI class, so it is pinned
-    structurally rather than behaviourally.
+    ⚠ The cost of reversing them: the service holds the actor's row lock, and
+    the audit row's foreign key on the actor needs that row. The insert waits
+    for its own request until the lock wait times out, and
+    ``record_audit_event`` SWALLOWS the error, so the audit row disappears
+    silently.
 
     Kills: moving ``await db.rollback()`` after the ``record_audit_event`` call.
     """

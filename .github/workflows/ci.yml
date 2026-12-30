@@ -869,6 +869,22 @@ jobs:
             exit 1
           fi
 
+      # TBD-375. A removal or revocation that waited for another transaction must
+      # see what it did, and its audit row's foreign keys must not deadlock:
+      # row locks and REPEATABLE READ, which SQLite lacks. A skip is red, as above.
+      - name: Run the member removal fences against MySQL
+        working-directory: backend
+        env:
+          MEMBER_REMOVAL_MYSQL_URL: ${{ env.DATABASE_URL }}
+          MEMBER_REMOVAL_MYSQL_REQUIRED: "1"
+        run: |
+          set -o pipefail
+          python -m pytest tests/services/test_member_removal_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/member-removal.log
+          if grep -q '^SKIPPED' /tmp/member-removal.log; then
+            echo "a member removal fence did not run"
+            exit 1
+          fi
+
       # TBD-778. The Google id column is ascii_bin, and the link is a
       # conditional UPDATE whose matched-row count and row lock SQLite does not
       # reproduce. A skip is red, as above.

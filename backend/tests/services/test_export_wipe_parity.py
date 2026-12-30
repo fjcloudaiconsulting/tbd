@@ -14,19 +14,13 @@ from __future__ import annotations
 
 import pytest
 
+from app.models.base import Base
 from app.models.user import Organization
 from app.services.admin_orgs_service import delete_org_cascade
 from app.services.export_registry import EXPORT_DISPOSITION, Include, Via
 from app.services.org_data_service import wipe_org_data
 
 from tests.services.test_export_registry import session_factory  # noqa: F401
-
-
-# ⚠ ``delete_org_cascade`` emits ``counts["settings"]`` for the table
-# ``org_settings``. Filed as TBD-354; aliased here rather than worked around
-# silently, so fixing TBD-354 makes this line dead code rather than a
-# mysterious pass.
-COUNTS_KEY_ALIASES = {"settings": "org_settings"}
 
 
 # Included tables that erasure does NOT currently reach. Each entry is a
@@ -61,8 +55,31 @@ async def _erasure_keys(session_factory) -> set[str]:
         cascaded = await delete_org_cascade(db, org_id=org.id)
         await db.commit()
 
-    keys = set(wiped) | set(cascaded)
-    return {COUNTS_KEY_ALIASES.get(k, k) for k in keys}
+    return set(wiped) | set(cascaded)
+
+
+@pytest.mark.asyncio
+async def test_erasure_count_keys_are_real_table_names(session_factory):
+    """fence: every key ``wipe_org_data`` and ``delete_org_cascade`` report is a
+    table that exists in ``Base.metadata.tables``.
+
+    Kills any ``counts[<alias>]`` that drifts from its model's ``__tablename__``
+    (TBD-354: ``delete_org_cascade`` reported ``org_settings`` under
+    ``"settings"``). This is an assertion about key shape only, not a
+    completeness guard.
+    """
+    async with session_factory() as db:
+        org = Organization(name="count-key-probe", billing_cycle_day=1)
+        db.add(org)
+        await db.commit()
+        wiped = await wipe_org_data(db, org_id=org.id)
+        cascaded = await delete_org_cascade(db, org_id=org.id)
+        await db.commit()
+
+    unknown = sorted((set(wiped) | set(cascaded)) - set(Base.metadata.tables))
+    assert not unknown, (
+        f"erasure counts report keys that are not table names: {unknown}"
+    )
 
 
 @pytest.mark.asyncio
@@ -98,24 +115,6 @@ async def test_acknowledged_list_has_no_dead_entries(session_factory):
     assert not not_exported, (
         f"EXPORT_ONLY_ACKNOWLEDGED names non-included tables: {not_exported}"
     )
-
-
-@pytest.mark.asyncio
-async def test_org_settings_alias_is_still_needed(session_factory):
-    """Pins TBD-354 so the alias cannot rot.
-
-    When ``delete_org_cascade`` starts keying on ``org_settings``, this test
-    fails and the alias should be deleted.
-    """
-    async with session_factory() as db:
-        org = Organization(name="alias-probe", billing_cycle_day=1)
-        db.add(org)
-        await db.commit()
-        counts = await delete_org_cascade(db, org_id=org.id)
-        await db.commit()
-
-    assert "settings" in counts, "TBD-354 fixed? drop COUNTS_KEY_ALIASES"
-    assert "org_settings" not in counts
 
 
 def test_join_scoped_tables_name_a_parent_that_is_itself_included():
