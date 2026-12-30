@@ -1183,10 +1183,24 @@ PLANNING_SCENARIOS = [
      _seq(_rent, _plans_empty_budget), False),
     ("budget-create-in-a-closed-period", _tool("budgets_create", category_id="@rent", amount="900.00",
                                                period_start=NEXT.isoformat()), _seq(_rent, _next_period), False),
+    ("budget-create-into-a-stub-it-adds", _tool("budgets_create", category_id="@rent", amount="900.00",
+                                                period_start=NEXT.isoformat()), _rent, False),
+    ("budget-create-naming-a-saved-period", _tool("budgets_create", category_id="@rent", amount="900.00",
+                                                  period_start=P_START.isoformat()), _rent, False),
     ("budget-create-bulk", lambda a: ("budgets_create_bulk", {"items": [
         {"category_id": a["rent"], "amount": "900.00"},
         {"category_id": a["salary"], "amount": "3000.00"},
     ]}), _seq(_rent, _income_category), False),
+    ("budget-create-bulk-into-a-stub-it-adds", lambda a: ("budgets_create_bulk", {
+        "period_start": NEXT.isoformat(), "items": [
+            {"category_id": a["rent"], "amount": "900.00"},
+            {"category_id": a["salary"], "amount": "3000.00"},
+        ]}), _seq(_rent, _income_category), False),
+    ("budget-create-bulk-naming-a-saved-period", lambda a: ("budgets_create_bulk", {
+        "period_start": P_START.isoformat(), "items": [
+            {"category_id": a["rent"], "amount": "900.00"},
+            {"category_id": a["salary"], "amount": "3000.00"},
+        ]}), _seq(_rent, _income_category), False),
     ("budget-from-forecast-open-period", _tool("budgets_from_forecast"), _forecast, False),
     ("budget-from-forecast-named-period-adds-stubs",
      _tool("budgets_from_forecast", period_start=P_START.isoformat()), _forecast, False),

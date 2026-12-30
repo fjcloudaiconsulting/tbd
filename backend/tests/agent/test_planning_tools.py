@@ -73,6 +73,23 @@ async def test_create_refuses_what_the_service_refuses(factory, w):
     assert await _rows(factory) == []
 
 
+async def test_create_names_the_stubs_the_suggestions_period_needs(factory, w):
+    """TBD-919: a suggestion can offer the planned next period before it has
+    a row; the create preview names the stubs it will add and the STUBS
+    warning instead of refusing the period."""
+    a = w["A"]
+    await _rent(factory, a)
+    out, done = await _apply(factory, a, "budgets_create",
+                             {"category_id": a["rent"], "amount": "900.00",
+                              "period_start": NEXT.isoformat()})
+    stubs = {c["id"] for c in out["changes"] if c["entity"] == "billing_periods"}
+    assert stubs == {"new:1", "new:2", "new:3"}
+    assert {c["id"] for c in out["changes"] if c["entity"] == "budgets"} == {"new:4"}
+    assert out["warnings"]
+    assert done["result"]["period_start"] == NEXT.isoformat()
+    assert await _count(factory, Budget, Budget.period_start == NEXT) == 1
+
+
 async def test_create_with_no_open_period_refuses_instead_of_creating_one(factory, w):
     """Wrong implementation: letting the handler's ``get_current_period``
     auto-create a period the preview never named."""

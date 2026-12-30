@@ -7,7 +7,8 @@ or delete rows a revert cannot put back, so the person confirms them in the
 app. A rebalance moves allocation between existing budgets and is a ``write``
 with its own inverse (the same items, swapped back).
 
-The seed, the copy and the draft first add the next billing periods
+The seed, the copy and the draft — and a create or bulk create naming a
+period with no row yet — first add the next billing periods
 (``ensure_future_periods``, which every Budgets page visit also runs): the
 preview names those stubs, planned by the same read-only
 ``billing_service.plan_future_periods``. REST auto-creates an open period for an
@@ -115,8 +116,12 @@ async def _seeded(ctx: ToolContext, verb: str, rows, period: Period, stubs) -> P
 # ── budgets_create ────────────────────────────────────────────────────────
 
 async def _create_preview(ctx: ToolContext, args) -> Preview:
+    stubs: list = []
     if args.period_start is not None:
-        period = await _period(ctx, args.period_start, ())
+        if await billing_service._find_period_by_start(ctx.db, ctx.org_id, args.period_start) is None:
+            stubs = await billing_service.plan_future_periods(
+                ctx.db, ctx.org_id, (await _open_period(ctx)).start_date)
+        period = await _period(ctx, args.period_start, stubs)
     else:
         row = await _open_period(ctx)
         period = (row.start_date, row.end_date, row.id)
@@ -138,7 +143,9 @@ async def _create_preview(ctx: ToolContext, args) -> Preview:
         + f" for the period starting {period[0].isoformat()}",
         # A started plan's empty budget, which the list hides, is set, not added.
         changes=[Change("budgets", taken.id, "amount", f"{taken.amount:.2f}", f"{args.amount:.2f}", currency)]
-        if taken else _budget_inserts([(cat.id, args.amount)], period, currency, 1),
+        if taken else _stub_changes(stubs) + _budget_inserts(
+            [(cat.id, args.amount)], period, currency, len(stubs) + 1),
+        warnings=[STUBS] if stubs else [],
         context={"category_name": cat.name, "period_start": period[0].isoformat()},
     )
 
@@ -364,8 +371,12 @@ register(route_tool(
 # ── budgets_create_bulk ───────────────────────────────────────────────────
 
 async def _create_bulk_preview(ctx: ToolContext, args) -> Preview:
+    stubs: list = []
     if args.period_start is not None:
-        period = await _period(ctx, args.period_start, ())
+        if await billing_service._find_period_by_start(ctx.db, ctx.org_id, args.period_start) is None:
+            stubs = await billing_service.plan_future_periods(
+                ctx.db, ctx.org_id, (await _open_period(ctx)).start_date)
+        period = await _period(ctx, args.period_start, stubs)
     else:
         row = await _open_period(ctx)
         period = (row.start_date, row.end_date, row.id)
@@ -400,7 +411,8 @@ async def _create_bulk_preview(ctx: ToolContext, args) -> Preview:
     currency = await _currency(ctx)
     return Preview(
         summary=f"Create {len(rows)} budgets for the period starting {period[0].isoformat()}",
-        changes=_budget_inserts(rows, period, currency, 1),
+        changes=_stub_changes(stubs) + _budget_inserts(rows, period, currency, len(stubs) + 1),
+        warnings=[STUBS] if stubs else [],
         context={"period_start": period[0].isoformat(),
                  "categories": await _names(ctx, ids)},
     )
