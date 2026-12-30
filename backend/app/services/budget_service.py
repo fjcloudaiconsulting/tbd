@@ -203,6 +203,10 @@ async def create_budget(
 ) -> BudgetResponse:
     """Create a budget for a period. Only master categories allowed.
 
+    An explicit ``period_start`` may name the not-yet-saved period a budget
+    suggestion offers (TBD-919): its stub is materialized on demand so
+    ``resolve_period`` can find it.
+
     ``today`` reaches ``resolve_period`` (TBD-299): that call's fallback arm
     reaches ``get_current_period``, which auto-creates. A caller that has
     resolved a clock and drops it there anchors the org's very first
@@ -217,6 +221,10 @@ async def create_budget(
     if cat.parent_id is not None:
         raise ValidationError("Budgets can only be set for master categories, not subcategories")
 
+    # Only touch the future-stub machinery when explicitly targeting a
+    # named period, so the current-period path stays side-effect-free.
+    if period_start is not None:
+        await ensure_future_periods(db, org_id=org_id)
     period = await resolve_period(db, org_id, period_start, today=today)
 
     budget = await db.scalar(
@@ -269,6 +277,10 @@ async def create_budgets_bulk(
     is a validation error), then a single query checks the period for
     existing budgets. Any existing budget — or the unique constraint on
     commit, for a concurrent create — is a 409 ``budget_exists``.
+
+    An explicit ``period_start`` may name the not-yet-saved period a budget
+    suggestion offers (TBD-919): its stub is materialized on demand so
+    ``resolve_period`` can find it.
     """
     requested = [item.category_id for item in body.items]
     if len(set(requested)) != len(requested):
@@ -290,6 +302,10 @@ async def create_budgets_bulk(
                 "Budgets can only be set for master categories, not subcategories"
             )
 
+    # Only touch the future-stub machinery when explicitly targeting a
+    # named period, so the current-period path stays side-effect-free.
+    if body.period_start is not None:
+        await ensure_future_periods(db, org_id=org_id)
     period = await resolve_period(db, org_id, body.period_start, today=today)
 
     existing = (await db.execute(
