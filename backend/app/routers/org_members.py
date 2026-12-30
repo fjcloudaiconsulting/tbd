@@ -38,7 +38,7 @@ from app.security import (
     wait_out_cutoff,
 )
 from app.services import invitation_service
-from app.services.email_service import send_invitation_email
+from app.services.email_service import send_invitation_email, send_member_removed_email
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app import logs
 
@@ -90,6 +90,38 @@ async def _deliver_invitation(
         )
     except Exception:
         pass
+
+
+async def _deliver_member_removed(to: str, *, org_name: str) -> None:
+    """Background send, best-effort like ``_deliver_invitation``: the removal
+    is committed and stands whether or not the member hears about it."""
+    try:
+        await send_member_removed_email(to, org_name=org_name)
+    except Exception:
+        pass
+
+
+async def _stage_success_audit(
+    db: AsyncSession, request: Request, actor: User, event_type: str, detail: dict
+) -> str:
+    """Stage the success row on the REQUEST session, so it commits if and only
+    if the change it describes does. Returns the org's name."""
+    org_name = (
+        await db.execute(select(Organization.name).where(Organization.id == actor.org_id))
+    ).scalar_one()
+    audit_service.add_audit_event_to_session(
+        db,
+        event_type=event_type,
+        actor_user_id=actor.id,
+        actor_email=actor.email,
+        target_org_id=actor.org_id,
+        target_org_name=org_name,
+        request_id=_request_id(),
+        ip_address=get_client_ip(request),
+        outcome="success",
+        detail=detail,
+    )
+    return org_name
 
 
 @router.post(
@@ -209,15 +241,25 @@ async def list_invitations(
 @router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_invitation(
     invitation_id: int,
+    request: Request,
     current_user: User = Depends(require_org_admin),
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        await invitation_service.revoke_invitation(
+        revoked = await invitation_service.revoke_invitation(
             db, org_id=current_user.org_id, invitation_id=invitation_id,
         )
     except NotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    if revoked is not None:
+        await _stage_success_audit(
+            db, request, current_user, "org.invitation.revoked",
+            {
+                "invitation_id": revoked.id,
+                "target_email": revoked.email,
+                "target_role": revoked.role.value,
+            },
+        )
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -364,6 +406,7 @@ async def list_members(
 async def remove_member(
     user_id: int,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_org_admin),
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
@@ -379,7 +422,7 @@ async def remove_member(
     actor_org_id = current_user.org_id
 
     try:
-        await invitation_service.remove_member(
+        removed = await invitation_service.remove_member(
             db,
             org_id=actor_org_id,
             current_user=current_user,
@@ -397,14 +440,18 @@ async def remove_member(
         # tuple with no identity-map entanglement, so it survives the rollback
         # below. select(User) followed by reading .role after the rollback is a
         # MissingGreenlet. Re-applies the org scope so a refusal audit can
-        # never read a foreign-org row. Refusal path only — the successful
-        # delete pays zero extra queries. Safe to query here because the
+        # never read a foreign-org row. Safe to query here because the
         # service raises before any mutation or flush.
+        #
+        # A locking read, like the service's own: a plain one answers from the
+        # snapshot the request opened first, so a role changed while it waited
+        # would be recorded next to a reason that contradicts it.
         row = (
             await db.execute(
                 select(User.role, User.is_active, User.email, Organization.name)
                 .join(Organization, Organization.id == User.org_id)
                 .where(User.id == user_id, User.org_id == actor_org_id)
+                .with_for_update(of=User)
             )
         ).first()
         # Label-addressed, not positional: reordering the columns above must
@@ -420,19 +467,16 @@ async def remove_member(
 
         # ⚠ Rollback BEFORE the audit write, not after.
         #
-        # Reversing the two does NOT risk a deadlock — the service issued only
-        # plain SELECTs, which take no record locks under InnoDB's consistent
-        # snapshot reads. The real cost is CONNECTION-POOL AMPLIFICATION: this
-        # request would hold its own connection while record_audit_event draws
-        # a second, doubling concurrent checkouts against pool_size /
-        # max_overflow (database.py). Under a burst of refusals the pool
-        # exhausts, record_audit_event raises TimeoutError — and it SWALLOWS
-        # it (audit_service.py) — so the audit row vanishes silently, which is
-        # the single outcome this change exists to prevent.
+        # Reversing the two makes this request block ITSELF: the service locked
+        # the actor's row, and the audit row's foreign key on the actor needs
+        # it from a second session. That insert waits until the lock wait times
+        # out, record_audit_event SWALLOWS the error (audit_service.py), and
+        # the audit row vanishes silently. It would also hold two pooled
+        # connections per refusal.
         #
         # get_db only closes, never rolls back, so this must be explicit.
-        # Pinned by an ordering fence: on SQLite/StaticPool both sessions share
-        # one connection, so no behavioural test on the CI backend can see it.
+        # Fenced on MySQL (test_member_removal_mysql.py) and, for the SQLite
+        # suite, by source order (test_user_removal_door_allowlist.py).
         await db.rollback()
 
         logger.warning(
@@ -469,5 +513,18 @@ async def remove_member(
             },
         )
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    if removed is None:
+        await db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    target_email = removed.email
+    org_name = await _stage_success_audit(
+        db, request, current_user, "org.member.removed",
+        {
+            "target_user_id": removed.id,
+            "target_email": target_email,
+            "target_role": removed.role.value,
+        },
+    )
     await db.commit()
+    background_tasks.add_task(_deliver_member_removed, target_email, org_name=org_name)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

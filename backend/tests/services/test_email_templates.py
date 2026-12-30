@@ -271,6 +271,26 @@ async def test_invitation_subject_carries_no_inviter_text(captured_send: list[di
 
 
 @pytest.mark.asyncio
+async def test_member_removed_template(captured_send: list[dict[str, Any]]):
+    """The org name is another member's text: escaped in the body, absent from
+    the subject."""
+    for org in ("Doe Household", "Verify <b>now</b>"):
+        assert await email_service.send_member_removed_email("gone@example.com", org_name=org)
+    plain, hostile = captured_send
+    assert plain["to"] == "gone@example.com"
+
+    _assert_brand_chrome(plain["body_html"])
+    _assert_brand_voice(plain["subject"], plain["body_html"], plain["body_text"])
+
+    for body in (plain["body_html"], plain["body_text"]):
+        assert "Doe Household" in body
+        assert "no longer sign in" in body.replace("\n", " ")
+    assert plain["subject"] == hostile["subject"]
+    assert "<b>now</b>" not in hostile["body_html"]
+    assert "Verify &lt;b&gt;now&lt;/b&gt;" in hostile["body_html"]
+
+
+@pytest.mark.asyncio
 async def test_trial_expiring_template_plural(captured_send: list[dict[str, Any]]):
     ok = await email_service.send_trial_expiring_email(
         "user@example.com", days_left=3, org_name="Doe Household"

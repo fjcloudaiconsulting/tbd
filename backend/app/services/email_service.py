@@ -811,6 +811,36 @@ async def send_invitation_email(
     return await send_email(to, subject, body_html, body_text)
 
 
+async def send_member_removed_email(to: str, *, org_name: str) -> bool:
+    """Tell a member that an owner or admin removed them from their org.
+
+    It does not say who did: that stays in the ``org.member.removed`` audit
+    row. The subject carries no org name, for the reason given in
+    :func:`send_invitation_email`.
+    """
+    org_safe = html.escape(org_name)
+    subject = "You no longer have access to a household on The Better Decision"
+    body_html = _render_html(
+        heading="Your access has ended",
+        paragraphs=[
+            f"You were removed from <strong>{org_safe}</strong> on The Better "
+            "Decision. You can no longer sign in with this account.",
+        ],
+        footnote=(
+            "If you think this is a mistake, ask the people you shared it "
+            "with to invite you again."
+        ),
+    )
+    body_text = (
+        "Your access has ended\n\n"
+        f"You were removed from {org_name} on The Better Decision. You can no "
+        "longer sign in with this account.\n\n"
+        "If you think this is a mistake, ask the people you shared it with to "
+        "invite you again."
+    )
+    return await send_email(to, subject, body_html, body_text)
+
+
 async def send_trial_expiring_email(to: str, days_left: int, org_name: str) -> bool:
     """Send a trial expiring notification."""
     upgrade_url = f"{settings.app_url}/settings/billing"

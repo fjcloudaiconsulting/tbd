@@ -17,11 +17,13 @@ isolation:
   gets the same pending row and the same 201 as a new address; the router
   asks :func:`is_registered_elsewhere` and sends nothing, and accept
   refuses it. Per-org caps bound pending and newly created invitations.
-- Lock order (TBD-727): the organizations row first, then invitation rows.
-  Create and accept both start with :func:`_lock_org`, before they lock or
-  write any invitation, so two concurrent requests for one org queue on the
-  org row instead of each holding the lock the other wants. Any new path
-  here that locks both must keep this order.
+- Lock order (TBD-727): the organizations row first, then invitation or user
+  rows. Create, accept, revoke and member removal all call
+  :func:`_lock_org` before they lock or write any of those, so two
+  concurrent requests for one org never each hold the lock the other
+  wants. Any new path here that locks both must keep this order. An audit
+  row staged in the same transaction counts: its foreign keys lock the org
+  row and the actor's user row (TBD-375).
 """
 
 from __future__ import annotations
@@ -93,15 +95,21 @@ def _normalize_email(value: str) -> str:
     return _normalize_email_shared(value)
 
 
-async def _lock_org(db: AsyncSession, org_id: int) -> None:
+async def _lock_org(db: AsyncSession, org_id: int, *, shared: bool = False) -> None:
     """Take the org row lock: step one of the module's lock order (TBD-727).
 
     Unconditional, unlike the seat check's own lock (live only with billing),
     so the order holds in every configuration. ``enforce_user_limit`` locks
     the same row again later in the transaction, which InnoDB grants at once.
+
+    ``shared`` is the lock the audit row's foreign key takes anyway, taken
+    early. An exclusive one would deadlock with a member's own insert, which
+    locks the member first and the org second (TBD-375).
     """
     await db.execute(
-        select(Organization.id).where(Organization.id == org_id).with_for_update()
+        select(Organization.id)
+        .where(Organization.id == org_id)
+        .with_for_update(read=shared)
     )
 
 
@@ -293,19 +301,27 @@ async def count_pending_invitations(db: AsyncSession, *, org_id: int) -> int:
 
 async def revoke_invitation(
     db: AsyncSession, *, org_id: int, invitation_id: int
-) -> Invitation:
+) -> Invitation | None:
+    """Revoke a pending invitation. Caller must commit.
+
+    Returns the row this call revoked, or ``None`` when it was already
+    accepted or revoked, so the caller audits real changes only.
+    """
+    await _lock_org(db, org_id, shared=True)
+    # A locking read: a plain one would answer from the snapshot the request
+    # opened before it waited, and revoke an invitation accepted meanwhile.
     inv = (
         await db.execute(
-            select(Invitation).where(
-                Invitation.id == invitation_id, Invitation.org_id == org_id
-            )
+            select(Invitation)
+            .where(Invitation.id == invitation_id, Invitation.org_id == org_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if inv is None:
         raise NotFoundError("Invitation")
     if inv.accepted_at is not None or inv.revoked_at is not None:
-        # Already terminal — keep idempotent and return as-is.
-        return inv
+        return None
     inv.revoked_at = utcnow_naive()
     inv.open_email = None
     await db.flush()
@@ -617,8 +633,11 @@ async def remove_member(
     org_id: int,
     current_user: User,
     target_user_id: int,
-) -> User:
+) -> User | None:
     """Soft-delete + session invalidation. Caller must commit.
+
+    Returns the member this call removed, or ``None`` when they were already
+    inactive, so the caller audits and emails real removals only.
 
     Every ``ConflictError`` raised here carries a ``code`` from the ``CODE_*``
     constants above; the router audits all of them.
@@ -626,11 +645,21 @@ async def remove_member(
     if target_user_id == current_user.id:
         raise ConflictError("You cannot remove yourself", code=CODE_TARGET_IS_SELF)
 
-    target = (
+    await _lock_org(db, org_id, shared=True)
+    # A locking read, so a request that waited for another removal of the same
+    # member sees it. The actor's row is locked too, in id order: the caller's
+    # audit row locks it anyway (foreign key), and two admins removing each
+    # other would otherwise deadlock there.
+    locked = (
         await db.execute(
-            select(User).where(User.id == target_user_id, User.org_id == org_id)
+            select(User)
+            .where(User.id.in_((current_user.id, target_user_id)), User.org_id == org_id)
+            .order_by(User.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
+    ).scalars().all()
+    target = next((user for user in locked if user.id == target_user_id), None)
     if target is None:
         raise NotFoundError("Member")
 
@@ -666,7 +695,7 @@ async def remove_member(
 
     if not target.is_active:
         # Already removed — keep idempotent.
-        return target
+        return None
 
     # ADMIN cannot remove OWNER. Only OWNER can remove OWNER.
     if target.role == Role.OWNER and current_user.role != Role.OWNER:

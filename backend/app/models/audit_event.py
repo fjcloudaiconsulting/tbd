@@ -63,16 +63,18 @@ Two design choices worth restating in code:
    one lost audit row). It does NOT hold for
    ``audit_service.add_audit_event_to_session``, which stages the row
    on the CALLER's session and deliberately does not swallow, so an
-   FK violation surfaces at the business commit. Of its eleven call
-   sites, nine are PAT-reachable (``routers/categories.py`` ×4,
-   ``services/category_service.py`` ×4, and
-   ``services/transaction_service.py::adjust_account_balance``); the
-   other two — ``routers/orgs.py`` rename and ``routers/admin_orgs.py``
-   delete — sit under ``require_interactive_session`` and can never be
-   PAT-authed. If a token row were hard-deleted while one of those
-   nine were in flight, the staged audit row's FK would violate and
-   roll back the *user's business write* with a 500 — not merely lose
-   an audit row. Revocation is a ``revoked_at`` stamp precisely so
+   FK violation surfaces at the business commit. Most of its call sites
+   can run under an API token: ``routers/categories.py``,
+   ``services/category_service.py``,
+   ``services/transaction_service.py::adjust_account_balance``,
+   ``routers/org_members.py`` (invitation revocation) and
+   ``agent/actions.py``. The rest cannot: org rename, org delete and
+   member removal sit under ``require_interactive_session``, and
+   ``routers/security.py`` and ``services/superadmin_recovery_service.py``
+   have no request credential. If a token row were hard-deleted while one
+   of the first group were in flight, the staged audit row's FK would
+   violate and roll back the *user's business write* with a 500 — not
+   merely lose an audit row. Revocation is a ``revoked_at`` stamp precisely so
    this is unreachable; anything that introduces a real ``DELETE`` on
    ``api_tokens`` must revisit this FK first.
 
@@ -168,18 +170,22 @@ even before the emitting code arrives.
   ``prior_active_superadmin_count``, ``reason`` and (on success)
   ``revoked_api_tokens``, never the email.
 
-The existing ``org.invitation.sent`` / ``org.invitation.accepted``
-event types gain a ``detail.via_platform_admin: true`` flag when
-issued by a superadmin acting on an org (no new event_type — the
-flag rides on the existing row). Implementation in PR 2.
+Tenant org-membership types (TBD-364, TBD-375). Creating and accepting an
+org invitation write no audit row.
 
-⚠ Neither of those two strings is emitted anywhere in ``app/`` today.
-This paragraph is a forward contract, not a description of shipped
-behaviour, and ``tests/models/test_audit_event_taxonomy.py`` asserts
-only that they appear *in this docstring*. Tracked in TBD-376.
-
-Tenant org-membership types (TBD-364):
-
+* ``org.member.removed`` — ``DELETE /api/v1/orgs/members/{id}`` removed
+  an active member. actor=the org ADMIN/OWNER who did it,
+  target_org_id=their org, ``outcome="success"`` always. Staged on the
+  request session, so the row commits if and only if the removal does.
+  ``detail`` carries ``target_user_id``, ``target_email`` and
+  ``target_role``. Nothing is written when the member was already
+  inactive. The member gets one email, which does not say who removed
+  them: this row is where that is recorded.
+* ``org.invitation.revoked`` — ``DELETE /api/v1/orgs/invitations/{id}``
+  revoked a pending invitation. Same actor, org, outcome and transaction
+  rule. ``detail`` carries ``invitation_id``, ``target_email`` and
+  ``target_role``. Nothing is written when it was already revoked or
+  accepted, and the invitee is not told.
 * ``org.member.remove.failed`` — ``DELETE /api/v1/orgs/members/{id}``
   was refused. actor=the org ADMIN/OWNER who attempted it,
   target_org_id=their org, ``outcome="failure"`` always. **Every**
@@ -195,10 +201,6 @@ Tenant org-membership types (TBD-364):
   against an already-locked-out account from a fresh lockout.
   404s are deliberately not audited (different HTTP class; auditing
   them opens the member-enumeration-probe question).
-
-  ⚠ The success counterpart ``org.member.removed`` is deliberately
-  NOT emitted yet — the name is reserved for TBD-375, which must
-  first rule on notification parity. Do not squat it.
 
 User-initiated email-change types (TBD-361 / TBD-362):
 
