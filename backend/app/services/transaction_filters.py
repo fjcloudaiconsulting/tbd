@@ -286,36 +286,41 @@ def reciprocal_transfer_filter():
     )
 
 
-def effective_period_date_expr():
-    """Period-bucketing date for billing-window queries.
-
-    Settled rows count against the period in which they settled.
-    Pending rows with a settled_date estimate count against that estimate.
-    Pending rows without a settled_date fall back to purchase date, the
-    only signal we have for hand-keyed pending entries.
-    """
+def settlement_date_expr():
+    """When the row clears, including the estimate on a pending row."""
     return func.coalesce(Transaction.settled_date, Transaction.date)
 
 
-def card_pending_purchase_filter(org_id: int):
-    """SQL clause: PENDING purchases on a credit card (TBD-860).
-
-    They count as spent although they have not settled: the money is committed,
-    and card purchases are entered as pending by default. Pending rows on any
-    other account type, and pending refunds on a card, do not.
-
-    Safe under ``not_()``: the three columns are NOT NULL, and an account type
-    without a slug (a user's own) is simply not in the subquery.
-    """
-    return and_(
-        Transaction.status == TransactionStatus.PENDING,
-        Transaction.type == TransactionType.EXPENSE,
-        Transaction.account_id.in_(
-            select(Account.id)
-            .join(AccountType, AccountType.id == Account.account_type_id)
-            .where(Account.org_id == org_id, AccountType.slug == "credit_card")
-        ),
+def card_purchase_filter(org_id: int | None = None):
+    """Card expenses only. A transfer leg, adjustment or refund is not a purchase."""
+    cards = (
+        select(Account.id)
+        .join(AccountType, AccountType.id == Account.account_type_id)
+        .where(
+            Account.org_id == (Transaction.org_id if org_id is None else org_id),
+            AccountType.slug == "credit_card",
+        )
+        .correlate(Transaction)
     )
+    return and_(
+        Transaction.type == TransactionType.EXPENSE,
+        Transaction.linked_transaction_id.is_(None),
+        Transaction.is_manual_adjustment.is_(False),
+        Transaction.account_id.in_(cards),
+    )
+
+
+def effective_period_date_expr():
+    """Spending, history and reports use the purchase day for card purchases.
+
+    Statements and automatic settlement use settlement_date_expr instead.
+    """
+    return case((card_purchase_filter(), Transaction.date), else_=settlement_date_expr())
+
+
+def card_pending_purchase_filter(org_id: int):
+    """A pending card purchase already counts as spent (TBD-860)."""
+    return and_(Transaction.status == TransactionStatus.PENDING, card_purchase_filter(org_id))
 
 
 def spent_status_filter(org_id: int):
@@ -325,6 +330,17 @@ def spent_status_filter(org_id: int):
         Transaction.status == TransactionStatus.SETTLED,
         card_pending_purchase_filter(org_id),
     )
+
+
+def settled_in_window_filter(org_id: int, start: datetime.date, end: datetime.date | None):
+    """Keep the date ranges on the indexed columns, including an open roster tail."""
+    card = card_purchase_filter(org_id)
+    purchase = and_(card, Transaction.date >= start)
+    other = and_(~card, Transaction.settled_date >= start)
+    if end is not None:
+        purchase = and_(purchase, Transaction.date <= end)
+        other = and_(other, Transaction.settled_date <= end)
+    return and_(Transaction.status == TransactionStatus.SETTLED, or_(purchase, other))
 
 
 def spent_in_window_filter(
@@ -341,19 +357,12 @@ def spent_in_window_filter(
     must not count in this one (owner's rule), so it stops at
     ``roster_tail_end``, where the donut and the forecast stop.
     """
-    on = effective_period_date_expr()
-    settled = [
-        Transaction.status == TransactionStatus.SETTLED,
-        Transaction.settled_date >= start,
-    ]
-    if end is not None:
-        settled.append(Transaction.settled_date <= end)
     return or_(
-        and_(*settled),
+        settled_in_window_filter(org_id, start, end),
         and_(
             card_pending_purchase_filter(org_id),
-            on >= start,
-            on <= (end if end is not None else roster_tail_end(start)),
+            Transaction.date >= start,
+            Transaction.date <= (end if end is not None else roster_tail_end(start)),
         ),
     )
 

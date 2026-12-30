@@ -1146,8 +1146,8 @@ export function DashboardDataProvider({
   );
 
   const pendingByAccount = useMemo(
-    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay),
-    [pendingTransactions, periods, billingCycleDay],
+    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay, accounts),
+    [pendingTransactions, periods, billingCycleDay, accounts],
   );
 
   // ── Chart memos (copied verbatim from LegacyDashboard) ──────────────────────

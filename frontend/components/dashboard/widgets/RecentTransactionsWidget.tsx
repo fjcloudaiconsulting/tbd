@@ -27,31 +27,15 @@ import Pagination from "@/components/ui/Pagination";
 import { extractErrorMessage } from "@/lib/api";
 
 import { card, cardHeader, cardTitle } from "@/lib/styles";
-import type { Transaction } from "@/lib/types";
+import { transactionHighlightHref } from "@/lib/transactionPeriod";
 import { maskMoneyText } from "@/lib/format";
 import { useMoney } from "@/lib/hooks/use-org-currency";
 
-function transactionHighlightHref(tx: Transaction) {
-  // The transactions list filters by `effective_period_date_expr =
-  // COALESCE(settled_date, date)`, so a deep link built from `tx.date`
-  // misses any row whose settled_date differs from its purchase date —
-  // notably every credit-card transaction settling on a later statement
-  // close. Use the same coalesce here so the row we want highlighted
-  // actually lands inside the queried window.
-  const effectiveDate = tx.settled_date ?? tx.date;
-  const params = new URLSearchParams({
-    account_id: String(tx.account_id),
-    transaction_id: String(tx.id),
-    date_from: effectiveDate,
-    date_to: effectiveDate,
-  });
-
-  return `/transactions?${params.toString()}`;
-}
 
 export default function RecentTransactionsWidget() {
   const money = useMoney();
   const {
+    accounts,
     sortedVisibleTxs,
     txTotal,
     page,
@@ -184,7 +168,7 @@ export default function RecentTransactionsWidget() {
                   keep working. */}
               <div className="flex flex-col gap-1.5 sm:grid sm:grid-cols-12 sm:items-center sm:gap-3">
                 <Link
-                  href={transactionHighlightHref(tx)}
+                  href={transactionHighlightHref(tx, accounts)}
                   className="-mx-2 -my-1.5 flex min-w-0 items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent sm:col-span-8 sm:my-0"
                 >
                   {/* Date + Settled date. The operator requires the

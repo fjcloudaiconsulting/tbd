@@ -234,7 +234,7 @@ class NetWorthSource:
                 period.label("period"),
                 ccy.label("currency"),
                 _signed_delta().label("delta"),
-            ).select_from(Transaction).join(Account, Account.id == Transaction.account_id).where(*base_where).group_by(period, ccy)
+            ).select_from(Transaction).join(Account, Account.id == Transaction.account_id).where(*base_where).group_by("period", ccy)
         else:
             delta_stmt = select(
                 ccy.label("currency"),

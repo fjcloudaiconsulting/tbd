@@ -364,9 +364,7 @@ async def _create_transaction_no_commit(
     # settled_date resolution:
     # - SETTLED: prefer caller-supplied settled_date, else fall back to date
     #   (matches the SETTLED-implies-settled_date model invariant).
-    # - PENDING: pass through caller-supplied settled_date as-is. Treated as
-    #   "expected settlement date" by the period bucketing in
-    #   effective_period_date_expr; None falls back to date there.
+    # - PENDING: keep the supplied estimate, including None.
     if tx_status == TransactionStatus.SETTLED:
         resolved_settled_date = body.settled_date or body.date
     else:
@@ -1271,8 +1269,8 @@ async def update_transaction(
         # - SETTLED rows: settled_date is required (model + DB invariant).
         #   Use body.settled_date if provided, else default_settled_date on
         #   transition, else leave existing value alone.
-        # - PENDING rows: settled_date is an "expected settlement date" for
-        #   forecast/period bucketing. The caller can SET it (non-null), CLEAR
+        # - PENDING rows: settled_date is an estimate.
+        #   The caller can SET it (non-null), CLEAR
         #   it (explicit null), or LEAVE it alone (key omitted from body). We
         #   distinguish "explicit null" from "key omitted" via model_fields_set
         #   because Pydantic v2 collapses both to attribute value None

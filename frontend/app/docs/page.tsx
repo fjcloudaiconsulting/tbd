@@ -179,11 +179,10 @@ export default async function DocsPage() {
                 where it can be used.
               </li>
               <li>
-                <strong>Transactions.</strong> Every transaction has a
-                purchase date and a settled date. The settled date
-                determines which billing period the transaction belongs
-                to, which matters for credit cards where the purchase
-                and the statement fall in different months.
+                <strong>Transactions.</strong> Card purchases count toward
+                your budget on the purchase date. The settlement date decides
+                which card statement includes the purchase. Other transactions
+                count when they settle or are expected to settle.
               </li>
               <li>
                 <strong>Recurring transactions.</strong> Templates that
@@ -621,10 +620,12 @@ export default async function DocsPage() {
             </p>
             <ul>
               <li>
-                A purchase counts in the billing period it settles in
-                (usually the purchase date): one on Dec 26 lands in
-                December&#39;s budget and forecast, once. It does not
-                count again when the bill is paid.
+                A Dec 26 purchase counts once in December&#39;s budget,
+                forecast and reports, even if it is still pending or posts on
+                Jan 2. If the card puts it on a different statement, edit
+                the settlement date in Transactions and keep the purchase
+                date. A charge posted on the 25th goes on that closing
+                statement. A charge posted on the 26th goes on the next one.
               </li>
               <li>
                 Card payments are transfers between your accounts, so

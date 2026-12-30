@@ -82,7 +82,6 @@ from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.transaction_filters import (
-    effective_period_date_expr,
     non_reverted_transaction_filter,
     reportable_transaction_filter,
     signed_amount_expr,
@@ -521,7 +520,7 @@ def _amount(plan: Scenario, goals: list, start: datetime.date, end: datetime.dat
     window (a lump is a one-payment series), following the series if its date
     is moved. The master's Budget counts its children
     (``budget_service._compute_spent``), so a goal's spend lands against it.
-    A lump paid by card settles, and so counts, when the card says."""
+    A lump paid by card counts on the purchase day."""
     total = plan.monthly_budget or Decimal(0)
     for goal, series in goals:
         each = goal.target_amount if goal.kind == PlanGoalKind.LUMP.value else goal.monthly_amount
@@ -775,7 +774,7 @@ async def progress(
             spent = Decimal(str(await db.scalar(select(func.coalesce(func.sum(-signed_amount_expr()), 0)).where(
                 Transaction.org_id == plan.org_id, Transaction.category_id == g.category_id,
                 spent_status_filter(plan.org_id), reportable_transaction_filter(),
-                or_(Transaction.status == TransactionStatus.SETTLED, effective_period_date_expr() <= window_end),
+                or_(Transaction.status == TransactionStatus.SETTLED, Transaction.date <= window_end),
                 Transaction.date >= plan.started_at.date(),
                 *([Transaction.date <= plan.finished_at.date()] if plan.finished_at else []),
             )))).quantize(_CENTS)

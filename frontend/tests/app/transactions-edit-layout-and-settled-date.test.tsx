@@ -400,7 +400,7 @@ describe("TransactionsPage - settled_date (Punch-list Item 13)", () => {
     expect(body.status).toBe("pending");
   });
 
-  it("edit form: settled_date NOT sent when row stays settled", async () => {
+  it("edit form: an untouched settlement date is omitted", async () => {
     const tx = makeTx({
       id: 82,
       description: "Plain settled",
@@ -414,7 +414,7 @@ describe("TransactionsPage - settled_date (Punch-list Item 13)", () => {
     await waitForStableTxList();
     fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
 
-    // Field is hidden when settled.
+    expect(screen.getAllByLabelText("Settlement date")).toHaveLength(2);
     expect(screen.queryByLabelText(/Expected settlement/i)).toBeNull();
 
     fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[0]);
@@ -435,6 +435,50 @@ describe("TransactionsPage - settled_date (Punch-list Item 13)", () => {
     )!;
     const body = JSON.parse((put[1] as RequestInit).body as string);
     expect(body).not.toHaveProperty("settled_date");
+  });
+
+  it.each(["desktop", "mobile"])("saves the edited settlement date on %s", async (layout) => {
+    setupApiFetch([makeTx({ id: 82, status: "settled", date: "2026-05-01", settled_date: "2026-05-02" })]);
+    renderWithSWR(<TransactionsPage />);
+    await waitForStableTxList();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
+    const cell = screen.getByTestId(`edit-settled-date-${layout === "mobile" ? "cell-mobile" : "cell"}-82`);
+    const field = within(cell).getByLabelText("Settlement date");
+    expect(field).toHaveValue("2026-05-02");
+    fireEvent.change(field, { target: { value: "2026-06-02" } });
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[layout === "mobile" ? 1 : 0]);
+    await expectSavedDate("2026-06-02");
+  });
+
+  async function expectSavedDate(value: string) {
+    await waitFor(() => {
+      const put = vi.mocked(apiFetch).mock.calls.find(([url, opts]) =>
+        url === "/api/v1/transactions/82" && opts?.method === "PUT");
+      expect(put).toBeTruthy();
+      expect(JSON.parse(put![1]!.body as string)).toMatchObject({
+        date: "2026-05-01", settled_date: value, status: "settled",
+      });
+    });
+  }
+
+  it("keeps a typed expected date when settling in the same edit", async () => {
+    setupApiFetch([makeTx({ id: 82, status: "pending", date: "2026-05-01" })]);
+    renderWithSWR(<TransactionsPage />);
+    await waitForStableTxList();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
+    fireEvent.change(screen.getAllByLabelText("Expected settlement date")[0], { target: { value: "2026-05-03" } });
+    fireEvent.change(screen.getAllByLabelText("Status")[0], { target: { value: "settled" } });
+    expect(screen.getAllByLabelText("Settlement date")[0]).toHaveValue("2026-05-03");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[0]);
+    await expectSavedDate("2026-05-03");
+  });
+
+  it("hides the settlement date on both layouts for a linked settled row", async () => {
+    setupApiFetch([makeTx({ status: "settled", linked_transaction_id: 7 })]);
+    renderWithSWR(<TransactionsPage />);
+    await waitForStableTxList();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
+    expect(screen.queryByLabelText("Settlement date")).toBeNull();
   });
 
   it("view row: mobile card surfaces the settled date on pending rows", async () => {
@@ -527,11 +571,11 @@ describe("TransactionsPage - settled_date (Punch-list Item 13)", () => {
     expect(body.settled_date).toBeNull();
   });
 
-  it("edit form: rejects settled_date earlier than transaction date inline", async () => {
+  it.each(["pending", "settled"] as const)("rejects an early settlement date on a %s row", async (status) => {
     const tx = makeTx({
       id: 92,
       description: "Pending edit bad",
-      status: "pending",
+      status,
       date: "2026-05-10",
       settled_date: null,
     });
@@ -541,7 +585,7 @@ describe("TransactionsPage - settled_date (Punch-list Item 13)", () => {
     await waitForStableTxList();
     fireEvent.click(screen.getAllByRole("button", { name: /^Edit:/ })[0]);
 
-    const expectedFields = await screen.findAllByLabelText(/Expected settlement/i);
+    const expectedFields = await screen.findAllByLabelText(/settlement date/i);
     fireEvent.change(expectedFields[0], { target: { value: "2026-05-01" } });
 
     fireEvent.click(screen.getAllByRole("button", { name: /^Save$/i })[0]);
