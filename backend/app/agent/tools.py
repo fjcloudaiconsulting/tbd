@@ -91,6 +91,13 @@ class TransactionSearchArgs(_Args):
     status: Literal["settled", "pending"] | None = None
     search: str | None = Field(default=None, max_length=200)
     reportable: bool = False
+    spent: bool = Field(
+        default=False,
+        description=(
+            "Only rows that count as spent: settled rows and pending credit card purchases. "
+            "Use it, without status, to list the rows behind a spent figure."
+        ),
+    )
     limit: int = Field(default=MAX_PAGE, ge=1, le=MAX_PAGE)
     offset: int = Field(default=0, ge=0, le=10_000)
 
@@ -167,6 +174,7 @@ async def _transactions_search(ctx: ToolContext, args: TransactionSearchArgs) ->
         search=args.search,
         category_match=args.category_match,
         reportable=args.reportable,
+        spent=args.spent,
         limit=args.limit,
         offset=args.offset,
     )
@@ -209,7 +217,10 @@ register(ToolSpec(
     name="spending_by_category", risk="read", args=PeriodArgs, product_area=None,
     min_role=Role.MEMBER,
     mirrors_route=("GET", "/api/v1/transactions/spending-by-category"),
-    description="Settled expense per category for a billing period (default: the open period).",
+    description=(
+        "Expense per category for a billing period (default: the open period): "
+        "settled rows and pending credit card purchases."
+    ),
     run=_spending_by_category,
 ))
 register(ToolSpec(

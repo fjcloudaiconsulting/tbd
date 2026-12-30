@@ -187,7 +187,7 @@ def _is_aggregate(statement: str) -> bool:
     The scope resolution reads ``accounts`` BY NECESSITY (it is a LEFT JOIN of
     the org row onto its accounts) — F1 is restated in the spec precisely
     because an earlier draft asserted "no statement anywhere references
-    accounts", which is unsatisfiable. What must never reference ``accounts``
+    accounts", which is unsatisfiable. What must never read ``accounts.currency``
     is a statement that sums or selects transactions.
     """
     s = statement.lower()
@@ -306,7 +306,7 @@ async def single_currency(db) -> dict:
 # ── F1: an ordinary org pays nothing for the scoping ────────────────────────
 
 
-async def test_f1_no_aggregate_references_accounts_for_a_single_currency_org(
+async def test_f1_no_aggregate_reads_a_currency_for_a_single_currency_org(
     db, engine_and_factory, single_currency
 ):
     """F1. Kills a predicate that always joins, AND the NULL-keyed short-circuit.
@@ -320,6 +320,9 @@ async def test_f1_no_aggregate_references_accounts_for_a_single_currency_org(
     ``accounts`` by necessity and is excluded by ``_is_aggregate`` — asserting
     "no statement anywhere" is unsatisfiable, which is how the first draft of
     this fence was written and why the spec restates it.
+
+    ⚠ Asserted on ``accounts.currency``, not on ``accounts``: since TBD-860 the
+    expense aggregates look up which accounts are credit cards, for every org.
     """
     engine, _ = engine_and_factory
     org_id = single_currency["org"].id
@@ -330,10 +333,10 @@ async def test_f1_no_aggregate_references_accounts_for_a_single_currency_org(
 
     aggregates = [s for s in seen if _is_aggregate(s)]
     assert aggregates, "captured no aggregate statements — the fence is vacuous"
-    offenders = [s for s in aggregates if "accounts" in s.lower()]
+    offenders = [s for s in aggregates if "accounts.currency" in s.lower()]
     assert not offenders, (
-        f"{len(offenders)} of {len(aggregates)} aggregate statements reference "
-        f"`accounts` for an org with nothing to exclude. First:\n"
+        f"{len(offenders)} of {len(aggregates)} aggregate statements read "
+        f"`accounts.currency` for an org with nothing to exclude. First:\n"
         f"{offenders[0][:600]}"
     )
 

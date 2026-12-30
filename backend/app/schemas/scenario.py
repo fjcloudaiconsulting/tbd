@@ -490,7 +490,8 @@ class GoalProgress(BaseModel):
     goal_id: int
     # The goal account's balance less its start balance.
     saved: Optional[Decimal] = None
-    # A spend goal's settled spending in its category, from Start to Finish.
+    # A spend goal's spending in its category, from Start to Finish: settled
+    # rows, and pending card purchases due by the end of the current period.
     spent: Optional[Decimal] = None
 
 

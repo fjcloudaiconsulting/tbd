@@ -175,7 +175,7 @@ function mockDashboard(
           : [HOME_DIRECT_ROW, UTILITIES_ROW];
         return Promise.resolve({ items, total: items.length, limit: 10, offset: 0 });
       }
-      // A drilldown into a category with no settled spend this period.
+      // A drilldown into a category with no spend this period.
       if (url.includes("category_id="))
         return Promise.resolve({ items: [], total: 0, limit: 10, offset: 0 });
       return Promise.resolve({ items: rows, total: rows.length, limit: 200, offset: 0 });

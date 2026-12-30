@@ -14,7 +14,8 @@ spec, this layer is the single home for:
   ``dispatch_notification_to_org_members`` — fanout helpers for
   org-broadcast events. One SELECT for the
   recipient set, then per-user dispatch inside a savepoint, plus a
-  best-effort email per recipient. Per-user failure does NOT abort the
+  best-effort email per recipient (the admin helper only collects them;
+  its caller sends). Per-user failure does NOT abort the
   fanout — the contract is best-effort, log-and-continue.
 - ``mark_seen`` — bell-open clears the badge for all the user's
   unseen rows. Idempotent.
@@ -248,9 +249,8 @@ async def _send_notification_email_best_effort(
 
     Callers MUST invoke this AFTER the in-app savepoint has closed. That does
     not end the caller's own transaction: a caller that has not committed yet
-    holds it across the Mailgun call. Shared by both org fan-outs
-    (``dispatch_notification_to_org_admins`` and
-    ``dispatch_notification_to_org_members``) so the two channels stay in sync.
+    holds it across the Mailgun call. The org fan-outs share its two halves,
+    ``_email_if_allowed`` and ``send_deferred_emails``.
     """
     deferred = await _email_if_allowed(
         db, user_id=user_id, email=email, category=category,
@@ -500,6 +500,7 @@ async def dispatch_notification_to_org_admins(
     body: str,
     link_url: Optional[str] = None,
     audit_event_id: Optional[int] = None,
+    defer_email_to: list[DeferredEmail],
 ) -> int:
     """Fan out a notification to every active org admin of ``org_id``.
 
@@ -523,6 +524,12 @@ async def dispatch_notification_to_org_admins(
     the caller's eventual commit) stays clean. Without this, the
     "best-effort" log was technically swallowed but the eventual
     commit would still fail downstream.
+
+    Sends no email itself: each one that passed the preference check is
+    appended to ``defer_email_to``, for the caller to hand to
+    ``send_deferred_emails`` after its commit. Required, because every caller
+    is a request handler and the browser gives up before one slow send does
+    (TBD-331).
 
     Returns the count of notification rows actually written (skips
     via preference and per-user failures both count against the
@@ -577,12 +584,11 @@ async def dispatch_notification_to_org_admins(
             await savepoint.commit()
             if row is not None:
                 written += 1
-        # Email is an independent channel: send it outside the savepoint
-        # (no DB transaction held during the Mailgun call) and regardless
-        # of whether the in-app row was written or failed — an admin who
+        # Email is an independent channel: collect it regardless of
+        # whether the in-app row was written or failed — an admin who
         # opted out of in-app but not email must still be reached, and a
         # failed in-app write must not suppress the more important email.
-        await _send_notification_email_best_effort(
+        deferred = await _email_if_allowed(
             db,
             user_id=admin.id,
             email=admin.email,
@@ -592,6 +598,8 @@ async def dispatch_notification_to_org_admins(
             body=body,
             link_url=link_url,
         )
+        if deferred is not None:
+            defer_email_to.append(deferred)
 
     logger.info(
         "notification.dispatch.fanout.complete",

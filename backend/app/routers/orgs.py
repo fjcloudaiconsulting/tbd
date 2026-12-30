@@ -18,7 +18,7 @@ a forensic trail.
 """
 
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -72,6 +72,7 @@ async def rename_org_endpoint(
     org_id: int,
     body: OrgRenameRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_org_owner),
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
@@ -198,8 +199,10 @@ async def rename_org_endpoint(
     # admin of the renamed org. Fires
     # after the rename + audit row committed (the audit row's id is
     # carried for forensic correlation). The fanout writes notification
-    # rows into the request session, so it needs its own commit.
+    # rows into the request session, so it needs its own commit. The
+    # emails go out after the response.
     title, body, link_url = _tpl_org_renamed(old_name=old_name, new_name=new_name)
+    emails: list[notification_service.DeferredEmail] = []
     await notification_service.dispatch_notification_to_org_admins(
         db,
         org_id=target_org_id,
@@ -209,8 +212,10 @@ async def rename_org_endpoint(
         body=body,
         link_url=link_url,
         audit_event_id=audit_event_id,
+        defer_email_to=emails,
     )
     await db.commit()
+    background_tasks.add_task(notification_service.send_deferred_emails, emails)
 
     org = (
         await db.execute(

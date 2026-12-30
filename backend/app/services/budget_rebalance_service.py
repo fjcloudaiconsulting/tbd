@@ -69,6 +69,7 @@ from app.services.transaction_filters import (
     effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
+    spent_in_window_filter,
 )
 
 
@@ -352,7 +353,6 @@ async def _gather_facts(
         Transaction.org_id == org_id,
         Transaction.category_id.in_(all_rollup_ids),
         Transaction.type == TransactionType.EXPENSE,
-        Transaction.status == TransactionStatus.SETTLED,
         reportable_transaction_filter(),
         # TBD-325 PR 2, added ONCE here rather than twice below: currency
         # lives only on ``accounts.currency``, and the lookback rollup and the
@@ -377,6 +377,10 @@ async def _gather_facts(
             )
             .where(
                 *base_filter,
+                # History is SETTLED only: a purchase that never settled is
+                # not a trend. The current period also counts pending card
+                # purchases, as the budget beside it does (TBD-860).
+                Transaction.status == TransactionStatus.SETTLED,
                 effective_period_date_expr() >= lookback_lower,
                 effective_period_date_expr() < lookback_upper,
             )
@@ -393,14 +397,12 @@ async def _gather_facts(
         bucket[ym] = bucket.get(ym, Decimal("0")) + Decimal(str(amount or 0))
 
     # One query for the current-period rollup, GROUP BY category_id.
-    current_q = (
-        select(Transaction.category_id, func.sum(Transaction.amount))
-        .where(*base_filter, effective_period_date_expr() >= period_start)
-    )
-    if period_end is not None:
-        current_q = current_q.where(effective_period_date_expr() <= period_end)
     current_rows = (
-        await db.execute(current_q.group_by(Transaction.category_id))
+        await db.execute(
+            select(Transaction.category_id, func.sum(Transaction.amount))
+            .where(*base_filter, spent_in_window_filter(org_id, period_start, period_end))
+            .group_by(Transaction.category_id)
+        )
     ).all()
     current_by_cat: dict[int, Decimal] = {
         cid: Decimal(str(total or 0)) for cid, total in current_rows

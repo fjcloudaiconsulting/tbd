@@ -17,7 +17,7 @@ from typing import Optional
 
 from app._time import utcnow_naive
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
@@ -120,6 +120,7 @@ async def update_org_subscription(
     org_id: int,
     body: SubscriptionUpdateRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_permission("orgs.manage")),
     db: AsyncSession = Depends(get_db),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
@@ -226,6 +227,7 @@ async def update_org_subscription(
             # link in that mode so the row renders without a dead "Go".
             if not settings.billing_ui_enabled:
                 link_url = None
+            emails: list[notification_service.DeferredEmail] = []
             await notification_service.dispatch_notification_to_org_admins(
                 db,
                 org_id=org_id,
@@ -235,8 +237,11 @@ async def update_org_subscription(
                 body=body,
                 link_url=link_url,
                 audit_event_id=audit_event_id,
+                defer_email_to=emails,
             )
             await db.commit()
+            # After the response: one slow send outlasts the browser's timeout.
+            background_tasks.add_task(notification_service.send_deferred_emails, emails)
     return {"before": before, "after": after}
 
 

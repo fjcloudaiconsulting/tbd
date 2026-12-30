@@ -905,7 +905,7 @@ export default function ForecastPlansClient({
         {isFuturePeriod
           ? "Plan your expected income and expenses for this future period. Use Auto-populate to import from recurring templates and historical averages, then adjust manually."
           : isCurrentPeriod
-            ? "Track your planned vs actual income and expenses for the current period. Actuals update automatically from settled transactions."
+            ? "Track your planned vs actual income and expenses for the current period. Actuals update automatically from settled transactions and pending card purchases."
             : isPastPeriod
               ? "Review how your plan compared to actual results for this closed period."
               : "Set up your financial plan for this billing period."}

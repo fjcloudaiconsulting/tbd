@@ -282,8 +282,10 @@ export default async function DocsPage() {
             <h3>Reviewing the dashboard verdict</h3>
             <p>
               The dashboard summarizes the period with an On Track
-              verdict that anchors on what has actually settled, not
-              just what is projected. Below the verdict, a Forecast
+              verdict that anchors on what you have actually spent, not
+              just what is projected. Spent means settled transactions
+              plus card purchases that are still pending: that money is
+              already committed. Below the verdict, a Forecast
               card shows your expected month-end balance per account
               (current balance plus everything still expected in the
               period: pending items, projected card and loan payments,
@@ -416,9 +418,10 @@ export default async function DocsPage() {
               upcoming recurring bills are bigger than you expected, or
               lower if life has been quiet and not many bills are
               scheduled. Treat Projected as a heads-up, not a verdict.
-              The dashboard&#39;s On Track verdict reads from what has
-              actually settled, so a noisy projection won&#39;t alarm you
-              before any money has moved.
+              The dashboard&#39;s On Track verdict reads from what you
+              have actually spent (settled transactions and pending card
+              purchases), so a noisy projection won&#39;t alarm you
+              before any money has been spent.
             </p>
 
             <h3>Refresh from sources: re-check after life changes</h3>
@@ -501,8 +504,9 @@ export default async function DocsPage() {
             <h2 id="dashboard">Dashboard</h2>
             <p>
               The Dashboard is the household summary screen. The On Track
-              hero tile reads from what has actually settled in the
-              current billing period, so it stays calm even when pending
+              hero tile reads from what you have actually spent in the
+              current billing period, including card purchases that are
+              still pending, so it stays calm even when other pending
               charges or upcoming recurring bills make the projection
               jumpy. Below the hero, the Accounts strip shows balance
               plus pending per account, and a Forecast card shows the
