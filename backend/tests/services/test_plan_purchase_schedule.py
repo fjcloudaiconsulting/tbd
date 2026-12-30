@@ -533,6 +533,83 @@ async def test_what_is_already_overspent_is_not_expected_again(db, a_year_of_his
     assert abs(first.position - (2000 - D("766.67"))) <= D("0.01")
 
 
+NEW_YEAR_S_EVE = DAY(2026, 12, 30)
+DEC, NEW_YEAR = DAY(2026, 12, 1), DAY(2027, 1, 1)
+
+
+async def _salary_stopped(db, *, bills="9000", paid_until=8):
+    """Bills from May to November, a salary of 8000 from May to August only."""
+    home = await Home.make(db, start=DEC)
+    for month in range(5, 12):
+        await home.row(DAY(2026, month, 10), bills)
+        if month <= paid_until:
+            await home.row(DAY(2026, month, 1), "8000", home.pay, kind="income")
+    return home
+
+
+def _each_month(s):
+    """What every period after the current one adds."""
+    return {b.without_plan - a.without_plan for a, b in zip(s.periods, s.periods[1:])}
+
+
+@pytest.mark.parametrize("bills_recur", [False, True])
+@pytest.mark.parametrize("december,paid_until,salary,this_month", [
+    (None, 8, "8000", -9000),
+    ("by hand", 8, "8000", -1000),
+    ("linked", 8, "8000", -1000),
+    (None, 11, "8000", -1000),
+    (None, 8, "9000", -9000),  # a raise: the old rows match no template
+])
+async def test_a_salary_that_just_became_recurring_is_not_taken_off_again(
+    db, a_year_of_history, bills_recur, december, paid_until, salary, this_month,
+):
+    """TBD-931: the old rows are everyday income until the recurring salary
+    starts. From then on they are not, and three months without them is no loss."""
+    home = await _salary_stopped(db, paid_until=paid_until)
+    series = await home.series(salary, NEW_YEAR)
+    if bills_recur:
+        await home.series("9000", DAY(2027, 1, 10), kind="expense")
+    if december:
+        await home.row(DEC, "8000", home.pay, kind="income", moves=True,
+                       recurring_id=series.id if december == "linked" else None)
+    s = await home.schedule(await home.plan(_buy("100")), today=NEW_YEAR_S_EVE)
+    assert _each_month(s) == {D(salary) - 9000}
+    assert s.periods[0].without_plan == 1000 + this_month
+    # What the screen says next to that figure is about the same months.
+    assert (s.everyday.basis, s.everyday.average_income) == ("average", D(0))
+    assert "short_history" not in [r.code for r in s.reasons]
+    _adds_up(s)
+
+
+async def test_a_recurring_salary_that_starts_later_counts_from_then_on(db, a_year_of_history):
+    home = await _salary_stopped(db)
+    await home.series("8000", DAY(2027, 3, 1))
+    s = await home.schedule(await home.plan(_buy("100")), today=NEW_YEAR_S_EVE)
+    assert [p.without_plan for p in s.periods[:5]] == [D(-8000), D(-17000), D(-26000), D(-27000), D(-28000)]
+
+
+@pytest.mark.parametrize("december", ["0", "2000", "8000"])
+async def test_a_salary_that_really_stopped_is_not_expected_again(db, a_year_of_history, december):
+    """No recurring one: only what did come in this month counts, in full."""
+    home = await _salary_stopped(db)
+    if december != "0":
+        await home.row(DEC, december, home.pay, kind="income", moves=True)
+    s = await home.schedule(await home.plan(_buy("100")), today=NEW_YEAR_S_EVE)
+    assert (s.everyday.basis, s.everyday.used_net) == ("recent", D(-9000))
+    assert _each_month(s) == {D(-9000)}
+    assert s.periods[0].without_plan == 1000 + D(december) - 9000
+
+
+async def test_the_margin_leaves_out_a_salary_that_became_recurring(db, a_year_of_history):
+    """10% of 5000 a month from January on, not of the old salary too: 3000 a
+    month pays 6000 before March either way."""
+    home = await _salary_stopped(db, bills="5000")
+    await home.series("8000", NEW_YEAR)
+    await home.row(DEC, "8000", home.pay, kind="income", moves=True)
+    s = await home.schedule(await home.plan(_buy("6000", DAY(2027, 3, 5))), today=NEW_YEAR_S_EVE)
+    assert (s.answer, s.reasons) == ("fits", [])
+
+
 async def test_three_months_are_not_compared(db):
     home = await Home.make(db)
     await _eats(home, "100", "500", "900")
