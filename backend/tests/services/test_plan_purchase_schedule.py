@@ -583,11 +583,11 @@ async def test_a_salary_that_just_became_recurring_is_not_taken_off_again(
 
 @pytest.mark.parametrize("due", [NEW_YEAR, DAY(2027, 3, 1)])
 async def test_a_bill_that_just_became_recurring_is_not_added_again(db, a_year_of_history, due):
-    """700 in May and in the last three months: 300 a month above its average,
+    """700 in June and in the last three months: a third of it above its average,
     until the recurring item takes over. By hand or not, it is 700 a month."""
     home = await _salary_stopped(db, bills="1000", paid_until=0)
     rent = await home.category("Rent")
-    for month in (5, 9, 10, 11):
+    for month in (6, 9, 10, 11):
         await home.row(DAY(2026, month, 1), "700", rent)
     await home.series("3000", NEW_YEAR)
     await home.series("700", due, kind="expense", category=rent)
