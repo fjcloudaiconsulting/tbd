@@ -24,7 +24,10 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   apiFetch: vi.fn(),
 }));
 vi.mock("@/components/scenarios/PlanProjection", () => ({
-  PlanProjection: () => <div>Projected balance</div>,
+  PlanLongView: () => <div>Lifetime</div>,
+}));
+vi.mock("@/components/scenarios/PlanOutlook", () => ({
+  PlanOutlook: () => <div>Does it fit</div>,
 }));
 
 const draft: Plan = {
@@ -71,8 +74,9 @@ beforeEach(() => {
     if (path === "/api/v1/accounts")
       return [{ id: 6, name: "Checking", is_active: true, currency: "EUR", account_type_slug: "bank" }];
     if (path === plansPath && !options?.method)
-      return [current, other, { id: 5, currency: null, name: "Only mine" }];
+      return [current, other, { ...draft, id: 7, name: "Rent", status: "active" }, { id: 5, currency: null, name: "Only mine" }];
     if (path === plansPath + "/1/goals" && !options?.method) return [goal];
+    if (path.startsWith(plansPath + "/1/purchase-schedule?")) return {};
     if (path.startsWith(plansPath + "/projection?")) return {};
     if (path === plansPath + "/1/progress") return { goals: [], needs_attention: ["Check the account"] };
     if (failure) throw failure;
@@ -128,13 +132,14 @@ it("separates private simulations and sends only the shared draft fields", async
 
 it("previews a toggle across plans without writing and only saves the explicit choice", async () => {
   renderPage();
-  await screen.findByText("Projected balance");
+  await screen.findByText("Does it fit");
   const toggle = screen.getByRole("switch", { name: "Train pass" });
   expect(screen.getAllByText(/19.95/)).toHaveLength(2);
   fireEvent.click(toggle);
-  fireEvent.click(screen.getByLabelText("House (draft)"));
+  expect(screen.queryByLabelText("Rent")).not.toBeInTheDocument(); // active: it always counts
+  fireEvent.click(screen.getByLabelText("House"));
   await waitFor(() =>
-    expect(fetcher).toHaveBeenCalledWith(plansPath + "/projection?plan_id=1&plan_id=2&lifetime=true&off=3"),
+    expect(fetcher).toHaveBeenCalledWith(plansPath + "/1/purchase-schedule?off=3&with_plan=2"),
   );
   expect(writes()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Start plan" })).toBeDisabled();
@@ -143,10 +148,23 @@ it("previews a toggle across plans without writing and only saves the explicit c
   expect(writes()).toEqual([[plansPath + "/1/goals/3", { method: "PATCH", body: '{"enabled":false}' }]]);
 });
 
+it("asks for the long view only when the plan looks that far", async () => {
+  const asked = () => fetcher.mock.calls.filter(([path]) => path.startsWith(plansPath + "/projection?"));
+  const first = renderPage();
+  await screen.findByText("Does it fit");
+  expect(asked()).toHaveLength(0);
+  expect(screen.queryByText("Lifetime")).not.toBeInTheDocument();
+  first.unmount();
+  current = { ...draft, birth_year: 1985 };
+  renderPage();
+  await screen.findByText("Lifetime");
+  expect(asked()).toEqual([[plansPath + "/projection?plan_id=1&lifetime=true"]]);
+});
+
 it("keeps other members read-only, including during a preview", async () => {
   userId = 8;
   renderPage();
-  await screen.findByText("Projected balance");
+  await screen.findByText("Does it fit");
   fireEvent.click(screen.getByRole("switch", { name: "Train pass" }));
   expect(
     screen.queryByRole("button", { name: /start plan|add goal|edit|delete|save choice|plan settings/i }),
@@ -156,7 +174,7 @@ it("keeps other members read-only, including during a preview", async () => {
 
 it("confirms real effects and keeps a refused start in draft", async () => {
   renderPage();
-  await screen.findByText("Projected balance");
+  await screen.findByText("Does it fit");
   click("Start plan");
   const dialog = screen.getByRole("dialog");
   expect(dialog).toHaveTextContent("Enabled goals can schedule real expenses or transfers.");
@@ -203,14 +221,14 @@ it("requires confirmation for active edits and leaves funding unchanged", async 
 
 it("keeps one-time totals separate from monthly goals when adding, editing and removing", async () => {
   renderPage();
-  await screen.findByText("Projected balance");
+  await screen.findByText("Does it fit");
   click("Add goal");
   fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Visa" } });
   fireEvent.change(screen.getByLabelText("Type of goal"), { target: { value: "lump" } });
   fireEvent.change(screen.getByLabelText("Cost (EUR)"), { target: { value: "135.50" } });
   fireEvent.change(screen.getByLabelText("Target date"), { target: { value: "2030-01-02" } });
   click("Save goal");
-  await screen.findByText("€19.95 / month · €135.50 in targets");
+  await screen.findByText("€19.95 / month · €135.50 one-time");
   expect(JSON.parse(String(writes()[0][1]?.body))).toMatchObject({
     name: "Visa",
     kind: "lump",

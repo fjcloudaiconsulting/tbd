@@ -25,12 +25,16 @@ The position at the end of period k is::
 
 A later shortfall lowers every earlier period, and so does a later day on which
 the money would run out. What is left is shared by ``fund_in_order``.
+
+For the Plans screen (TBD-907) it also says what the household would have with
+and without the plan, what it had in past months, how much a month is missing,
+which spending rose, and what looks wrong with the income it counted.
 """
 
 import datetime
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -40,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.category import Category, CategoryType
 from app.models.recurring import RecurringTransaction
 from app.models.scenario import PlanGoal, PlanGoalKind, Scenario, ScenarioStatus
-from app.models.transaction import Transaction, TransactionStatus
+from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Organization
 from app.services import currency_service, plan_projection_service, projection_kernel
 from app.services.billing_service import (
@@ -55,10 +59,13 @@ from app.services.transaction_filters import (
     balance_contribution_filter,
     effective_period_date_expr,
     non_reverted_transaction_filter,
+    org_currency_filter,
+    reportable_transaction_filter,
     signed_amount_expr,
 )
 
 PERIODS = 24
+PAST_MONTHS = 12
 # Recent months replace the average when they are worse by more than this share
 # of everyday spending; the stress check moves everyday money by the same share.
 MARGIN = Decimal("0.10")
@@ -151,6 +158,11 @@ class SchedulePeriod:
     everyday_income: Decimal
     purchase_account_growth: Decimal
     position: Decimal  # of the above, less the buffer
+    # What the household has (cash less card debt) without this plan, and with
+    # it: its monthly amounts, and each purchase on its date (on the day the
+    # money is there, when it has none).
+    without_plan: Decimal
+    with_plan: Decimal
     # What this period adds for the purchases, and what they did not need of it.
     available: Decimal
     leftover: Decimal
@@ -178,6 +190,22 @@ class SchedulePurchase:
     ready_by: datetime.date | None  # that period's end: the money is there by then
     missing: Decimal
     shares: list[Share]
+    balance_after: Decimal | None  # ``with_plan`` of the period it is paid in; None: in none, or already paid
+
+
+@dataclass(frozen=True)
+class PastBalance:
+    on: datetime.date
+    balance: Decimal
+
+
+@dataclass(frozen=True)
+class Rising:
+    """Everyday spending above its own average in the last 3 months, a month."""
+    category_id: int
+    name: str
+    usual: Decimal
+    recent: Decimal
 
 
 @dataclass(frozen=True)
@@ -186,12 +214,17 @@ class PurchaseSchedule:
     currency: str
     buffer: Decimal
     buffer_is_default: bool
-    answer: str | None  # "fits", "tight", "not_yet"; None: no priced purchase
+    answer: str | None  # "fits", "tight", "not_yet"; None: nothing to pay for
     reasons: list[Reason]
     everyday: EverydayMoney
     periods: list[SchedulePeriod]
     purchases: list[SchedulePurchase]
-    unpriced_goal_ids: list[int] = field(default_factory=list)
+    unpriced_goal_ids: list[int]
+    plan_monthly: Decimal  # this plan's monthly amounts, in the first whole period
+    extra_monthly: Decimal  # about what is missing a month for the plan to fit; 0 when it does
+    history: list[PastBalance]  # the ends of past periods, oldest first
+    rising: list[Rising]  # the largest rise first
+    checks: list[str]  # "no_income", "income_not_seen"
 
 
 def _q(value: Decimal) -> Decimal:
@@ -226,17 +259,78 @@ class _Commitment:
     until: datetime.date | None
     category: int | None  # its rows and series, for spending
     series: int | None  # its transfers, for saving
+    plan_id: int
+
+    def runs(self, window: Window) -> bool:
+        return self.until is None or window[0] <= self.until
 
 
 def _commitments(plans: Sequence[Scenario], goals: Sequence[PlanGoal]) -> list[_Commitment]:
-    out = [_Commitment(p.monthly_budget, None, p.category_id, None)
+    out = [_Commitment(p.monthly_budget, None, p.category_id, None, p.id)
            for p in plans if p.monthly_budget is not None]
     for g in goals:
         if g.enabled and g.monthly_amount and g.kind in _MONTHLY_KINDS:
             spends = g.kind == PlanGoalKind.MONTHLY_SPEND.value and g.category_id is not None
             out.append(_Commitment(g.monthly_amount, g.target_date, g.category_id if spends else None,
-                                   None if spends else g.funding_recurring_id))
+                                   None if spends else g.funding_recurring_id, g.scenario_id))
     return out
+
+
+async def _past_balances(
+    db: AsyncSession, org_id: int, first: datetime.date, account_ids: set[int], balance: Decimal,
+) -> list[PastBalance]:
+    """What the accounts held at the end of each of the last ``PAST_MONTHS``
+    periods, from today's ``balance`` back, no further than their rows go. The
+    last one, the day before ``first``, is always there. A correction of the
+    balance is left out: it is not money that came in on its day."""
+    ends = [first - relativedelta(months=i) - _ONE_DAY for i in range(PAST_MONTHS)]
+    eff = effective_period_date_expr()
+    rows = [(projection_kernel._as_date(day), Decimal(str(amount))) for day, amount in (await db.execute(
+        select(eff, func.sum(signed_amount_expr())).where(
+            Transaction.org_id == org_id, Transaction.account_id.in_(account_ids),
+            Transaction.status == TransactionStatus.SETTLED, eff > ends[-1],
+            Transaction.is_manual_adjustment.is_(False), balance_contribution_filter(),
+        ).group_by(eff))).all()]
+    oldest = min((day for day, _ in rows), default=first)
+    return [PastBalance(end, _q(balance - sum((a for day, a in rows if day > end), _ZERO)))
+            for i, end in reversed(list(enumerate(ends))) if i == 0 or end >= oldest]
+
+
+async def _income_checks(
+    db: AsyncSession, org_id: int, sources: Sequence[dict[tuple[int, str], GroupSources]],
+    everyday: EverydayMoney, short: bool, scope: dict | None, first_month: datetime.date,
+) -> list[str]:
+    """What looks wrong with the income the figures count on."""
+    def recurring(year: Sequence[dict[tuple[int, str], GroupSources]]) -> Decimal:
+        return sum((s.recurring for source in year for (_, kind), s in source.items() if kind == "income"), _ZERO)
+
+    expected = recurring(sources[1:13]) / 12
+    if expected == 0 and everyday.average_income == 0:
+        return ["no_income"]
+    if short or expected == 0:
+        return []
+    eff = effective_period_date_expr()
+    seen = await db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.org_id == org_id, Transaction.type == TransactionType.INCOME,
+        Transaction.status == TransactionStatus.SETTLED, reportable_transaction_filter(),
+        eff >= first_month - relativedelta(months=RECENT_MONTHS), eff < first_month,
+        org_currency_filter(org_id, scope)))
+    # Under half of it, so a month paid late or a small raise says nothing.
+    return ["income_not_seen"] if Decimal(str(seen)) / RECENT_MONTHS < expected / 2 else []
+
+
+def _rising(sources: dict[tuple[int, str], GroupSources], planned: set[int], everyday: EverydayMoney,
+            first_month: datetime.date, names: dict[int, str]) -> list[Rising]:
+    if everyday.recent_net is None:  # no longer history to compare with
+        return []
+    recent = _recent_months(first_month)
+    out = []
+    for (category, kind), s in sources.items():
+        if kind == "expense" and category not in planned and s.history > 0:
+            now = sum((s.months.get(m, _ZERO) for m in recent), _ZERO) / RECENT_MONTHS
+            if now > s.history * (1 + MARGIN):
+                out.append(Rising(category, names[category], _q(s.history), _q(now)))
+    return sorted(out, key=lambda r: (r.usual - r.recent, r.category_id))[:3]
 
 
 async def _series_payments(
@@ -277,6 +371,10 @@ class _Habits:
     income: Decimal
 
 
+def _recent_months(first_month: datetime.date) -> list[tuple[int, int]]:
+    return [((d := first_month - relativedelta(months=i)).year, d.month) for i in range(1, RECENT_MONTHS + 1)]
+
+
 def _income_history(s: GroupSources) -> Decimal:
     """Everyday income of an average month. Less recurring income too: an old
     salary next to the recurring new one matches no template (10% tolerance),
@@ -303,7 +401,7 @@ def _everyday(
     if months:
         year, month = min(months)
         count = (first_month.year - year) * 12 + first_month.month - month
-    recent = [((d := first_month - relativedelta(months=i)).year, d.month) for i in range(1, RECENT_MONTHS + 1)]
+    recent = _recent_months(first_month)
     short = count < RECENT_MONTHS or any(
         sum((s.months.get(m, _ZERO) for s in spending), _ZERO) <= 0 for m in recent)
 
@@ -387,8 +485,9 @@ async def purchase_schedule(
     scope = await currency_service.resolve_currency_scope(db, org_id=org_id)
 
     # ── Categories: the plans' own on their own keys, everything else everyday ──
-    categories = (await db.execute(select(Category.id, Category.parent_id, Category.type)
-                                   .where(Category.org_id == org_id))).all()
+    named = (await db.execute(select(Category.id, Category.parent_id, Category.type, Category.name)
+                              .where(Category.org_id == org_id))).all()
+    categories = [row[:3] for row in named]
     enabled = [g for g in (*goals, *other_goals) if g.enabled]
     goal_categories = {g.category_id for g in enabled if g.category_id is not None}
     # Another plan covers its category's spending only if it plans any there.
@@ -413,7 +512,8 @@ async def purchase_schedule(
         # ``today`` only ends the history: the period's start, so it holds still all period.
         db, org_id, start, end, group_key=key_of.__getitem__, currency_scope=scope, today=first,
     ) for start, end in periods]
-    everyday, short, worse = _everyday(sources[0], planned, first.replace(day=1))
+    first_month = first.replace(day=1)
+    everyday, short, worse = _everyday(sources[0], planned, first_month)
     habits = [_habits(s, planned, worse) for s in sources]
 
     # ── Commitments: per period, what the books do not hold yet ──
@@ -426,7 +526,7 @@ async def purchase_schedule(
         booked = {c: s.recurring + s.own_rows for (c, kind), s in source.items() if kind == "expense"}
         total = _ZERO
         for c in commitments:
-            if c.until is not None and window[0] > c.until:
+            if not c.runs(window):
                 continue
             if c.category is not None:
                 has = min(c.monthly, booked.get(c.category, _ZERO))
@@ -471,14 +571,9 @@ async def purchase_schedule(
                                        .where(RecurringTransaction.id.in_(series_ids)))).all()) if series_ids else {}
     leaving = [p for rid, ps in payments.items() if source_of.get(rid) in paying for p in ps]
 
+    history = await _past_balances(db, org_id, first, paying, sum((a.balance for a in (*pool, *cards)), _ZERO))
     if default := buffer is None:
-        eff = effective_period_date_expr()
-        since = await db.scalar(select(func.coalesce(func.sum(signed_amount_expr()), 0)).where(
-            Transaction.org_id == org_id, Transaction.account_id.in_(paying),
-            Transaction.status == TransactionStatus.SETTLED, eff >= first,
-            # A correction of the balance is not new money.
-            Transaction.is_manual_adjustment.is_(False), balance_contribution_filter()))
-        buffer = _q(sum((a.balance for a in (*pool, *cards)), _ZERO) - Decimal(str(since)))
+        buffer = history[-1].balance
 
     def caps(share: Decimal) -> tuple[_Caps, list[Decimal]]:
         """What the purchases can count on, with everyday money worse by ``share``."""
@@ -524,7 +619,7 @@ async def purchase_schedule(
         return _Caps(min(today_low, out[0]), out, by), positions
 
     normal, positions = caps(_ZERO)
-    strained, _ = caps(MARGIN)
+    strained, strained_positions = caps(MARGIN)
 
     # ── What each purchase still needs ──
     done = await plan_projection_service._paid_series(
@@ -561,7 +656,8 @@ async def purchase_schedule(
         return column is not None and (column == 0 or due is None or column - 1 < due)
 
     reasons: list[Reason] = []
-    shown = []
+    shown: list[SchedulePurchase] = []
+    paid_in: list[int | None] = []
     for (g, has_paid, saved, _), need, item, strain in zip(figures, needed, funding.items, strain_test.items):
         due, column = deadline(g), item.complete_in
         ready = None if column is None else max(column - 1, 0)
@@ -588,22 +684,56 @@ async def purchase_schedule(
             saved=_q(saved), needed=need, status=status,
             ready_period_start=None if ready is None else periods[ready][0],
             ready_by=None if ready is None else ends[ready], missing=item.missing,
-            shares=[Share(start, a) for (start, _), a in zip(periods, monthly) if a > 0]))
+            shares=[Share(start, a) for (start, _), a in zip(periods, monthly) if a > 0], balance_after=None))
+        # When it leaves the accounts: on its date, or without one when the money is there.
+        paid_in.append(None if need == 0 and status == "paid" else ready if due is None else due)
 
     unpriced = [g.id for g in lumps if not g.target_amount]
+    mine = [c for c in commitments if c.plan_id == plan.id]
+    own_in = [sum((c.monthly for c in mine if c.runs(window)), _ZERO) for window in periods]
     answer = None
-    if shown:
+    if shown or any(own_in):
         statuses = {p.status for p in shown}
         answer = next((s for s in ("not_yet", "tight") if s in statuses), "fits")
+        if not shown and min(positions) < 0:
+            answer = "not_yet"
+        elif not shown and min(strained_positions) < 0:
+            answer = "tight"
+            reasons.append(Reason("small_margin"))
         doubts = [Reason("no_price", gid) for gid in unpriced]
         if statuses != {"paid"}:
             if short:
                 doubts.append(Reason("short_history"))
-            if (low := min(positions)) < 0:
-                doubts.append(Reason("below_buffer", None, _q(-low), ends[positions.index(low)]))
+            if (low := _q(min(positions))) < 0:
+                doubts.append(Reason("below_buffer", None, _q(-low), ends[positions.index(min(positions))]))
         reasons += doubts
         if doubts and answer == "fits":
             answer = "tight"
+
+    # About what is missing a month: enough to have each purchase's money, and
+    # that of the ones before it, when its period starts, and to stay there.
+    extra, wanted = _ZERO, _ZERO
+    if answer == "not_yet":
+        targets = [(0, _ZERO)]
+        for g, need in zip(purchases, needed):
+            wanted += need
+            due = deadline(g)
+            if need and due != PERIODS:
+                targets.append((PERIODS - 1 if due is None else max(due - 1, 0), wanted))
+        extra = max(_ZERO, *((amount - positions[m]) / (m + 1)
+                             for since, amount in targets for m in range(since, PERIODS)))
+
+    # What the household has at each period's end. The plan's money may be in
+    # the books already (Start's series): add all of it back, then take it off.
+    without, with_plan = [], []
+    own_so_far = _ZERO
+    for k, position in enumerate(positions):
+        own_so_far += own_in[k]
+        without.append(_q(position + buffer + own_so_far))
+        gone = sum((n for n, at_k in zip(needed, paid_in) if at_k is not None and at_k <= k), _ZERO)
+        with_plan.append(_q(position + buffer - gone))
+    shown = [replace(p, balance_after=None if k is None or k == PERIODS else with_plan[k])
+             for p, k in zip(shown, paid_in)]
 
     spending = income = commits = _ZERO
     rows = []
@@ -614,9 +744,12 @@ async def purchase_schedule(
         rows.append(SchedulePeriod(
             start=start, end=end, cash=_q(cash[i]), card_debt=_q(debt[i]), commitments=_q(commits),
             everyday_spending=_q(spending), everyday_income=_q(income), purchase_account_growth=_q(growth[i]),
-            position=_q(positions[k]), available=amounts[k + 1] + (amounts[0] if k == 0 else _ZERO),
+            position=_q(positions[k]), without_plan=without[k], with_plan=with_plan[k], available=amounts[k + 1] + (amounts[0] if k == 0 else _ZERO),
             leftover=funding.leftover[k + 1] + (funding.leftover[0] if k == 0 else _ZERO),
             held_back_by=None if normal.held_by[k] == end else normal.held_by[k]))
     return PurchaseSchedule(
         plan_id=plan.id, currency=projection.currency, buffer=buffer, buffer_is_default=default, answer=answer,
-        reasons=reasons, everyday=everyday, periods=rows, purchases=shown, unpriced_goal_ids=unpriced)
+        reasons=reasons, everyday=everyday, periods=rows, purchases=shown, unpriced_goal_ids=unpriced,
+        plan_monthly=_q(own_in[1]), extra_monthly=_q(extra), history=history,
+        rising=_rising(sources[0], planned, everyday, first_month, {cid: name for cid, _, _, name in named}),
+        checks=await _income_checks(db, org_id, sources, everyday, short, scope, first_month))

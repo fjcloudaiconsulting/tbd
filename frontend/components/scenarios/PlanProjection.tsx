@@ -17,19 +17,18 @@ import { CHART_SERIES, chartColor } from "@/lib/chart-colors";
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import type { PlanGoal, PlanProjectionResponse } from "@/lib/plans";
-import { card, cardTitle, filterChip, filterChipOff, filterChipOn } from "@/lib/styles";
+import { card, cardTitle } from "@/lib/styles";
 
 type Lifetime = NonNullable<PlanProjectionResponse["lifetime"]>;
 
 const WITH = { label: "With plans", color: CHART_SERIES[5] };
-const ACTUAL = { label: "Actual", color: chartColor.axisTick };
 const TODAYS_MONEY = { label: "In today's money", color: CHART_SERIES[2] };
 
-const TICK = { fill: chartColor.axisTick, fontSize: 12 };
-const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+export const TICK = { fill: chartColor.axisTick, fontSize: 12 };
+export const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 // Deliberately UTC (TBD-314): paired with `time`, the chart's time scale is
 // UTC epoch ms, so the ISO label must be read back in UTC too.
-const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The months a year's consequence is stated over: the next 12 full ones.
  *  Month 0 holds only the rest of the current month. */
@@ -39,8 +38,7 @@ export function yearAhead(months: PlanProjectionResponse["months"]) {
   return { total, short: year.filter((m) => Number(m.under_over) < 0), count: year.length };
 }
 
-/** One sentence on what the projection counts, shared by the plan panel and
- *  the compare page so the wording cannot drift. */
+/** What the compare page's projection counts. */
 export function ProjectionScopeNote({
   testId = "plan-projection-scope",
 }: {
@@ -53,184 +51,29 @@ export function ProjectionScopeNote({
       <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
         Recurring
       </Link>{" "}
-      first, or they are missing here.
+      first, or they are missing here. It does not count everyday spending, such as groceries.
     </p>
   );
 }
 
-export function PlanProjection({
-  projection,
-  goals,
-  withPlans,
-  onWithPlansChange,
-}: {
+/** The money over a lifetime, for a plan with a retirement goal or a birth year. */
+export function PlanLongView({ projection, goals }: {
   projection: PlanProjectionResponse;
   goals: PlanGoal[];
-  withPlans: boolean;
-  onWithPlansChange: (v: boolean) => void;
 }) {
   useBalancesHidden(); // repaint on Hide balances (TBD-527)
-  const money = (value: number | string) => formatMoney(value, projection.currency);
-
+  if (!projection.lifetime) return null;
   return (
-    <section aria-label="Projection" className="space-y-4">
-      <div role="group" aria-label="Show the projection" className="flex gap-2">
-        {[false, true].map((on) => (
-          <button
-            key={String(on)}
-            type="button"
-            aria-pressed={withPlans === on}
-            onClick={() => onWithPlansChange(on)}
-            className={`${filterChip} ${withPlans === on ? filterChipOn : filterChipOff}`}
-          >
-            {on ? WITH.label : ACTUAL.label}
-          </button>
-        ))}
-      </div>
-      <ProjectionScopeNote />
-      <Balance projection={projection} withPlans={withPlans} money={money} />
-      {withPlans && <Reconciliation projection={projection} goals={goals} money={money} />}
-      {withPlans && projection.lifetime && (
-        <LongView
-          lifetime={projection.lifetime}
-          hasGoalAccounts={Object.keys(projection.goal_accounts).length > 0}
-          goals={goals}
-          money={money}
-        />
-      )}
-    </section>
+    <LongView
+      lifetime={projection.lifetime}
+      hasGoalAccounts={Object.keys(projection.goal_accounts).length > 0}
+      goals={goals}
+      money={(value) => formatMoney(value, projection.currency)}
+    />
   );
 }
 
 type Money = (value: number | string) => string;
-
-function Balance({ projection, withPlans, money }: {
-  projection: PlanProjectionResponse;
-  withPlans: boolean;
-  money: Money;
-}) {
-  const shown = withPlans ? projection.with_plans : projection.actual;
-  const last = shown.at(-1);
-  if (!last) return <p className="text-sm text-text-muted">Nothing to project yet.</p>;
-
-  // The two series share their dates, but do not rely on it.
-  const actual = new Map(projection.actual);
-  const rows = shown.map(([day, balance]) => ({
-    t: time(day),
-    main: Number(balance),
-    actual: withPlans && actual.has(day) ? Number(actual.get(day)) : undefined,
-  }));
-  const below = shown.find(([, balance]) => Number(balance) < 0);
-  const end = projection.actual.at(-1);
-  const change = withPlans && end ? Number(last[1]) - Number(end[1]) : 0;
-  const summary =
-    `${withPlans ? "With your plans" : "Without changes"}, you would have ` +
-    `${money(last[1])} in ${formatMonthYear(last[0])}` +
-    (change ? `, ${money(Math.abs(change))} ${change < 0 ? "less" : "more"} than today's path.` : ".");
-
-  return (
-    <div className={`${card} space-y-3 p-4`}>
-      <h3 className={cardTitle}>The next two years</h3>
-      <p className="text-sm text-text-primary">{summary}</p>
-      {below && (
-        <p className="text-sm text-danger">
-          The balance drops below zero in {formatMonthYear(below[0])}.
-        </p>
-      )}
-      <Chart label={summary}>
-        <LineChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke="var(--color-border)" vertical={false} />
-          <XAxis
-            dataKey="t"
-            type="number"
-            scale="time"
-            domain={["dataMin", "dataMax"]}
-            tick={TICK}
-            tickFormatter={(t: number) => formatMonthYear(isoOf(t))}
-            minTickGap={32}
-          />
-          <YAxis tick={TICK} tickFormatter={money} width={104} />
-          <ReferenceLine y={0} stroke="var(--color-border-strong)" />
-          <Tooltip
-            content={({ active, payload, label }) => (
-              <SeriesTooltip
-                active={active}
-                payload={payload as never}
-                label={typeof label === "number" ? new Date(label).toLocaleDateString(undefined, {
-                  day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
-                }) : undefined}
-                resolve={(e) => (e.dataKey === "main" && withPlans ? WITH : ACTUAL)}
-                format={money}
-              />
-            )}
-          />
-          {withPlans && (
-            <Line
-              dataKey="actual"
-              name={ACTUAL.label}
-              type="stepAfter"
-              stroke={ACTUAL.color}
-              strokeDasharray="4 4"
-              dot={false}
-              animationDuration={220}
-            />
-          )}
-          <Line
-            dataKey="main"
-            name={withPlans ? WITH.label : ACTUAL.label}
-            type="stepAfter"
-            stroke={withPlans ? WITH.color : ACTUAL.color}
-            strokeWidth={2}
-            dot={false}
-            animationDuration={220}
-          />
-        </LineChart>
-      </Chart>
-      {withPlans && <Key items={[{ ...WITH }, { ...ACTUAL, dashed: true }]} />}
-    </div>
-  );
-}
-
-function Reconciliation({ projection, goals, money }: {
-  projection: PlanProjectionResponse;
-  goals: PlanGoal[];
-  money: Money;
-}) {
-  const { total, short, count } = yearAhead(projection.months);
-  if (count === 0) return null;
-  const cents = Math.round(total * 100);
-  const monthly = money(Math.abs(total) / count);
-  const yearly = money(Math.abs(total));
-  const over = cents < 0;
-  const title = over ? "Your plans need more than you have free"
-    : cents > 0 ? "You have money without a plan"
-      : short.length > 0 ? "Your plans fit over the year, but not every month" : "Every month is fully planned";
-  const text = over
-    ? `They go over by about ${monthly} a month, ${yearly} over the next year. Lower a goal, move its date, or switch one off.`
-    : cents > 0
-      ? `About ${monthly} a month is left over, ${yearly} over the next year. You could put it towards a goal.`
-      : "Your plans use exactly what is free over the next year.";
-  const oneOff = goals.some((g) => g.enabled && g.kind === "lump");
-
-  return (
-    <div
-      role="status"
-      className={`space-y-1 rounded-md px-4 py-3 text-sm ${
-        over ? "bg-warning-dim text-warning" : "bg-info-dim text-text-primary"
-      }`}
-    >
-      <p className="font-medium">{title}</p>
-      <p>{text}</p>
-      {!over && short.length > 0 && (
-        <p>
-          {short.length === 1 ? "One month still falls" : `${short.length} months still fall`}{" "}
-          short, starting in {formatMonthYear(short[0].month)}.
-        </p>
-      )}
-      {oneOff && <p>One-time expenses are not counted here. The chart above includes them.</p>}
-    </div>
-  );
-}
 
 function LongView({ lifetime, hasGoalAccounts, goals, money }: {
   lifetime: Lifetime;
@@ -348,13 +191,13 @@ function LongView({ lifetime, hasGoalAccounts, goals, money }: {
       )}
       <p className="text-xs text-text-muted">
         A projection, not advice. It carries your recurring income and expenses forward, with the
-        return and inflation set in the plan.
+        return and inflation set in the plan. It does not count everyday spending.
       </p>
     </div>
   );
 }
 
-function Chart({ label, children }: { label: string; children: React.ReactElement }) {
+export function Chart({ label, children }: { label: string; children: React.ReactElement }) {
   return (
     <div role="img" aria-label={label} className="h-64 w-full min-w-0">
       {/* A first size, so recharts does not warn about -1 before it measures. */}
@@ -366,7 +209,7 @@ function Chart({ label, children }: { label: string; children: React.ReactElemen
 }
 
 /** Which line is which, by dash as well as colour. */
-function Key({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {
+export function Key({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {
   return (
     <ul className="flex flex-wrap gap-4 text-xs text-text-secondary">
       {items.map((s) => (

@@ -77,6 +77,26 @@ async def test_only_active_plans_hold_money_back(factory, w):  # noqa: F811
     assert [p["commitments"] for p in held["periods"][:3]] == ["70.00", "140.00", "210.00"]
 
 
+async def test_goals_and_drafts_can_be_tried_without_saving(factory, w):  # noqa: F811
+    with _client(factory, "alice") as alice:
+        pid = _draft(alice, w, name="Mine")
+        draft = _draft(alice, w, name="Other", goals=[], monthly_budget="70.00")
+        goals = {g["name"]: g["id"] for g in alice.get(f"/api/v1/scenarios/{pid}/goals").json()}
+        before = await _rows(factory, w["org"])
+
+        def monthly(query):
+            return alice.get(_url(pid, query)).json()["periods"][1]["commitments"]
+        plain = float(monthly(""))
+        assert float(monthly(f"?with_plan={draft}")) == plain + 140
+        assert float(monthly(f"?on={goals['Later']}")) == plain + 20
+        assert alice.get(_url(pid, f"?off={goals['Flights']}")).json()["purchases"] == []
+        assert await _rows(factory, w["org"]) == before
+        assert alice.post(f"/api/v1/scenarios/{draft}/start").status_code == 200
+        assert alice.post(f"/api/v1/scenarios/{draft}/finish").status_code == 200
+        assert alice.get(_url(pid, f"?with_plan={draft}")).status_code == 409
+        assert alice.get(_url(pid, "?with_plan=999999")).status_code == 404
+
+
 @pytest.mark.parametrize("buffer", [None, "300.00"])
 async def test_the_agent_gives_the_route_s_answer(factory, w, buffer):  # noqa: F811
     with _client(factory, "alice") as alice:

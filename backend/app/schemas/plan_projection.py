@@ -104,6 +104,8 @@ class SchedulePeriodResponse(_FromService):
     everyday_income: Decimal
     purchase_account_growth: Decimal
     position: Decimal
+    without_plan: Decimal
+    with_plan: Decimal
     available: Decimal
     leftover: Decimal
     held_back_by: Optional[date]
@@ -127,6 +129,19 @@ class SchedulePurchaseResponse(_FromService):
     ready_by: Optional[date]
     missing: Decimal
     shares: list[ShareResponse]
+    balance_after: Optional[Decimal]
+
+
+class PastBalanceResponse(_FromService):
+    on: date
+    balance: Decimal
+
+
+class RisingResponse(_FromService):
+    category_id: int
+    name: str
+    usual: Decimal
+    recent: Decimal
 
 
 class PurchaseScheduleResponse(_FromService):
@@ -134,9 +149,14 @@ class PurchaseScheduleResponse(_FromService):
     currency: str
     buffer: Decimal
     buffer_is_default: bool
-    answer: Optional[Verdict]  # None: no priced purchase
+    answer: Optional[Verdict]  # None: nothing to pay for
     reasons: list[ReasonResponse]
     everyday: EverydayMoneyResponse
     periods: list[SchedulePeriodResponse]
     purchases: list[SchedulePurchaseResponse]
     unpriced_goal_ids: list[int]
+    plan_monthly: Decimal
+    extra_monthly: Decimal
+    history: list[PastBalanceResponse]
+    rising: list[RisingResponse]
+    checks: list[Literal["no_income", "income_not_seen"]]
