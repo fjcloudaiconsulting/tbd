@@ -581,11 +581,19 @@ async def test_a_salary_that_just_became_recurring_is_not_taken_off_again(
     _adds_up(s)
 
 
-async def test_a_recurring_salary_that_starts_later_counts_from_then_on(db, a_year_of_history):
-    home = await _salary_stopped(db)
-    await home.series("8000", DAY(2027, 3, 1))
+@pytest.mark.parametrize("due", [NEW_YEAR, DAY(2027, 3, 1)])
+async def test_a_bill_that_just_became_recurring_is_not_added_again(db, a_year_of_history, due):
+    """700 in May and in the last three months: 300 a month above its average,
+    until the recurring item takes over. By hand or not, it is 700 a month."""
+    home = await _salary_stopped(db, bills="1000", paid_until=0)
+    rent = await home.category("Rent")
+    for month in (5, 9, 10, 11):
+        await home.row(DAY(2026, month, 1), "700", rent)
+    await home.series("3000", NEW_YEAR)
+    await home.series("700", due, kind="expense", category=rent)
     s = await home.schedule(await home.plan(_buy("100")), today=NEW_YEAR_S_EVE)
-    assert [p.without_plan for p in s.periods[:5]] == [D(-8000), D(-17000), D(-26000), D(-27000), D(-28000)]
+    assert s.periods[0].without_plan == 1000 - 1700
+    assert _each_month(s) == {D(3000) - 1700}
 
 
 @pytest.mark.parametrize("december", ["0", "2000", "8000"])
