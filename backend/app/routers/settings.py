@@ -14,7 +14,7 @@ from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models.billing import BillingPeriod
 from app.models.settings import OrgSetting
-from app.models.transaction import Transaction, TransactionStatus
+from app.models.transaction import Transaction
 from app.models.user import Organization, Role, User
 from app.rate_limit import get_client_ip
 from app.schemas.billing_roster import (
@@ -57,8 +57,10 @@ from app.services.settings_service import (
     FORECAST_INPUT_GRANULARITY_KEY,
 )
 from app.services.transaction_filters import (
+    card_purchase_filter,
     org_currency_filter,
     reportable_transaction_filter,
+    settled_in_window_filter,
     signed_amount_expr,
 )
 from app import logs, tracing
@@ -694,46 +696,23 @@ async def _roster_transaction_count(
     start: datetime.date,
     counting_through: datetime.date | None,
 ) -> int:
-    """D7's UNFILTERED count, as a two-branch ``UNION ALL``.
-
-    ⚠ **Two columns, two filters, two DIFFERENT predicate shapes**, and this
-    is the un-filtered one. Since TBD-221 `list_transactions` CAN apply
-    `reportable_transaction_filter` — but only when a caller opts in with
-    `reportable=true`, and the roster click-through URL this count must match
-    does not send it. So the invariant still holds, for a narrower reason:
-    it is not that the endpoint cannot filter, it is that this link does not
-    ask it to. ⚠ Adding `reportable` to the roster link would therefore make
-    a filtered count the right one, and this count wrong.
-
-    With no status predicate, `ix_transactions_org_settled_date` is
-    unreachable (its `status` column sits in the MIDDLE of the two useful
-    ones) and a top-level `OR` across two columns degrades to an `org_id`
-    prefix scan. The two branches are each sargable: one on
-    `(org_id, ..., settled_date)`, the other on `ix_transactions_org_date`.
-    Because `_apply_transaction_filters` runs `date_from`/`date_to` through
-    `effective_period_date_expr()` — `coalesce(settled_date, date)` — this
-    union is not an approximation of the click-through set, it **is** that
-    set, decomposed into its two sargable halves.
-
-    ⚠ **A null `counting_through` makes BOTH branches one-sided**, never one
-    and not the other. That is the roster tail, where `effective_end` and
-    `counting_through` are both null; the one-sided form keeps the index
-    range intact and simply drops the trailing bound.
-    """
+    """Match the unfiltered transaction list while keeping both date ranges indexable."""
+    use_date = or_(Transaction.settled_date.is_(None), card_purchase_filter(org_id))
     settled_branch = select(Transaction.id).where(
         Transaction.org_id == org_id,
+        ~use_date,
         Transaction.settled_date >= start,
     )
-    pending_branch = select(Transaction.id).where(
+    purchase_branch = select(Transaction.id).where(
         Transaction.org_id == org_id,
-        Transaction.settled_date.is_(None),
+        use_date,
         Transaction.date >= start,
     )
     if counting_through is not None:
         settled_branch = settled_branch.where(Transaction.settled_date <= counting_through)
-        pending_branch = pending_branch.where(Transaction.date <= counting_through)
+        purchase_branch = purchase_branch.where(Transaction.date <= counting_through)
 
-    combined = union_all(settled_branch, pending_branch).subquery()
+    combined = union_all(settled_branch, purchase_branch).subquery()
     return (
         await db.execute(select(func.count()).select_from(combined))
     ).scalar_one()
@@ -753,24 +732,13 @@ async def _roster_settled_net(
     wire as `"-55.00"` per `RosterPeriod.settled_net`'s Decimal-string
     convention. Nothing anywhere in this path scales by 100.
 
-    The filtered column, and the opposite index story from the count above:
-    pinning `status = SETTLED` makes this a clean three-column range on
-    `ix_transactions_org_settled_date` = `(org_id, status, settled_date)`.
-    **No `OR`, no `coalesce`** — the `settled_date IS NULL` disjunct is dead
-    code under a `SETTLED` predicate (migration
-    `036_settled_implies_settled_date` carries a real CHECK,
-    `status <> 'settled' OR settled_date IS NOT NULL`, mirrored at flush
-    time), and adding it would remove the range from the trailing key part
-    and collapse the plan to `(org_id, status)`.
-
-    One-sided when `counting_through` is null, exactly as the count above.
+    Use the same two date ranges as the count, restricted to settled rows.
     """
     signed = signed_amount_expr()
     stmt = select(func.coalesce(func.sum(signed), 0)).where(
         Transaction.org_id == org_id,
         reportable_transaction_filter(),
-        Transaction.status == TransactionStatus.SETTLED,
-        Transaction.settled_date >= start,
+        settled_in_window_filter(org_id, start, counting_through),
         # TBD-325 PR 2. ⚠ This lives in a ROUTER, which is why the original
         # sweep -- scoped to ``app/services/`` -- did not see it. It is the
         # only org-wide ``Transaction.amount`` aggregate in ``app/`` that is
@@ -786,8 +754,6 @@ async def _roster_settled_net(
         # roster ROW; resolving inside would be one extra query per period.
         org_currency_filter(org_id, currency_scope),
     )
-    if counting_through is not None:
-        stmt = stmt.where(Transaction.settled_date <= counting_through)
     return Decimal(str((await db.execute(stmt)).scalar_one()))
 
 

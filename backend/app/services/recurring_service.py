@@ -27,9 +27,9 @@ from app.services.recurring_filters import (
 )
 from app.services.transaction_filters import (
     REVERTED_RECONCILIATION_STATES,
-    effective_period_date_expr,
     is_reciprocal_pair,
     non_reverted_transaction_filter,
+    settlement_date_expr,
 )
 from app.services.transaction_service import (
     _link_pair,
@@ -1297,7 +1297,7 @@ async def due_auto_settle_units(
             Transaction.org_id == org_id,
             Transaction.status == TransactionStatus.PENDING,
             Transaction.recurring_id.is_not(None),
-            effective_period_date_expr() <= today,
+            settlement_date_expr() <= today,
             RecurringTransaction.auto_settle == True,  # noqa: E712
             # TBD-272: a skipped occurrence is PENDING forever and was never
             # paid. Settling it would put a cancelled charge into the balance.

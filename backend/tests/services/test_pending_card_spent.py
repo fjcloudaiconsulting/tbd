@@ -218,15 +218,15 @@ async def test_a_purchase_dated_next_month_is_not_spent_this_month(db, january):
     await _add(db, w, "credit_card", "3", DEC_END)
     await _add(db, w, "credit_card", "70", JAN)
     await _add(db, w, "credit_card", "7", date(2027, 1, 10))
-    # Its own date is the day it is expected to settle, as in the forecast.
+    # Expected settlement in January does not move December spending.
     await _add(db, w, "credit_card", "500", date(2026, 12, 20), settled=date(2027, 1, 5))
 
     spent = await _spent(db, w)
-    assert spent == _all(spent, "3")
+    assert spent == _all(spent, "503")
     if january:
         after = await _spent(db, w, JAN)
-        assert after == _all(after, "577")
-        assert Decimal((await _forecast(db, w, JAN))["forecast_expense"]) == Decimal("577")
+        assert after == _all(after, "77")
+        assert Decimal((await _forecast(db, w, JAN))["forecast_expense"]) == Decimal("77")
 
 
 async def test_a_settled_row_keeps_its_window_at_the_roster_tail(db):
@@ -303,3 +303,64 @@ async def test_another_orgs_card_is_not_a_card_here(db):
     await _add(db, w, theirs["credit_card"], "100", date(2026, 12, 10))
     spent = await _spent(db, w)
     assert spent == _all(spent, "0")
+
+
+@pytest.mark.parametrize("status", [PENDING, SETTLED])
+async def test_card_purchase_period_and_statement_use_different_dates(db, status):
+    from app.routers.settings import _roster_settled_net, _roster_transaction_count
+    from app.services.cc_statement_service import load_cc_ledgers
+    from app.services.projection_kernel import baseline
+
+    w = await _world(db)
+    card = w["accounts"]["credit_card"]
+    await _add(db, w, card, "100", DEC_END, status=status, settled=JAN)
+    await _add(db, w, "checking", "7", DEC_END, status=SETTLED, settled=JAN)
+    cc = await db.get(Account, card)
+    cc.close_day, cc.payment_day, cc.payment_day_relative_month = 31, 5, 1
+    cc.payment_source_account_id = w["accounts"]["checking"]
+    if status == SETTLED:
+        cc.balance = Decimal("-100")
+    await db.commit()
+    dec, jan = await _spent(db, w), await _spent(db, w, JAN)
+    # Goal progress also includes the settled checking expense since Start.
+    assert dec.pop("goal") == Decimal("107")
+    assert dec == _all(dec, "100")
+    assert jan == _all(jan, "7")
+    rows, count = await transaction_service.list_transactions(
+        db, w["org"], spent=True, date_from=DEC, date_to=DEC_END)
+    assert count == await _roster_transaction_count(db, w["org"], DEC, DEC_END) == 1
+    assert rows[0].account_id == card
+    assert await _roster_settled_net(db, w["org"], DEC, DEC_END) == (-100 if status == SETTLED else 0)
+    assert await _roster_settled_net(db, w["org"], JAN, JAN_END) == -7
+    projection = await baseline(db, w["org"], today=TODAY, horizon_end=date(2027, 2, 5))
+    account = next(a for a in projection.accounts if a.account.id == card)
+    assert dict(account.points)[DEC_END] == -100
+    # Posting after the December close puts the payment in February.
+    assert account.cc_payments == [(date(2027, 2, 5), 100)]
+    assert not (await load_cc_ledgers(db, w["org"], [card], up_to=DEC_END)).get(card)
+    assert (await load_cc_ledgers(db, w["org"], [card], up_to=JAN))[card] == [(JAN, -100)]
+
+
+async def test_report_filters_and_groups_card_purchases_by_purchase_date(db):
+    from app.reports.sources.networth import NetWorthSource
+    from app.schemas.reports_query import (
+        Aggregation, Dataset, Dimension, Filter, FilterField, FilterOp, Measure, MeasureField, ReportsQuery,
+    )
+    from app.services.reports_query_service import execute_query
+
+    w = await _world(db)
+    await _add(db, w, "credit_card", "100", DEC_END, status=SETTLED, settled=JAN)
+    await _add(db, w, "credit_card", "5", DEC_END, status=SETTLED, type_=INCOME, settled=JAN)
+    await _add(db, w, "checking", "7", DEC_END, status=SETTLED, settled=JAN)
+    query = ReportsQuery(
+        dataset=Dataset.TRANSACTIONS,
+        measure=Measure(agg=Aggregation.SUM, field=MeasureField.AMOUNT),
+        dimensions=[Dimension.ACCOUNT_TYPE, Dimension.MONTH],
+        filters=[Filter(field=FilterField.DATE, op=FilterOp.BETWEEN, value=[DEC, DEC_END])],
+        limit=10,
+    )
+    rows, _ = await execute_query(db, query, org_id=w["org"])
+    assert [(r["month"], r["value"]) for r in rows] == [("2026-12", 100)]
+    net = query.model_copy(update={"dataset": Dataset.NETWORTH, "dimensions": [Dimension.MONTH]})
+    rows, _ = await NetWorthSource().build_rows(db, w["org"], net)
+    assert rows == [{"month": "2026-12", "value": -100}]

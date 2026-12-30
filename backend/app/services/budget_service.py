@@ -47,8 +47,8 @@ async def _compute_spent(
     currency_scope: dict | None = None,
 ) -> Decimal:
     """Sum what is spent in a master category and all its subcategories: settled
-    expenses and pending card purchases (TBD-860), each in the period it settles
-    or is expected to (``spent_in_window_filter``).
+    card purchases (including pending) by purchase day, other settled expenses
+    by settlement day.
 
     ``period_end`` is the **spend window end**, not the period row's stored
     ``end_date``. Every caller resolves it through

@@ -193,11 +193,8 @@ async def _compute_actuals_batch(
 
     # Single query: sum by (category_id, type) for all relevant categories.
     # Match budget_service rules so plan actuals and budget spent agree:
-    #   - settled_date for period assignment (transactions count when they
-    #     settle, not when purchased — a card swipe on Apr 28 that settles
-    #     May 2 belongs to May, same as the budget treats it).
-    #   - a pending card purchase counts too, by its own date (TBD-860). Only
-    #     purchases: a pending refund is no income yet.
+    #   - card purchases count on purchase day, even while pending.
+    #   - other rows count on settlement, including card refunds.
     #   - linked_transaction_id IS NULL excludes transfer halves so a
     #     budgeted category isn't inflated by an account-to-account move.
     q = select(
@@ -748,9 +745,7 @@ async def compute_group_sources(
                 continue
             r_totals[key] = r_totals.get(key, Decimal("0")) + r.amount
 
-    # Cash-basis: select + filter by the effective settled date so a row
-    # dated in month X but settled in month Y buckets (and windows) by Y,
-    # consistent with the list/reports/forecast.
+    # Use the same spending period as the list, reports and forecast.
     eff_date = effective_period_date_expr()
 
     # ── R, second half, and B': the period's rows, split on recurring_id ──
@@ -839,8 +834,7 @@ async def compute_group_sources(
     hist_result = await db.execute(hist_q)
 
     # Group by the granularity key (master in master mode, sub in sub mode).
-    # Each row keeps BOTH months: its effective month buckets H' (cash basis,
-    # unchanged), its due month (``date``) is where the template match looks.
+    # The effective month buckets history. The due month matches templates.
     # Structure: {(group_id, type): [(cat, account, amount, eff_month, due_month)]}
     hist_rows: dict[tuple[int, str], list[tuple]] = {}
     for cat_id, account_id, tx_type_raw, eff_dt, amount, due in hist_result.all():

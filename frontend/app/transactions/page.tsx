@@ -437,10 +437,6 @@ function TransactionsPageContent() {
   const [editType, setEditType] = useState<"income" | "expense">("expense");
   const [editStatus, setEditStatus] = useState<"settled" | "pending">("settled");
   const [editDate, setEditDate] = useState("");
-  // Expected settlement date for pending rows. Empty string means "not set"
-  // and the field is only shown when editStatus === "pending". For settled
-  // rows the backend stamps settled_date itself; surfacing it here would
-  // confuse the spreadsheet/forecast model.
   const [editSettledDate, setEditSettledDate] = useState("");
   const [editAccountId, setEditAccountId] = useState<number | "">("");
   const [editCategoryId, setEditCategoryId] = useState<number | "">("");
@@ -591,6 +587,8 @@ function TransactionsPageContent() {
   // the form does not show.
   const [editSeriesScope, setEditSeriesScope] = useState<SeriesScope | null>(null);
   const editingTx = transactions.find((t) => t.id === editingId) ?? null;
+  const showSettlement = editStatus === "pending" || editingTx?.linked_transaction_id === null;
+  const settlementLabel = editStatus === "pending" ? "Expected settlement date" : "Settlement date";
   const editAsksSeriesScope =
     editingTx !== null &&
     editPartner === null &&
@@ -1023,11 +1021,7 @@ function TransactionsPageContent() {
     setEditType(tx.type);
     setEditStatus(tx.status);
     setEditDate(tx.date);
-    // Pre-fill from server settled_date if present (pending rows can carry
-    // an "expected settlement date"); otherwise blank so the user can opt
-    // in. SETTLED rows hide the field entirely so the existing value is
-    // preserved server-side without the form touching it.
-    setEditSettledDate(tx.status === "pending" && tx.settled_date ? tx.settled_date : "");
+    setEditSettledDate(tx.settled_date ?? "");
     setEditAccountId(tx.account_id);
     setEditCategoryId(tx.category_id);
     // Seed the chip input with the row's current tags. ``tags`` is
@@ -1093,17 +1087,25 @@ function TransactionsPageContent() {
     setEditTags([]);
   }
 
+  function changeEditStatus(status: "settled" | "pending") {
+    // Reopening a settled row clears its actual date instead of reusing it as an estimate.
+    if (editingTx?.status === "settled") {
+      if (status === "pending" && editSettledDate === editingTx.settled_date) setEditSettledDate("");
+      if (status === "settled" && !editSettledDate) setEditSettledDate(editingTx.settled_date ?? "");
+    }
+    setEditStatus(status);
+  }
+
   async function handleSaveEdit() {
     if (editingId === null) return;
     if (!editDesc.trim()) { setError("Description is required"); return; }
-    // Settled-date sanity check matches backend. Only enforced when the
-    // user surfaced the field (pending status with a value entered).
-    if (
-      editStatus === "pending" &&
-      editSettledDate &&
-      editSettledDate < editDate
-    ) {
-      setError("Expected settlement date must be on or after the transaction date");
+    if (showSettlement && editSettledDate && editSettledDate < editDate) {
+      setError(`${settlementLabel} must be on or after the transaction date`);
+      return;
+    }
+    if (showSettlement && editStatus === "settled" && editingTx?.status === "settled" &&
+        editingTx.settled_date && !editSettledDate) {
+      setError("Enter a settlement date for this settled transaction.");
       return;
     }
     setError("");
@@ -1179,11 +1181,12 @@ function TransactionsPageContent() {
       if (!isLinked) {
         body.type = editType;
       }
-      // Send settled_date only on pending edits. Settled rows keep their
-      // existing settled_date untouched (the backend stamps it from the
-      // transition); piggy-backing the field would risk overwriting the
-      // server's authoritative value.
-      if (editStatus === "pending") {
+      // A blank date on settlement asks the server for its default. Omit an
+      // unchanged actual date so an unrelated edit cannot overwrite it.
+      if (showSettlement && (
+        editStatus === "pending" || editingTx?.status === "pending" ||
+        editSettledDate !== (editingTx?.settled_date ?? "")
+      )) {
         body.settled_date = editSettledDate || null;
       }
       if (editAsksSeriesScope) {
@@ -1983,7 +1986,7 @@ function TransactionsPageContent() {
                             </div>
                             <div>
                               <label htmlFor={`edit-status-${tx.id}`} className={label}>Status</label>
-                              <select id={`edit-status-${tx.id}`} aria-label="Status" value={editStatus} onChange={(e) => setEditStatus(e.target.value as "settled" | "pending")} className={`text-sm ${input}`}>
+                              <select id={`edit-status-${tx.id}`} aria-label="Status" value={editStatus} onChange={(e) => changeEditStatus(e.target.value as "settled" | "pending")} className={`text-sm ${input}`}>
                                 <option value="settled">Settled</option>
                                 <option value="pending">Pending</option>
                               </select>
@@ -2022,14 +2025,14 @@ function TransactionsPageContent() {
                                 categoryId={editCategoryId}
                               />
                             </div>
-                            {editStatus === "pending" && (
+                            {showSettlement && (
                               <div data-testid={`edit-settled-date-cell-${tx.id}`}>
                                 <label htmlFor={`edit-settled-${tx.id}`} className={label}>
-                                  Expected settlement
+                                  {settlementLabel}
                                 </label>
                                 <input
                                   id={`edit-settled-${tx.id}`}
-                                  aria-label="Expected settlement date"
+                                  aria-label={settlementLabel}
                                   type="date"
                                   min={editDate}
                                   value={editSettledDate}
@@ -2590,7 +2593,7 @@ function TransactionsPageContent() {
                               </div>
                               <div>
                                 <label htmlFor={`edit-status-mobile-${tx.id}`} className={label}>Status</label>
-                                <select id={`edit-status-mobile-${tx.id}`} aria-label="Status" value={editStatus} onChange={(e) => setEditStatus(e.target.value as "settled" | "pending")} className={`text-sm ${input}`}>
+                                <select id={`edit-status-mobile-${tx.id}`} aria-label="Status" value={editStatus} onChange={(e) => changeEditStatus(e.target.value as "settled" | "pending")} className={`text-sm ${input}`}>
                                   <option value="settled">Settled</option>
                                   <option value="pending">Pending</option>
                                 </select>
@@ -2629,12 +2632,12 @@ function TransactionsPageContent() {
                                   categoryId={editCategoryId}
                                 />
                               </div>
-                              {editStatus === "pending" && (
+                              {showSettlement && (
                                 <div className="sm:col-span-2" data-testid={`edit-settled-date-cell-mobile-${tx.id}`}>
-                                  <label htmlFor={`edit-settled-mobile-${tx.id}`} className={label}>Expected settlement date</label>
+                                  <label htmlFor={`edit-settled-mobile-${tx.id}`} className={label}>{settlementLabel}</label>
                                   <input
                                     id={`edit-settled-mobile-${tx.id}`}
-                                    aria-label="Expected settlement date"
+                                    aria-label={settlementLabel}
                                     type="date"
                                     min={editDate}
                                     value={editSettledDate}

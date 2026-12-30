@@ -70,6 +70,7 @@ from app.services.transaction_filters import (
     effective_period_date_expr,
     non_reverted_transaction_filter,
     reportable_transaction_filter,
+    settlement_date_expr,
     signed_amount_expr,
 )
 
@@ -388,7 +389,7 @@ async def project(
     paid_cards = {cid: c for cid, c in pool_paid_cards.items() if c.cc_cycles}
     claimed_on_cards = [r.id for r in series if r.id in claimed]
     if paid_cards and claimed_on_cards:
-        eff = effective_period_date_expr()
+        eff = settlement_date_expr()
         since = {cid: c.cc_cycles[0].period_start for cid, c in paid_cards.items()}
         # The card ledger's rows (``load_cc_ledgers``), for the claimed series,
         # from the first statement the walk pays: an earlier row is the previous
@@ -635,7 +636,7 @@ async def _late_payments(
     """One-off pending legs beyond the daily walk. Only a card's payer moves cash."""
     if start > end:
         return []
-    eff = effective_period_date_expr()
+    eff = settlement_date_expr()
     rows = await db.execute(select(
         Transaction.id, Transaction.account_id, eff, signed_amount_expr(), Transaction.linked_transaction_id,
     ).where(

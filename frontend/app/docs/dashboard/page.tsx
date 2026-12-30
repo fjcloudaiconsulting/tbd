@@ -312,12 +312,10 @@ export default async function DashboardDocsPage() {
                 balances refresh to match.
               </li>
               <li>
-                <strong>Settled date.</strong> Each row shows the
-                transaction date and, beneath it, the settled date (an
-                em-dash until it settles), because we count a transaction in
-                the period it actually clears. A card purchase that is still
-                pending already counts as spent, in the period of its
-                expected settlement date, or of its own date if it has none.
+                <strong>Settlement date.</strong> Card purchases count as spent
+                on the purchase date, even while pending. Edit the settlement
+                date to put a purchase on the right statement. Other transactions
+                use the settlement date or expected date when available.
               </li>
               <li>
                 <strong>Sort.</strong> Click a column header (Date,
