@@ -8,10 +8,11 @@ cycle when no period is open at all. The create side resolved an explicit
 suggestion's own period 400ed with "Billing period not found".
 
 ``create_budget`` and ``create_budgets_bulk`` now run
-``ensure_future_periods`` before ``resolve_period`` when a period is named —
-the same materialisation ``create_budgets_from_forecast`` and
-``copy_budgets_from_period`` already did. The no-period path still creates
-nothing.
+``ensure_future_periods`` before ``resolve_period`` when a period is named
+and has no row yet — the same materialisation
+``create_budgets_from_forecast`` and ``copy_budgets_from_period`` already
+did. Naming a saved period adds nothing else, and the no-period path still
+creates nothing.
 """
 from __future__ import annotations
 
@@ -94,6 +95,33 @@ async def test_a_the_unsaved_next_period_a_suggestion_offers_is_saveable(session
         })
         assert res.status_code == 201, res.text
         assert [r["period_start"] for r in res.json()] == [planned_next.isoformat()]
+
+
+async def test_b_naming_a_saved_period_adds_no_other_rows(session_factory):
+    """An explicit period_start that already has a row — the open period, or
+    an existing stub — must not run the stub machinery: both create paths add
+    the budget and nothing else."""
+    ids = await _seed_org(session_factory, [
+        BillingPeriod(org_id=1, start_date=CUR),
+        BillingPeriod(org_id=1, start_date=NEXT,
+                      end_date=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
+    ])
+    with _client(session_factory, ids) as client:
+        res = client.post(
+            "/api/v1/budgets", params={"period_start": str(CUR)},
+            json={"category_id": ids["groceries"], "amount": "100.00"},
+        )
+        assert res.status_code == 201, res.text
+
+        res = client.post("/api/v1/budgets/bulk", json={
+            "period_start": str(NEXT),
+            "items": [{"category_id": ids["rent"], "amount": "900.00"}],
+        })
+        assert res.status_code == 201, res.text
+
+        async with session_factory() as db:
+            count = await db.scalar(select(func.count()).select_from(BillingPeriod))
+        assert count == 2  # the two seeded rows alone; no stubs were written
 
 
 async def test_c_no_open_row_saves_to_the_current_cycle_the_suggestion_names(session_factory):

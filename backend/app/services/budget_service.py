@@ -221,9 +221,11 @@ async def create_budget(
     if cat.parent_id is not None:
         raise ValidationError("Budgets can only be set for master categories, not subcategories")
 
-    # Only touch the future-stub machinery when explicitly targeting a
-    # named period, so the current-period path stays side-effect-free.
-    if period_start is not None:
+    # Only touch the future-stub machinery when the named period has no
+    # row yet, so a create for an existing period adds nothing else.
+    if period_start is not None and await billing_service._find_period_by_start(
+        db, org_id, period_start
+    ) is None:
         await ensure_future_periods(db, org_id=org_id)
     period = await resolve_period(db, org_id, period_start, today=today)
 
@@ -302,9 +304,11 @@ async def create_budgets_bulk(
                 "Budgets can only be set for master categories, not subcategories"
             )
 
-    # Only touch the future-stub machinery when explicitly targeting a
-    # named period, so the current-period path stays side-effect-free.
-    if body.period_start is not None:
+    # Only touch the future-stub machinery when the named period has no
+    # row yet, so a create for an existing period adds nothing else.
+    if body.period_start is not None and await billing_service._find_period_by_start(
+        db, org_id, body.period_start
+    ) is None:
         await ensure_future_periods(db, org_id=org_id)
     period = await resolve_period(db, org_id, body.period_start, today=today)
 
