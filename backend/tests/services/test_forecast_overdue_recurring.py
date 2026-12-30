@@ -1353,11 +1353,10 @@ async def test_f24_long_window_conserves_forecast_net_over_500_occurrences(db_se
     ``next_due_date``, the collect loop's from "the billing-period roster".
 
     **The roster is not a bound.** ``POST /api/v1/settings/billing-period``
-    reads ``start_date`` and ``end_date`` out of an admin request body;
-    ``BillingPeriodCreate`` validates only that they are in ORDER, and the
-    router's second check is for OVERLAP — position, not length. Nothing
-    anywhere caps a period's span. ``compute_forecast`` then reads
-    ``period.end_date`` verbatim into ``window_end``.
+    refuses a span over 366 days since TBD-335, but rows stored before that are
+    tolerated, so this fixture writes its long row directly.
+    ``compute_forecast`` reads ``period.end_date`` verbatim into
+    ``window_end``.
 
     Past 500 the projection truncated in SILENCE — no log line, no marker —
     while ``generate_due_transactions``, capped per RUN but advancing its
@@ -1515,9 +1514,8 @@ def test_f26_walk_terminates_at_date_max_for_every_frequency():
     quarterly, yearly). Both loops must treat that as "the grid ended".
 
     This was already live on the FAST-FORWARD, which has carried no cap since
-    PR 599 — an ``end`` in year 9999 is one accepted ``POST
-    /api/v1/settings/billing-period`` away, since that endpoint validates
-    ordering and overlap but never span.
+    PR 599. ``POST /api/v1/settings/billing-period`` cannot store an ``end`` in
+    year 9999 since TBD-335, but a row stored before that can hold one.
 
     Wrong implementations killed:
       * no guard at all — ``OverflowError``/``ValueError`` escapes

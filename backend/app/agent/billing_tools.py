@@ -22,6 +22,11 @@ from app.models import Budget, Organization
 from app.models.billing import BillingPeriod
 from app.models.user import Role
 from app.routers import settings as settings_router
+from app.schemas.settings import (
+    BILLING_PERIOD_MAX_DAYS,
+    BILLING_PERIOD_MAX_FUTURE_DAYS,
+    BILLING_PERIOD_MAX_PAST_DAYS,
+)
 from app.services import billing_service
 from app.services.exceptions import ValidationError
 
@@ -93,8 +98,11 @@ register(route_tool(
     fields=("start_date", "end_date"), required=("start_date",),
     product_area=None, min_role=Role.ADMIN,
     description=(
-        "Create a billing period with explicit dates (no end_date: an open period). Refused when "
-        f"it overlaps an existing period. Admins only. {CONFIRM}"
+        "Create a billing period with explicit dates (no end_date: an open period), at most "
+        f"{BILLING_PERIOD_MAX_DAYS} days long and starting between {BILLING_PERIOD_MAX_PAST_DAYS} days "
+        f"ago and {BILLING_PERIOD_MAX_FUTURE_DAYS} days ahead. Refused when it overlaps an existing "
+        "period. An open period is also refused when another one is open or a later period has "
+        f"already started. Admins only. {CONFIRM}"
     ),
     entity=BillingPeriod, present=_create_present,
 ))
