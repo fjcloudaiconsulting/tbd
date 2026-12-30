@@ -454,12 +454,13 @@ async def test_create_period_duplicate_start_still_wins_over_overlap(session_fac
 
 
 @pytest.mark.asyncio
-async def test_create_open_period_is_checked_on_its_start_date_alone(session_factory):
-    """A candidate with no `end_date` is NOT unbounded.
+async def test_create_open_period_must_start_outside_a_closed_one(session_factory):
+    """Against a closed period, an open candidate is compared by its start.
 
-    `seed.py`'s current-open-period POST posts exactly this shape for the current open period.
-    Treating it as extending to infinity would make seeding an open period
-    after any closed period conflict every time.
+    Inside the closed window it is refused, on the day after it is allowed:
+    `seed.py` posts its open period right after its last closed one. Other
+    open periods and later started ones also refuse it, see the
+    `test_create_open_period_*` cases below.
     """
     ids = await _seed(session_factory)
     await _add_period(
@@ -643,7 +644,12 @@ async def test_create_open_period_rejects_a_later_open_rows_start(
 
     assert resp.status_code == 409, resp.text
     assert resp.json()["code"] == "billing_period_overlap"
-    assert "2026-03-21" in resp.json()["detail"]
+    # No "close it and retry" advice: closing opens the next period, so the
+    # retry is refused too, and a close cannot be undone.
+    assert resp.json()["detail"] == (
+        "The billing period starting on 2026-03-21 is still open, and only one "
+        "can be open. Closing it opens the next one."
+    )
     assert added == 0
 
 

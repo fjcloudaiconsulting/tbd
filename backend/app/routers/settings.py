@@ -1076,8 +1076,8 @@ async def create_period(
         if blocker is not None:
             blocker_start = blocker.start_date.isoformat()
             raise ConflictError(
-                f"The billing period starting on {blocker_start} is still open. "
-                "Close it before opening another."
+                f"The billing period starting on {blocker_start} is still open, "
+                "and only one can be open. Closing it opens the next one."
                 if blocker.end_date is None
                 else f"A later billing period already started on {blocker_start}. "
                 "Give this one an end date before that.",
