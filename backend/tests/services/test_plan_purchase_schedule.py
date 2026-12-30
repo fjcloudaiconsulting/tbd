@@ -732,6 +732,42 @@ async def test_a_plan_with_only_monthly_amounts_has_an_answer(db, budget, answer
     assert s.extra_monthly == (100 if answer == "not_yet" else 0)
 
 
+@pytest.mark.parametrize("budget,answer", [(1000, "fits"), (1400, "tight"), (1600, "not_yet")])
+async def test_a_purchase_that_is_covered_does_not_hide_monthly_amounts_that_do_not_fit(db, budget, answer):
+    """Saved in full in its own account, and then paid."""
+    home = await Home.make(db)
+    home.pot.balance = D(100)
+    await home.series("2000", DAY(2026, 5, 15))
+    await _eats(home, "1500", "1500", "1500")
+    await home.series("1000", DAY(2026, 5, 1))
+    plan = await home.plan(_buy("100", account_id=home.pot.id), monthly_budget=D(budget))
+    extra = 100 if answer == "not_yet" else 0
+    saved = await home.schedule(plan)
+    assert (saved.answer, saved.extra_monthly) == (answer, extra), saved.reasons
+
+    await plan_lifecycle_service.start(db, plan=plan, today=TODAY)
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [lamp] = await plan_draft_service.list_goals(db, plan=plan)
+    await home.row(TODAY, "100", lamp.category_id, home.pot, moves=True)
+    paid = await home.schedule(plan)
+    assert [p.status for p in paid.purchases] == ["paid"]
+    assert (paid.answer, paid.extra_monthly) == (answer, extra), paid.reasons
+
+
+async def test_a_balance_moves_when_a_card_purchase_settles_not_when_it_was_made(db):
+    home = await Home.make(db)
+    await home.row(DAY(2026, 3, 1), "1")
+    plan = await home.plan(_buy("1"))
+    before = await home.schedule(plan)
+    await home.row(DAY(2026, 5, 3), "40", account=home.card, moves=True)
+    row = (await db.scalars(select(Transaction).where(Transaction.account_id == home.card.id))).one()
+    row.date = DAY(2026, 4, 28)
+    await db.commit()
+    after = await home.schedule(plan)
+    assert (after.buffer, after.history) == (before.buffer, before.history)
+
+
 async def test_past_balances_run_up_to_this_period(db, a_year_of_history):
     home = await Home.make(db)
     await home.row(DAY(2026, 2, 3), "50")

@@ -308,13 +308,13 @@ async def _past_balances(
     last one, the day before ``first``, is always there. A correction of the
     balance is left out: it is not money that came in on its day."""
     ends = [first - relativedelta(months=i) - _ONE_DAY for i in range(PAST_MONTHS)]
-    eff = effective_period_date_expr()
+    on = Transaction.settled_date  # a balance moves the day its row settles, a card purchase's too
     rows = [(projection_kernel._as_date(day), Decimal(str(amount))) for day, amount in (await db.execute(
-        select(eff, func.sum(signed_amount_expr())).where(
+        select(on, func.sum(signed_amount_expr())).where(
             Transaction.org_id == org_id, Transaction.account_id.in_(account_ids),
-            Transaction.status == TransactionStatus.SETTLED, eff > ends[-1],
+            Transaction.status == TransactionStatus.SETTLED, on > ends[-1],
             Transaction.is_manual_adjustment.is_(False), balance_contribution_filter(),
-        ).group_by(eff))).all()]
+        ).group_by(on))).all()]
     oldest = min((day for day, _ in rows), default=first)
     return [PastBalance(end, _q(balance - sum((a for day, a in rows if day > end), _ZERO)))
             for i, end in reversed(list(enumerate(ends))) if i == 0 or end >= oldest]
@@ -601,8 +601,8 @@ async def purchase_schedule(
     end_at = [at(end) for end in ends]
 
     # What each account started the period with.
-    eff = effective_period_date_expr()
-    settled = [Transaction.org_id == org_id, Transaction.status == TransactionStatus.SETTLED, eff >= first]
+    settled = [Transaction.org_id == org_id, Transaction.status == TransactionStatus.SETTLED,
+               Transaction.settled_date >= first]
     since = dict((await db.execute(select(Transaction.account_id, func.sum(signed_amount_expr())).where(
         *settled, Transaction.account_id.in_(in_currency),
         # A correction of the balance is not new money.
@@ -796,13 +796,14 @@ async def purchase_schedule(
     if shown or any(own_in):
         statuses = {p.status for p in shown}
         answer = next((s for s in ("not_yet", "tight") if s in statuses), "fits")
-        if not shown and min(positions) < 0:
+        # The monthly amounts have to fit too, whatever the purchases say.
+        if any(own_in) and min(positions) < 0:
             answer = "not_yet"
-        elif not shown and min(strained_positions) < 0:
+        elif any(own_in) and answer == "fits" and min(strained_positions) < 0:
             answer = "tight"
             reasons.append(Reason("small_margin"))
         doubts = [Reason("no_price", gid) for gid in unpriced]
-        if statuses != {"paid"}:
+        if statuses != {"paid"} or any(own_in):
             if short:
                 doubts.append(Reason("short_history"))
             if (low := _q(min(positions))) < 0:
