@@ -1189,22 +1189,22 @@ async def test_unlimited_plan_never_blocks(session_factory, billing_live):
         )
 
 
-# ── TBD-727: one lock order on create and accept ───────────────────────────
+# ── TBD-727, TBD-375: one lock order on every write path ──────────────────
 #
 # SQLite over one StaticPool connection cannot run two transactions at once,
 # and its dialect drops FOR UPDATE from the emitted SQL, so a deadlock cannot
 # be staged here. What can be pinned is the ORDER in which each path asks for
-# locks and touches invitation rows: a locking SELECT carries
-# ``_for_update_arg`` on the statement object, and an UPDATE or INSERT on
-# ``invitations`` reaches the cursor. The rule both paths follow: the
-# organizations row is locked before any invitation row is locked or written,
-# whether or not the seat limit is live.
+# locks and touches invitation and user rows: a locking SELECT carries
+# ``_for_update_arg`` on the statement object, and an UPDATE or INSERT reaches
+# the cursor. The rule every path follows: the organizations row is locked
+# before any invitation or user row is locked or written, whether or not the
+# seat limit is live.
 
 
 @pytest.fixture
 def record_lock_order(monkeypatch, session_factory):
     """Returns ``start()``; from that call on, every lock request and every
-    invitation write is appended, in order, to the list it returns."""
+    invitation write or user update is appended, in order, to the list it returns."""
     from sqlalchemy import event
 
     seen: list[str] = []
@@ -1221,6 +1221,8 @@ def record_lock_order(monkeypatch, session_factory):
         head = " ".join(statement.split()[:3]).lower()
         if head.startswith(("insert into invitations", "update invitations")):
             seen.append("write invitations")
+        elif head.startswith("update users"):
+            seen.append("write users")
 
     def start() -> list[str]:
         monkeypatch.setattr(AsyncSession, "execute", recording)
@@ -1318,3 +1320,56 @@ async def test_accept_locks_the_org_before_the_invitation_row(
 
     assert seen[:2] == ["lock organizations", "lock invitations"], seen
     _assert_org_locked_first(seen)
+
+
+@pytest.mark.asyncio
+async def test_revoke_locks_the_org_before_the_invitation_row(session_factory, record_lock_order):
+    org_id, owner_id = await _seed_org_with_owner(session_factory)
+    async with session_factory() as db:
+        inv = await invitation_service.create_invitation(
+            db, org_id=org_id, created_by=owner_id, email="r@acme.io", role=Role.MEMBER,
+        )
+        await db.commit()
+    seen = record_lock_order()
+    async with session_factory() as db:
+        assert await invitation_service.revoke_invitation(
+            db, org_id=org_id, invitation_id=inv.id
+        )
+        await db.commit()
+    assert seen == ["lock organizations", "lock invitations", "write invitations"]
+
+
+@pytest.mark.asyncio
+async def test_remove_locks_the_org_before_any_user_row(session_factory, record_lock_order):
+    org_id, owner_id = await _seed_org_with_owner(session_factory)
+    target_id = await _add_user(session_factory, org_id=org_id, username="vic", email="v@acme.io")
+    seen = record_lock_order()
+    async with session_factory() as db:
+        owner = await db.get(User, owner_id)
+        assert await invitation_service.remove_member(
+            db, org_id=org_id, current_user=owner, target_user_id=target_id
+        )
+        await db.commit()
+    assert seen == ["lock organizations", "lock users", "write users"]
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_changes_nothing_returns_none(session_factory):
+    """The caller audits and emails on a returned row, so a repeat must not
+    return one."""
+    org_id, owner_id = await _seed_org_with_owner(session_factory)
+    target_id = await _add_user(
+        session_factory, org_id=org_id, username="gone", email="g@acme.io", is_active=False,
+    )
+    async with session_factory() as db:
+        inv = await invitation_service.create_invitation(
+            db, org_id=org_id, created_by=owner_id, email="r@acme.io", role=Role.MEMBER,
+        )
+        await invitation_service.revoke_invitation(db, org_id=org_id, invitation_id=inv.id)
+        assert await invitation_service.revoke_invitation(
+            db, org_id=org_id, invitation_id=inv.id
+        ) is None
+        owner = await db.get(User, owner_id)
+        assert await invitation_service.remove_member(
+            db, org_id=org_id, current_user=owner, target_user_id=target_id
+        ) is None
