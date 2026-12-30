@@ -409,20 +409,20 @@ def _income_history(s: GroupSources) -> Decimal:
 
 def _everyday(
     sources: dict[tuple[int, str], GroupSources], planned: set[int], first_month: datetime.date,
-) -> tuple[EverydayMoney, bool, Decimal, Decimal]:
+) -> tuple[EverydayMoney, bool, Decimal, dict[int, Decimal]]:
     """(the household's everyday money, is the history too short to be sure,
     how much worse than the average a month is taken to be, how much less
-    income that is). ``first_month`` is the 1st of the current period's month:
-    the history ends before it."""
+    each income category then brings). ``first_month`` is the 1st of the
+    current period's month: the history ends before it."""
     spending = [s for (c, t), s in sources.items() if t == "expense" and c not in planned]
-    income = [s for (c, t), s in sources.items() if t == "income" and c not in planned]
+    income = {c: s for (c, t), s in sources.items() if t == "income" and c not in planned}
     # The 2-month gate leaves a lone month out of the average: leave it out here too.
-    habits, earned = [s for s in spending if s.history > 0], [s for s in income if _income_history(s) > 0]
+    habits, earned = [s for s in spending if s.history > 0], {c: s for c, s in income.items() if _income_history(s) > 0}
     average_spending = sum((s.history for s in habits), _ZERO)
-    average_income = sum((_income_history(s) for s in earned), _ZERO)
+    average_income = sum((_income_history(s) for s in earned.values()), _ZERO)
     average = average_income - average_spending
 
-    months = [m for s in (*spending, *income) for m in s.months]
+    months = [m for s in (*spending, *income.values()) for m in s.months]
     count = 0
     if months:
         year, month = min(months)
@@ -431,16 +431,17 @@ def _everyday(
     short = count < RECENT_MONTHS or any(
         sum((s.months.get(m, _ZERO) for s in spending), _ZERO) <= 0 for m in recent)
 
-    basis, recent_net, worse, lost = "not_compared", None, _ZERO, _ZERO
+    basis, recent_net, worse, lost = "not_compared", None, _ZERO, {}
     if count > RECENT_MONTHS:
-        came = [sum((max(_ZERO, s.months.get(m, _ZERO) - s.recurring) for s in earned), _ZERO) for m in recent]
-        nets = [c - sum((s.months.get(m, _ZERO) for s in habits), _ZERO) for c, m in zip(came, recent)]
+        came = {c: [max(_ZERO, s.months.get(m, _ZERO) - s.recurring) for m in recent] for c, s in earned.items()}
+        nets = [sum((got[i] for got in came.values()), _ZERO) - sum((s.months.get(m, _ZERO) for s in habits), _ZERO)
+                for i, m in enumerate(recent)]
         recent_net = sum(nets, _ZERO) / len(nets)
         limit = average - MARGIN * average_spending
         # Both: the mean alone falls for one odd month.
         if recent_net < limit and statistics.median(nets) < limit:
             basis, worse = "recent", average - recent_net
-            lost = max(_ZERO, average_income - sum(came, _ZERO) / len(came))
+            lost = {c: max(_ZERO, _income_history(earned[c]) - sum(got, _ZERO) / len(got)) for c, got in came.items()}
         else:
             basis = "average"
     return EverydayMoney(
@@ -451,7 +452,7 @@ def _everyday(
 
 
 def _habits(
-    sources: dict[tuple[int, str], GroupSources], planned: set[int], worse: Decimal, lost: Decimal,
+    sources: dict[tuple[int, str], GroupSources], planned: set[int], worse: Decimal, lost: dict[int, Decimal],
 ) -> _Habits:
     spending = income = over = _ZERO
     for (category, kind), s in sources.items():
@@ -462,9 +463,11 @@ def _habits(
             if s.history > 0:
                 over += max(_ZERO, s.own_rows - s.history)
         elif kind == "income":
-            income += max(_ZERO, _income_history(s) - s.own_rows)
-    # Income that came in after all is not lost: only what is still expected can be.
-    over += max(_ZERO, lost - income)
+            due = max(_ZERO, _income_history(s) - s.own_rows)
+            income += due
+            # Income that came in after all is not lost: only what its own
+            # category still expects can be.
+            over += max(_ZERO, lost.get(category, _ZERO) - due)
     # What the period has already overspent is in the books: not a second time.
     return _Habits(spending + max(_ZERO, worse - over), income)
 
