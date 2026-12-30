@@ -326,9 +326,10 @@ function Balance({ schedule, money }: { schedule: PurchaseSchedule; money: Money
         </LineChart>
       </Chart>
       <Key items={[PAST, { ...WITHOUT, dashed: true }, WITH]} />
-      {dots.size > 0 && (
-        <p className="text-xs text-text-muted">The numbers are the purchases in the list below.</p>
-      )}
+      <p className="text-xs text-text-muted">
+        {dots.size > 0 && "The numbers are the purchases in the list below. "}
+        Money kept in a purchase’s own account is not in this chart.
+      </p>
     </div>
   );
 }

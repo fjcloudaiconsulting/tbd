@@ -6,7 +6,7 @@ per BILLING period and shares it over the plan's priced purchases. READ-ONLY.
 The position at the end of period k is::
 
     cash - card debt - commitments - everyday spending + everyday income
-    + what the purchases' own accounts gain from today on - buffer
+    + what the purchases' own accounts gain and do not need themselves - buffer
 
 * **Cash and card debt** are the projection's books (``project``'s baseline and
   free pool) WITHOUT this plan's purchases. A card's debt counts with the cash,
@@ -19,6 +19,9 @@ The position at the end of period k is::
 * **Everyday money** is ``compute_group_sources``' average, less what the period
   already has: the total is the same on every day of the period. The plans' own
   categories are left out (they are commitments).
+* **A purchase's own account** pays that purchase first: what is there today is
+  saved, what comes in later is its own from that period on. Only what is over
+  goes to the others, so money settling moves nothing from one to another.
 * **The buffer**, when none is given, is the household's position when the
   current period started: purchases are paid from new money only (TBD-873).
   Not today's balance, which moves within the period. Never below zero: a
@@ -37,6 +40,7 @@ import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import accumulate
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, select
@@ -94,13 +98,21 @@ class Funding:
     leftover: list[Decimal]  # what no item needed, per period
 
 
-def fund_in_order(needed: Sequence[Decimal], available: Sequence[Decimal]) -> Funding:
+def fund_in_order(
+    needed: Sequence[Decimal], available: Sequence[Decimal],
+    own: Sequence[tuple[Sequence[int], Sequence[Decimal]]] = (), short: Sequence[Decimal] = (),
+) -> Funding:
     """Share each period's ``available`` money over the items, first to last.
 
     ``needed`` is what each item still needs, in the household's order. An item
     takes all it can before the next one gets anything, and what it does not
     need goes to the next one in the same period. The leftover of a period is
     not carried into the next: ``available`` is what the caller says it is.
+
+    ``own``: (items, money per period) that goes to those items first. What they
+    do not need of it goes to the others, once it has made up that period's
+    ``short``: how far below zero the money behind ``available`` is (it never
+    grows from one period to the next).
 
     An item that needs nothing is complete in the first period. Negative
     amounts raise: what a shortfall means is the caller's to decide.
@@ -112,12 +124,23 @@ def fund_in_order(needed: Sequence[Decimal], available: Sequence[Decimal]) -> Fu
     shares: list[list[Decimal]] = [[] for _ in missing]
     complete_in: list[int | None] = [None] * len(missing)
     leftover: list[Decimal] = []
+    over = freed = _ZERO  # of ``own``, so far: not needed there, and passed on
     for period, left in enumerate(available):
+        given = [_ZERO] * len(missing)
+        for items, money in own:
+            rest = money[period]
+            for i in items:
+                given[i] += (share := min(missing[i], rest))
+                missing[i] -= share
+                rest -= share
+            over += rest
+        free = max(_ZERO, over - (short[period] if short else _ZERO))
+        left, freed = left + free - freed, free
         for i, want in enumerate(missing):
             share = min(want, left)
             left -= share
             missing[i] = want - share
-            shares[i].append(share)
+            shares[i].append(given[i] + share)
             if complete_in[i] is None and missing[i] == 0:
                 complete_in[i] = period
         leftover.append(left)
@@ -447,9 +470,13 @@ class _Caps:
 
     @property
     def available(self) -> list[Decimal]:
-        """What is there today, then what each period adds."""
-        levels = [_ZERO, max(_ZERO, self.now), *(max(_ZERO, c) for c in self.ends)]
-        return [b - a for a, b in zip(levels, levels[1:])]
+        """What each period adds."""
+        levels = [_ZERO, *(max(_ZERO, c) for c in self.ends)]
+        return [_q(b - a) for a, b in zip(levels, levels[1:])]
+
+    @property
+    def short(self) -> list[Decimal]:
+        return [_q(max(_ZERO, -c)) for c in self.ends]
 
 
 async def purchase_schedule(
@@ -478,16 +505,18 @@ async def purchase_schedule(
     plans = [plan, *others]
     committed = [_copy(g, enabled=False, **({} if started else {"funding_recurring_id": None}))
                  if g.id in off else g for g in goals] + list(other_goals)
-    # A goal the household switched off reserves nothing: its account is cash,
-    # and a bill it is linked to is still paid. Only a series Start made for it
-    # (in the goal's own category) goes with it.
-    linked = [g.funding_recurring_id for g in (*goals, *other_goals) if not g.enabled and g.funding_recurring_id]
-    made_for = dict((await db.execute(select(RecurringTransaction.id, RecurringTransaction.category_id).where(
-        RecurringTransaction.org_id == org_id, RecurringTransaction.id.in_(linked)))).all()) if linked else {}
+    # A goal that is off reserves nothing: its account is cash, and a bill it is
+    # linked to is still paid. Only a series Start made goes with it. Start
+    # makes none for a goal that is off, and a started plan cannot switch one
+    # off: a goal stored as on is off for this answer only.
+    linked = [g.id for g in committed if not g.enabled and g.id not in off and g.funding_recurring_id]
     running = {p.id for p in plans if p.status == ScenarioStatus.ACTIVE}
-    committed = [g if g.enabled or g.id in off else _copy(g, account_id=None, funding_recurring_id=(
-        g.funding_recurring_id if g.scenario_id in running and g.category_id is not None
-        and made_for.get(g.funding_recurring_id) == g.category_id else None)) for g in committed]
+    made = set((await db.scalars(select(PlanGoal.id).where(
+        PlanGoal.id.in_(linked), PlanGoal.scenario_id.in_(running), PlanGoal.enabled.is_(True)))).all()
+    ) if linked else set()
+    committed = [g if g.enabled or g.id in off else _copy(
+        g, account_id=None, funding_recurring_id=g.funding_recurring_id if g.id in made else None)
+        for g in committed]
     projection = await plan_projection_service.project(
         db, org_id, plans, committed, today=today, horizon_end=horizon)
     base = projection.baseline
@@ -558,11 +587,6 @@ async def purchase_schedule(
         return [sum((a.points[i][1] for a in accounts), _ZERO) for i in range(len(days))]
 
     cash, debt = total(pool), [-v for v in total(cards)]
-    # What is in the purchases' own accounts today is saved. What comes in later
-    # is money like any other, from its day on.
-    saved_now = {aid: max(_ZERO, a.seed) for aid, a in own.items()}
-    growth = [sum((max(_ZERO, a.points[i][1]) - saved_now[aid] for aid, a in own.items()), _ZERO)
-              for i in range(len(days))]
     # Another plan's purchase that the books do not have.
     other_ids = {p.id for p in others}
     bought_elsewhere = [(o.on, o.amount) for o in projection.overlays
@@ -575,6 +599,51 @@ async def purchase_schedule(
         return max((i for i, d in enumerate(days) if d <= day), default=0)
 
     end_at = [at(end) for end in ends]
+
+    # What each account started the period with.
+    eff = effective_period_date_expr()
+    settled = [Transaction.org_id == org_id, Transaction.status == TransactionStatus.SETTLED, eff >= first]
+    since = dict((await db.execute(select(Transaction.account_id, func.sum(signed_amount_expr())).where(
+        *settled, Transaction.account_id.in_(in_currency),
+        # A correction of the balance is not new money.
+        Transaction.is_manual_adjustment.is_(False), balance_contribution_filter(),
+    ).group_by(Transaction.account_id))).all())
+    started_with = {aid: a.balance - Decimal(str(since.get(aid, 0))) for aid, a in in_currency.items()}
+
+    # ── What each purchase still needs ──
+    done = await plan_projection_service._paid_series(
+        db, org_id, [g.funding_recurring_id for g in purchases if g.funding_recurring_id]) if started else set()
+    bought = {g.id for g in purchases if g.funding_recurring_id in done}
+    cats_of = {p.category_id: {c for c, parent, _ in categories if p.category_id in (c, parent)}
+               for p in plans if p.category_id is not None}
+    paid = await plan_projection_service._already_paid(
+        db, org_id, [plan], goals,
+        [_copy(g, target_date=g.target_date or datetime.date.max) for g in purchases if g.id not in bought],
+        base.walk_start, set(in_currency), {}, cats_of)
+    has_paid = {g.id: g.target_amount if g.id in bought else paid.get((plan.id, g.id), _ZERO) for g in purchases}
+
+    # ── The purchases' own accounts: what they hold for their purchases, and the rest ──
+    bought_for = {g.category_id for g in purchases if started and g.category_id is not None}
+    spent_on = dict((await db.execute(select(Transaction.category_id, -func.sum(signed_amount_expr())).where(
+        *settled, Transaction.account_id.in_(in_currency), Transaction.category_id.in_(bought_for),
+        reportable_transaction_filter()).group_by(Transaction.category_id))).all()) if bought_for else {}
+    period_of = [next((k for k, end in enumerate(ends) if day <= end), PERIODS - 1) for day in days]
+    held: dict[int, list[Decimal]] = {}  # account -> for its purchases: today, then at each period's end
+    growth = [_ZERO] * len(days)
+    for aid, a in own.items():
+        mine = [g for g in purchases if g.account_id == aid]
+        cap = sum((g.target_amount - has_paid[g.id] for g in mine), _ZERO)
+        level = [max(_ZERO, v) for _, v in a.points]
+        # Today's money that leaves again within the period is not saved.
+        holds = [min(cap, max(_ZERO, a.seed), *(v for v, k in zip(level, period_of) if k == 0))]
+        for i in end_at:
+            holds.append(max(holds[-1], min(cap, level[i])))
+        held[aid] = holds
+        # What was over when the period started is not new money, as in the buffer.
+        paid_now = sum((Decimal(str(spent_on.get(c, 0))) for c in {g.category_id for g in mine}), _ZERO)
+        over = max(_ZERO, started_with[aid] - cap - max(_ZERO, paid_now))
+        for i, (v, k) in enumerate(zip(level, period_of)):
+            growth[i] += v - min(max(min(cap, v), holds[k]), holds[k + 1]) - over
     books = [c - d + g for c, d, g in zip(cash, debt, growth)]
 
     # The committed series' payments of a period, as if all left on its first
@@ -634,29 +703,28 @@ async def purchase_schedule(
     normal, positions = caps(_ZERO)
     strained, strained_positions = caps(MARGIN)
 
-    # ── What each purchase still needs ──
-    done = await plan_projection_service._paid_series(
-        db, org_id, [g.funding_recurring_id for g in purchases if g.funding_recurring_id]) if started else set()
-    bought = {g.id for g in purchases if g.funding_recurring_id in done}
-    cats_of = {p.category_id: {c for c, parent, _ in categories if p.category_id in (c, parent)}
-               for p in plans if p.category_id is not None}
-    paid = await plan_projection_service._already_paid(
-        db, org_id, [plan], goals,
-        [_copy(g, target_date=g.target_date or datetime.date.max) for g in purchases if g.id not in bought],
-        base.walk_start, set(in_currency), {}, cats_of)
-    left_in = dict(saved_now)
+    # ── The purchases, in order ──
+    left_in = {aid: holds[0] for aid, holds in held.items()}
     figures = []
     for g in purchases:
-        has_paid = g.target_amount if g.id in bought else paid.get((plan.id, g.id), _ZERO)
-        saved = min(g.target_amount - has_paid, left_in.get(g.account_id, _ZERO))
+        left_to_pay = g.target_amount - has_paid[g.id]
+        saved = min(left_to_pay, left_in.get(g.account_id, _ZERO))
         if g.account_id in left_in:
             left_in[g.account_id] -= saved
-        figures.append((g, has_paid, saved, g.target_amount - has_paid - saved))
+        figures.append((g, has_paid[g.id], saved, left_to_pay - saved))
 
     needed = [_q(n) for *_, n in figures]
-    amounts = [_q(a) for a in normal.available]
-    funding = fund_in_order(needed, amounts)
-    strain_test = fund_in_order(needed, [_q(a) for a in strained.available])
+    arrivals = [([i for i, g in enumerate(purchases) if g.account_id == aid],
+                 [_q(b - a) for a, b in zip(holds, holds[1:])]) for aid, holds in held.items()]
+
+    def share_out(c: _Caps) -> tuple[Funding, list[bool]]:
+        """By period, so the day it is read changes nothing, and which purchases
+        the money that is there today already pays."""
+        today_s = fund_in_order(needed, [_q(max(_ZERO, c.now))]).items
+        return fund_in_order(needed, c.available, arrivals, c.short), [i.complete_in == 0 for i in today_s]
+
+    funding, there = share_out(normal)
+    strain_test, strain_there = share_out(strained)
 
     def deadline(g: PlanGoal) -> int | None:
         """Its period's index; ``PERIODS``: after the outlook. A date gone by is now."""
@@ -664,18 +732,18 @@ async def purchase_schedule(
             return None
         return next((k for k, end in enumerate(ends) if g.target_date <= end), PERIODS)
 
-    def in_time(column: int | None, due: int | None) -> bool:
-        """Column 0 is today's money, then one per period."""
-        return column is not None and (column == 0 or due is None or column - 1 < due)
+    def in_time(ready: int | None, today_pays: bool, due: int | None) -> bool:
+        """Within the due date's own period the money may come after it."""
+        return ready is not None and (today_pays or due is None or ready < due)
 
     reasons: list[Reason] = []
     shown: list[SchedulePurchase] = []
     paid_in: list[int | None] = []
-    for (g, has_paid, saved, _), need, item, strain in zip(figures, needed, funding.items, strain_test.items):
-        due, column = deadline(g), item.complete_in
-        ready = None if column is None else max(column - 1, 0)
+    for n, (g, paid_for, saved, _) in enumerate(figures):
+        need, item = needed[n], funding.items[n]
+        due, ready = deadline(g), item.complete_in
         if need == 0:
-            status = "paid" if has_paid >= g.target_amount else "fits"
+            status = "paid" if paid_for >= g.target_amount else "fits"
             ready = None if status == "paid" else 0
         elif due == PERIODS:  # beyond what can be seen, even when the money is there before
             status = "tight"
@@ -686,21 +754,20 @@ async def purchase_schedule(
         elif due is not None and ready > due:
             status = "not_yet"
             reasons.append(Reason("late", g.id, None, ends[ready]))
-        elif not in_time(column, due):
+        elif not in_time(ready, there[n], due):
             status = "tight"
             reasons.append(Reason("same_period", g.id, None, ends[ready]))
-        elif not in_time(strain.complete_in, due):
+        elif not in_time(strain_test.items[n].complete_in, strain_there[n], due):
             status = "tight"
             reasons.append(Reason("small_margin", g.id))
         else:
             status = "fits"
-        monthly = [item.shares[0] + item.shares[1], *item.shares[2:]]
         shown.append(SchedulePurchase(
-            goal_id=g.id, name=g.name, target_date=g.target_date, price=g.target_amount, paid=_q(has_paid),
+            goal_id=g.id, name=g.name, target_date=g.target_date, price=g.target_amount, paid=_q(paid_for),
             saved=_q(saved), needed=need, status=status,
             ready_period_start=None if ready is None else periods[ready][0],
             ready_by=None if ready is None else ends[ready], missing=item.missing,
-            shares=[Share(start, a) for (start, _), a in zip(periods, monthly) if a > 0], balance_after=None))
+            shares=[Share(start, a) for (start, _), a in zip(periods, item.shares) if a > 0], balance_after=None))
         # When it leaves the accounts: on its date, or without one when the money is there.
         paid_in.append(None if need == 0 and status == "paid" else ready if due is None else due)
 
@@ -728,25 +795,30 @@ async def purchase_schedule(
 
     # About what is missing a month: enough to have each purchase's money, and
     # that of the ones before it, when its period starts, and to stay there.
-    extra, wanted = _ZERO, _ZERO
+    # What comes into a purchase's own account, so far, is in no position.
+    own_money = [list(accumulate(item.shares))
+                 for item in fund_in_order(needed, [_ZERO] * PERIODS, arrivals).items]
+    extra = _ZERO
     if answer == "not_yet":
-        targets = [(0, _ZERO)]
-        for g, need in zip(purchases, needed):
-            wanted += need
+        targets = [(0, 0)]
+        for n, (g, need) in enumerate(zip(purchases, needed), 1):
             due = deadline(g)
             if need and due != PERIODS:
-                targets.append((PERIODS - 1 if due is None else max(due - 1, 0), wanted))
-        extra = max(_ZERO, *((amount - positions[m]) / (m + 1)
-                             for since, amount in targets for m in range(since, PERIODS)))
+                targets.append((PERIODS - 1 if due is None else max(due - 1, 0), n))
+        extra = max(_ZERO, *(
+            (sum((need - own[m] for need, own in zip(needed[:n], own_money)), _ZERO) - positions[m]) / (m + 1)
+            for since, n in targets for m in range(since, PERIODS)))
 
     # What the household has at each period's end. The plan's money may be in
     # the books already (Start's series): add all of it back, then take it off.
+    # What is kept in a purchase's own account is in neither, there or on its way.
     without, with_plan = [], []
     own_so_far = _ZERO
     for k, position in enumerate(positions):
         own_so_far += own_in[k]
         without.append(_q(position + buffer + own_so_far))
-        gone = sum((n for n, at_k in zip(needed, paid_in) if at_k is not None and at_k <= k), _ZERO)
+        gone = sum((need - own[k] for need, own, at_k in zip(needed, own_money, paid_in)
+                    if at_k is not None and at_k <= k), _ZERO)
         with_plan.append(_q(position + buffer - gone))
     shown = [replace(p, balance_after=None if k is None or k == PERIODS else with_plan[k])
              for p, k in zip(shown, paid_in)]
@@ -755,13 +827,14 @@ async def purchase_schedule(
     rows = []
     for k, (start, end) in enumerate(periods):
         i = end_at[k]
+        left = funding.leftover[k]
         spending, income, commits = (
             spending + habits[k].spending, income + habits[k].income, commits + committed_in[k])
         rows.append(SchedulePeriod(
             start=start, end=end, cash=_q(cash[i]), card_debt=_q(debt[i]), commitments=_q(commits),
             everyday_spending=_q(spending), everyday_income=_q(income), purchase_account_growth=_q(growth[i]),
-            position=_q(positions[k]), without_plan=without[k], with_plan=with_plan[k], available=amounts[k + 1] + (amounts[0] if k == 0 else _ZERO),
-            leftover=funding.leftover[k + 1] + (funding.leftover[0] if k == 0 else _ZERO),
+            position=_q(positions[k]), without_plan=without[k], with_plan=with_plan[k],
+            available=left + sum((item.shares[k] for item in funding.items), _ZERO), leftover=left,
             held_back_by=None if normal.held_by[k] == end else normal.held_by[k]))
     return PurchaseSchedule(
         plan_id=plan.id, currency=projection.currency, buffer=buffer, buffer_is_default=default, answer=answer,
