@@ -500,8 +500,8 @@ async def accept_invitation(
         # a public route must never write a platform flag in either direction.
         # Do not delete this guard on the grounds that the bootstrap coupling
         # is gone. Matches admin_users_service.py and
-        # admin_org_members_service.py:134, which both refuse rather than mutate
-        # a superadmin. Recovery is out-of-band, as every superadmin grant
+        # admin_org_members_service.update_member, which both refuse rather than
+        # mutate a superadmin. Recovery is out-of-band, as every superadmin grant
         # already is.
         #
         # Raised BEFORE any attribute assignment on ``existing`` so a refused
@@ -706,7 +706,7 @@ async def remove_member(
     # reveals the lockout. Both siblings order it the same way —
     # admin_users_service.delete_user's guard precedes its is_active
     # precondition, and
-    # admin_org_members_service.py:134 precedes its no-op computation.
+    # admin_org_members_service.update_member's precedes its no-op computation.
     #
     # Also precedes the two OWNER guards below so the STRONGEST protection is
     # the one reported. Not hoisted above the self-check: a superadmin removing

@@ -220,8 +220,16 @@ async def test_a_removal_does_not_deadlock_with_the_members_own_write(factory, o
 @pytest.mark.asyncio
 async def test_two_admins_removing_each_other_do_not_deadlock(factory, org) -> None:
     """Each audit row locks its actor, the other request's target. Kills
-    locking the target alone."""
-    pair = (org.admin.id, org.other.id)
+    locking the target alone.
+
+    The owner gets the highest id of the three: the owners are locked too, in id
+    order, and with a lower id both requests would queue there and never overlap."""
+    async with factory() as db:
+        (await db.get(User, org.owner.id)).role = Role.ADMIN
+        (await db.get(User, org.other.id)).role = Role.OWNER
+        await db.commit()
+    pair = (org.owner.id, org.admin.id)
+    assert max(pair) < org.other.id
     for _ in range(10):
         async with factory() as db:
             for user_id in pair:
