@@ -1,6 +1,7 @@
 import { selectCurrentPeriod } from "@/lib/billingPeriodStatus";
 import { advanceISO, formatLocalDate, todayISO } from "@/lib/format";
-import type { BillingPeriod, Transaction } from "@/lib/types";
+import { transactionPeriodDate } from "@/lib/transactionPeriod";
+import type { Account, BillingPeriod, Transaction } from "@/lib/types";
 
 /** Start of the billing cycle holding `today`: the backend's `current_cycle_window`. */
 function cycleStart(today: string, cycleDay: number): string {
@@ -54,12 +55,13 @@ export function pendingByAccount(
   transactions: readonly Transaction[],
   periods: readonly BillingPeriod[] = [],
   cycleDay: number,
+  accounts: readonly Pick<Account, "id" | "account_type_slug">[],
   today: string = todayISO(),
 ): Record<number, number> {
   const end = currentPeriodEnd(periods, cycleDay, today);
   return transactions.reduce<Record<number, number>>((acc, tx) => {
     if (tx.is_reverted) return acc;
-    if ((tx.settled_date ?? tx.date) > end) return acc;
+    if (transactionPeriodDate(tx, accounts) > end) return acc;
     const sign = tx.type === "income" ? 1 : -1;
     acc[tx.account_id] = (acc[tx.account_id] ?? 0) + Number(tx.amount) * sign;
     return acc;

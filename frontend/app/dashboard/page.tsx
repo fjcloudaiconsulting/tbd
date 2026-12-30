@@ -22,6 +22,7 @@ import { fetchAll } from "@/lib/pagination";
 import { formatLocalDate, maskMoneyText, projectedPeriodEnd, todayISO } from "@/lib/format";
 import { useMoney } from "@/lib/hooks/use-org-currency";
 import { periodStatus, selectCurrentPeriodIndex } from "@/lib/billingPeriodStatus";
+import { transactionHighlightHref } from "@/lib/transactionPeriod";
 import { pendingByAccount as sumPendingByAccount } from "@/lib/pendingByAccount";
 import { btnSecondary, card, cardHeader, cardTitle, pageTitle, error as errorCls } from "@/lib/styles";
 import { useTransactionAddedListener } from "@/lib/hooks/use-transaction-added";
@@ -106,23 +107,6 @@ interface ForecastProjection {
 
 const PAGE_SIZE = 10;
 
-function transactionHighlightHref(tx: Transaction) {
-  // The transactions list filters by `effective_period_date_expr =
-  // COALESCE(settled_date, date)`, so a deep link built from `tx.date`
-  // misses any row whose settled_date differs from its purchase date —
-  // notably every credit-card transaction settling on a later statement
-  // close. Use the same coalesce here so the row we want highlighted
-  // actually lands inside the queried window.
-  const effectiveDate = tx.settled_date ?? tx.date;
-  const params = new URLSearchParams({
-    account_id: String(tx.account_id),
-    transaction_id: String(tx.id),
-    date_from: effectiveDate,
-    date_to: effectiveDate,
-  });
-
-  return `/transactions?${params.toString()}`;
-}
 
 // Layout-shaped loading state. Product guidance prefers a skeleton that
 // mirrors the real structure (period bar → hero → accounts/forecast →
@@ -724,8 +708,8 @@ function LegacyDashboard() {
   // must remain visible regardless of which billing period the user is
   // viewing. Rows planned for after the CURRENT period are left out (TBD-864).
   const pendingByAccount = useMemo(
-    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay),
-    [pendingTransactions, periods, billingCycleDay],
+    () => sumPendingByAccount(pendingTransactions, periods, billingCycleDay, accounts),
+    [pendingTransactions, periods, billingCycleDay, accounts],
   );
 
   // ── Spending by category: the SERVER rollup (TBD-221) ─────────────────────
@@ -1615,7 +1599,7 @@ function LegacyDashboard() {
                         keep working. */}
                     <div className="flex flex-col gap-1.5 sm:grid sm:grid-cols-12 sm:items-center sm:gap-3">
                       <Link
-                        href={transactionHighlightHref(tx)}
+                        href={transactionHighlightHref(tx, accounts)}
                         className="-mx-2 -my-1.5 flex min-w-0 items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent sm:col-span-8 sm:my-0"
                       >
                         {/* Date + Settled date. The operator requires the

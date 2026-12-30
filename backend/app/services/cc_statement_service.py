@@ -24,7 +24,7 @@ from app.models.transaction import Transaction
 from app.services import cc_forecast_service as ccf
 from app.services.transaction_filters import (
     balance_contribution_filter,
-    effective_period_date_expr,
+    settlement_date_expr,
     signed_amount_expr,
 )
 
@@ -41,7 +41,7 @@ async def load_cc_ledgers(
 
     Reproduces the ledger query used by the forecast's credit-card
     synthesis verbatim: a ``case``-signed amount (income +, expense -),
-    ``effective_period_date_expr()`` for cash-basis bucketing,
+    ``settlement_date_expr()`` for cash-basis bucketing,
     ``balance_contribution_filter()`` (the reciprocal-link discriminator
     that keeps real transfer legs but drops reconcile-matched reverted
     duplicates), filtered by ``Transaction.org_id == org_id`` -- and
@@ -69,7 +69,7 @@ async def load_cc_ledgers(
     if not account_ids:
         return {}
 
-    eff_date = effective_period_date_expr()
+    eff_date = settlement_date_expr()
     signed = signed_amount_expr()
     conditions = [
         Transaction.org_id == org_id,

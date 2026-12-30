@@ -722,7 +722,7 @@ export default function AccountsPage() {
   // The display below renders Math.abs() and the "Pending:" label, so
   // sign is just used to compute the magnitude correctly.
   const pendingByAccount = sumPendingByAccount(
-    pendingTransactions, periods, user?.billing_cycle_day ?? 1,
+    pendingTransactions, periods, user?.billing_cycle_day ?? 1, accounts,
   );
 
   // Sort + pagination state, persisted under the existing accounts key.

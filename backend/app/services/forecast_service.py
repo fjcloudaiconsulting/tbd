@@ -27,9 +27,9 @@ from app.services.date_utils import occurrences_in_window
 from app.services.recurring_filters import active_series_filter, remaining_occurrences
 from app.services.transaction_filters import (
     card_pending_purchase_filter,
-    effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
+    settlement_date_expr,
     spent_in_window_filter,
 )
 
@@ -108,8 +108,7 @@ async def compute_forecast(
     currency_clause = org_currency_filter(org_id, currency_scope)
 
     # ── Executed — settled rows, plus pending card purchases ─────────────
-    # Settled rows count against the period in which they settled, not when
-    # the purchase happened (important for CC late settlements).
+    # Card purchases count on the purchase day. Other rows count on settlement.
     #
     # Transfer halves are persisted as type=income/expense with a non-null
     # linked_transaction_id; excluding them keeps executed/pending totals
@@ -148,8 +147,8 @@ async def compute_forecast(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.INCOME,
             Transaction.status == TransactionStatus.PENDING,
-            effective_period_date_expr() >= p_start,
-            effective_period_date_expr() <= window_end,
+            settlement_date_expr() >= p_start,
+            settlement_date_expr() <= window_end,
             reportable_transaction_filter(),
             currency_clause,
         )
@@ -161,8 +160,8 @@ async def compute_forecast(
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.PENDING,
             pending_not_spent,
-            effective_period_date_expr() >= p_start,
-            effective_period_date_expr() <= window_end,
+            settlement_date_expr() >= p_start,
+            settlement_date_expr() <= window_end,
             reportable_transaction_filter(),
             currency_clause,
         )
@@ -225,7 +224,7 @@ async def compute_forecast(
     # effective-date term, and takes the `exists` branch — skip, advance.
     # This probe must therefore ask exactly one question: "does a row for
     # this occurrence already exist?" Narrowing it (a reportable filter, or
-    # bounding on effective_period_date_expr) projects occurrences generation
+    # bounding on settlement_date_expr) projects occurrences generation
     # will never materialise, and the value then moves on its own at the next
     # scheduler tick — the defect this ticket removes.
     # The date bounds below are a NARROWING ONLY: every projected occurrence
@@ -292,8 +291,8 @@ async def compute_forecast(
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.PENDING,
             pending_not_spent,
-            effective_period_date_expr() >= p_start,
-            effective_period_date_expr() <= window_end,
+            settlement_date_expr() >= p_start,
+            settlement_date_expr() <= window_end,
             reportable_transaction_filter(),
             currency_clause,
         ).group_by(Transaction.category_id)

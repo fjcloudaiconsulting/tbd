@@ -72,6 +72,7 @@ from app.services.ai_forecast_refine_token_estimate import (
 from app.services.ai_pricing import MICROS_PER_CENT, estimate_cost_micros
 from app.services.ai_providers.base import NativeNotAvailable, StructuredOutputError
 from app.services.transaction_filters import (
+    effective_period_date_expr,
     org_currency_filter,
     reportable_transaction_filter,
 )
@@ -169,18 +170,19 @@ async def _build_category_history(
     # period_start. Start = `months` months back from that, on the 1st.
     history_start = _month_start_n_back(period_start, months)
 
+    on = effective_period_date_expr()
     result = await db.execute(
         select(
             Transaction.category_id,
-            Transaction.settled_date,
+            on,
             Transaction.amount,
         )
         .where(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.SETTLED,
-            Transaction.settled_date >= history_start,
-            Transaction.settled_date < period_start,
+            on >= history_start,
+            on < period_start,
             reportable_transaction_filter(),
             # TBD-325 PR 2. ⚠ THE HISTORY MUST BE SCOPED WITH THE BASELINE,
             # not merely alongside it. This is a PYTHON bucket-sum over raw
@@ -199,11 +201,9 @@ async def _build_category_history(
     buckets: dict[tuple[Optional[int], str], Decimal] = {}
     for row in result.all():
         cat_id = int(row[0]) if row[0] is not None else None
-        settled = row[1]
+        period_date = row[1]
         amount = Decimal(str(row[2]))
-        if settled is None:
-            continue
-        month_label = f"{settled.year:04d}-{settled.month:02d}"
+        month_label = f"{period_date.year:04d}-{period_date.month:02d}"
         key = (cat_id, month_label)
         buckets[key] = buckets.get(key, Decimal("0")) + amount
 

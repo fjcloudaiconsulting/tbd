@@ -757,22 +757,18 @@ async def build_world_state(
     # for plans that don't smooth, the points are simply ignored.
     today = utcnow_naive().date()
     history_start = today.replace(day=1) - relativedelta(months=12)
-    # Cash-basis: window + bucket by the effective settled date so a row
-    # dated in month X but settled in month Y counts in Y, consistent with
-    # the list/reports/forecast.
-    txn_rows = (
-        await db.execute(
-            select(Transaction).where(
-                Transaction.org_id == org_id,
-                effective_period_date_expr() >= history_start,
-                effective_period_date_expr() < today.replace(day=1),
-                Transaction.type != TransactionType.TRANSFER,
-            )
+    # Select and group by the same date as the forecast.
+    on = effective_period_date_expr()
+    txn_rows = await db.execute(
+        select(Transaction, on).where(
+            Transaction.org_id == org_id,
+            on >= history_start,
+            on < today.replace(day=1),
+            Transaction.type != TransactionType.TRANSFER,
         )
-    ).scalars().all()
+    )
     monthly: dict[tuple[int, int, int], Decimal] = {}
-    for txn in txn_rows:
-        eff = txn.settled_date or txn.date
+    for txn, eff in txn_rows:
         key = (txn.account_id, eff.year, eff.month)
         sign = (
             Decimal("1")

@@ -254,9 +254,8 @@ async def executed_expense_by_category(
     """Reportable EXPENSE spent in ``[p_start, window_end]``, grouped by the
     row's **own** ``category_id``.
 
-    Spent is ``spent_in_window_filter``: SETTLED rows by ``settled_date``, not
-    purchase date (cash basis — important for credit-card late settlements), and
-    pending card purchases by their own date (TBD-860).
+    Card purchases count on purchase day, even while pending. Other rows
+    count on settlement.
 
     ``reportable_transaction_filter()`` — not a hand-rolled
     ``linked_transaction_id IS NULL`` — is load-bearing and is the whole of D1

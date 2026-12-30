@@ -29,6 +29,7 @@ from app.services import billing_service, currency_service
 from app.services.billing_service import (
     ensure_future_periods,
     period_spend_window_end,
+    plan_future_periods,
     resolve_period,
     resolve_period_for_read,
 )
@@ -46,8 +47,8 @@ async def _compute_spent(
     currency_scope: dict | None = None,
 ) -> Decimal:
     """Sum what is spent in a master category and all its subcategories: settled
-    expenses and pending card purchases (TBD-860), each in the period it settles
-    or is expected to (``spent_in_window_filter``).
+    card purchases (including pending) by purchase day, other settled expenses
+    by settlement day.
 
     ``period_end`` is the **spend window end**, not the period row's stored
     ``end_date``. Every caller resolves it through
@@ -196,12 +197,35 @@ async def is_hidden(
         b.id for b in await list_budgets(db, org_id, budget.period_start, today=today)}
 
 
+async def _add_named_period(
+    db: AsyncSession, org_id: int, period_start: datetime.date, today: datetime.date | None
+) -> None:
+    """Add the stubs only when ``period_start`` is one ensure_future_periods would add (TBD-919).
+
+    A saved period needs nothing, and a date that is not a planned period is
+    refused by ``resolve_period`` without writing anything.
+    """
+    if await billing_service._find_period_by_start(db, org_id, period_start) is not None:
+        return
+    current = await resolve_period_for_read(
+        db, org_id, None, today=today or datetime.date.today())
+    planned = {s for s, _ in await plan_future_periods(db, org_id, current.start_date)}
+    if current.id is None:
+        planned.add(current.start_date)  # no open period: get_current_period creates this one
+    if period_start in planned:
+        await ensure_future_periods(db, org_id=org_id)
+
+
 async def create_budget(
     db: AsyncSession, org_id: int, body: BudgetCreate,
     period_start: datetime.date | None = None,
     *, today: datetime.date | None = None,
 ) -> BudgetResponse:
     """Create a budget for a period. Only master categories allowed.
+
+    An explicit ``period_start`` may name the not-yet-saved period a budget
+    suggestion offers (TBD-919): its stub is materialized on demand so
+    ``resolve_period`` can find it.
 
     ``today`` reaches ``resolve_period`` (TBD-299): that call's fallback arm
     reaches ``get_current_period``, which auto-creates. A caller that has
@@ -217,6 +241,9 @@ async def create_budget(
     if cat.parent_id is not None:
         raise ValidationError("Budgets can only be set for master categories, not subcategories")
 
+    # Materialize the named period's stubs only when it is one they would add.
+    if period_start is not None:
+        await _add_named_period(db, org_id, period_start, today)
     period = await resolve_period(db, org_id, period_start, today=today)
 
     budget = await db.scalar(
@@ -269,6 +296,10 @@ async def create_budgets_bulk(
     is a validation error), then a single query checks the period for
     existing budgets. Any existing budget — or the unique constraint on
     commit, for a concurrent create — is a 409 ``budget_exists``.
+
+    An explicit ``period_start`` may name the not-yet-saved period a budget
+    suggestion offers (TBD-919): its stub is materialized on demand so
+    ``resolve_period`` can find it.
     """
     requested = [item.category_id for item in body.items]
     if len(set(requested)) != len(requested):
@@ -290,6 +321,9 @@ async def create_budgets_bulk(
                 "Budgets can only be set for master categories, not subcategories"
             )
 
+    # Materialize the named period's stubs only when it is one they would add.
+    if body.period_start is not None:
+        await _add_named_period(db, org_id, body.period_start, today)
     period = await resolve_period(db, org_id, body.period_start, today=today)
 
     existing = (await db.execute(

@@ -115,9 +115,7 @@ def _dimension_expr(dim: Dimension, dialect_name: str):
         return Transaction.type
     if dim is Dimension.STATUS:
         return Transaction.status
-    # Time-bucket dimensions. Cash-basis: bucket by the effective settled
-    # date (coalesce(settled_date, date)) so a row dated in month X but
-    # settled in month Y is counted in Y, consistent with the list/forecast.
+    # Time buckets and the date filter share the spending period.
     eff = effective_period_date_expr()
     if dim is Dimension.MONTH:
         if dialect_name == "sqlite":
@@ -167,9 +165,6 @@ def _category_parent_alias():
 
 
 _FILTER_COLUMN: dict[FilterField, Any] = {
-    # Cash-basis: the DATE filter compares against the effective settled
-    # date (coalesce(settled_date, date)), so a date-window filter buckets
-    # rows by when they settled — consistent with the time dimensions.
     FilterField.DATE: effective_period_date_expr(),
     FilterField.AMOUNT: Transaction.amount,
     FilterField.CATEGORY_ID: Transaction.category_id,
@@ -607,12 +602,12 @@ def compile_ast_to_query(
 
     # 4) GROUP BY (only when there are dimensions).
     if dim_exprs:
-        # Group by the raw (unlabeled) expressions; aliased labels can
-        # confuse some MySQL versions inside GROUP BY.
-        raw_group_cols = []
-        for dim in ast.dimensions:
-            raw_group_cols.append(_dimension_expr(dim, dialect_name))
-        stmt = stmt.group_by(*raw_group_cols)
+        # MySQL ONLY_FULL_GROUP_BY cannot match two copies of the card
+        # lookup subquery. Refer to the selected time bucket by its label.
+        stmt = stmt.group_by(*(
+            key if dim in (Dimension.MONTH, Dimension.WEEK, Dimension.DAY) else expr
+            for dim, (key, expr) in zip(ast.dimensions, dim_exprs)
+        ))
 
     # 5) ORDER BY.
     sort = ast.sort

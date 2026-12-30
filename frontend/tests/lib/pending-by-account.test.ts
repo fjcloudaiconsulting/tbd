@@ -18,9 +18,20 @@ function row(date: string, amount: string, extra: Partial<Transaction> = {}): Tr
 }
 
 const total = (rows: Transaction[], periods?: BillingPeriod[], day = 1, today = TODAY) =>
-  pendingByAccount(rows, periods, day, today)[1] ?? 0;
+  pendingByAccount(rows, periods, day, [], today)[1] ?? 0;
 
 describe("pendingByAccount", () => {
+  it("uses the card purchase date but keeps refunds and transfers on settlement", () => {
+    const accounts = [{ id: 1, account_type_slug: "credit_card" }];
+    const dates = { settled_date: "2027-01-03" };
+    const rows = [
+      row("2026-12-30", "50", dates),
+      row("2026-12-30", "12", { ...dates, type: "income" }),
+      row("2026-12-30", "30", { ...dates, linked_transaction_id: 2 }),
+    ];
+    expect(pendingByAccount(rows, [JAN, DEC], 1, accounts, TODAY)[1]).toBe(-50);
+  });
+
   it.each([
     ["the next period is on the roster", [JAN, DEC]],
     ["the current period is the last one", [DEC]],

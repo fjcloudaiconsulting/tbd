@@ -212,7 +212,7 @@ async def baseline(
             ),
             *left_in,
         )
-        .group_by(Transaction.account_id, Transaction.type, eff_date)
+        .group_by(Transaction.account_id, Transaction.type, "eff")
     )
 
     pending_by_account: dict[int, Decimal] = {}
@@ -549,7 +549,7 @@ async def baseline(
             balance_contribution_filter(),
             and_(eff_date > walk_start, eff_date <= min(first_period_end, horizon_end)),
         )
-        .group_by(Transaction.account_id, Transaction.type, eff_date)
+        .group_by(Transaction.account_id, Transaction.type, "eff")
     )).all()
 
     seed_adjustment: dict[int, Decimal] = {}
@@ -654,10 +654,7 @@ def _loan_periods(
 def _as_date(value) -> datetime.date:
     """Coerce a DB-returned effective date to ``datetime.date``.
 
-    ``effective_period_date_expr()`` is a ``COALESCE`` and some drivers hand
-    back a string rather than a date for it. Every caller here uses the value
-    as a dict key, so one un-coerced string would split a day into two buckets
-    that never merge.
+    Normalize text dates so a single day always has one dictionary key.
     """
     if isinstance(value, datetime.datetime):
         return value.date()
