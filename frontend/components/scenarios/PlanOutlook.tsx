@@ -72,7 +72,8 @@ export function leftEachMonth(schedule: PurchaseSchedule) {
   return (Number(last.without_plan) - Number(first.without_plan)) / 12;
 }
 
-function reasonText(r: Reason, names: Map<number, string>, periods: number, money: Money) {
+function reasonText(r: Reason, names: Map<number, string>, schedule: PurchaseSchedule, money: Money) {
+  const periods = schedule.periods.length;
   const name = (r.goal_id != null && names.get(r.goal_id)) || "A purchase";
   switch (r.code) {
     case "missing":
@@ -86,13 +87,17 @@ function reasonText(r: Reason, names: Map<number, string>, periods: number, mone
         ? "The monthly amounts no longer fit if you spend 10% more and earn 10% less than usual."
         : `${name}: late if you spend 10% more and earn 10% less than usual.`;
     case "after_outlook":
-      return `${name}: its date is more than ${periods} months away. ${money(r.amount!)} is not covered yet.`;
+      return Number(r.amount) > 0
+        ? `${name}: its date is more than ${periods} months away. ${money(r.amount!)} is not covered yet.`
+        : `${name}: its date is more than ${periods} months away, so this can still change.`;
     case "no_price":
       return `${name} has no price, so it is not counted.`;
     case "short_history":
       return "You have less than three months of history, so your everyday spending is still a guess.";
     case "below_buffer":
-      return `By ${day(r.on!)} you would have ${money(r.amount!)} less than when this period started.`;
+      return Number(schedule.buffer) > 0
+        ? `By ${day(r.on!)} you would have ${money(r.amount!)} less than when this period started.`
+        : `By ${day(r.on!)} you would be ${money(r.amount!)} below zero.`;
   }
 }
 
@@ -105,7 +110,7 @@ export function PlanOutlook({
 }) {
   useBalancesHidden(); // repaint on Hide balances (TBD-527)
   const money = (value: number | string) => formatMoney(value, schedule.currency);
-  const say = (r: Reason) => reasonText(r, names, schedule.periods.length, money);
+  const say = (r: Reason) => reasonText(r, names, schedule, money);
 
   return (
     <section aria-label="Does this plan fit?" className="space-y-4">
@@ -117,7 +122,7 @@ export function PlanOutlook({
       <p className="text-xs text-text-muted">
         A projection, not advice. It counts your recurring items, pending payments, all card debt,
         your usual everyday spending and your other active plans. Purchases are paid from new money
-        only: what you had when this period started is never used.
+        only: what you had when this period started is never used, and debt is paid off first.
       </p>
     </section>
   );

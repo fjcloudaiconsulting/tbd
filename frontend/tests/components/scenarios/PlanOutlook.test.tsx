@@ -139,6 +139,7 @@ it.each([
   [reason({ code: "small_margin" }), "Sofa: late if you spend 10% more and earn 10% less than usual."],
   [reason({ code: "small_margin", goal_id: null }), "The monthly amounts no longer fit if you spend 10% more and earn 10% less than usual."],
   [reason({ code: "after_outlook", amount: "50.00" }), "Sofa: its date is more than 24 months away. €50.00 is not covered yet."],
+  [reason({ code: "after_outlook", amount: "0.00" }), "Sofa: its date is more than 24 months away, so this can still change."],
   [reason({ code: "no_price", goal_id: 9 }), "Rug has no price, so it is not counted."],
   [reason({ code: "short_history", goal_id: null }), /less than three months of history/],
 ])("explains why it is tight: %#", (r, text) => {
@@ -155,6 +156,12 @@ it("shows a paid purchase without a date or a balance, and what is already saved
   });
   expect(screen.getByText("1. Sofa").closest("li")).toHaveTextContent(/^1\. SofaPaid€900\.00 on .*2027$/);
   expect(screen.getByText("2. Lamp").closest("li")).toHaveTextContent("€50.00 already paid or saved");
+});
+
+it("says how far below zero a household without a buffer ends", () => {
+  show({ answer: "not_yet", buffer: "0.00", purchases: [],
+    reasons: [reason({ code: "below_buffer", goal_id: null, amount: "40.00", on: "2027-04-28" })] });
+  expect(screen.getByText(/By .*Apr.*2027.* you would be €40\.00 below zero\./)).toBeInTheDocument();
 });
 
 it("asks for something to pay for when the plan is empty", () => {

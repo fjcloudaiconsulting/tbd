@@ -336,6 +336,36 @@ async def test_another_active_plan_keeps_its_money(db, started):
     _adds_up(s)
 
 
+@pytest.mark.parametrize("started", [False, True])
+async def test_a_switched_off_goal_does_not_take_the_household_s_bill_along(db, started):
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    bill = await home.series("300", DAY(2026, 5, 20), kind="expense")
+    plan = await home.plan(
+        _buy("900", DAY(2026, 9, 1)),
+        {"name": "Off", "kind": "monthly_spend", "monthly_amount": D(300), "enabled": False,
+         "funding_recurring_id": bill.id})
+    if started:
+        await plan_lifecycle_service.start(db, plan=plan, today=TODAY)
+        await db.commit()
+    s = await home.schedule(plan)
+    assert _available(s) == [D("700.00")] * 4
+    assert s.purchases[0].ready_by == DAY(2026, 6, 30)
+
+
+async def test_the_series_start_made_goes_with_a_switched_off_goal(db):
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan({"name": "Fun", "kind": "monthly_spend", "monthly_amount": D(300)}, _buy("9"))
+    await plan_lifecycle_service.start(db, plan=plan, today=TODAY)
+    await db.commit()
+    assert _available(await home.schedule(plan)) == [D("700.00")] * 4
+    fun, _ = await plan_draft_service.list_goals(db, plan=plan)
+    fun.enabled = False
+    await db.commit()
+    assert _available(await home.schedule(plan)) == [D("1000.00")] * 4
+
+
 async def test_a_monthly_goal_ends_on_its_date(db):
     home = await Home.make(db)
     plan = await home.plan({"name": "Nest", "kind": "savings_target", "monthly_amount": D(50),
@@ -384,6 +414,22 @@ async def test_money_saved_in_the_purchase_s_own_account_counts_once(db):
     assert s.buffer == D(1000)  # checking alone
 
 
+async def test_money_on_its_way_to_the_purchase_s_account_is_not_saved_yet(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await home.series("100", DAY(2026, 5, 25), account=home.pot, occurrence_count=1)
+    await _eats(home, "500", "500", "500")
+    plan = await home.plan(_buy("100", DAY(2026, 5, 12), account_id=home.pot.id))
+    s = await home.schedule(plan)
+    assert (s.answer, [r.code for r in s.reasons], s.purchases[0].saved) == ("tight", ["same_period"], D(0))
+    assert _available(s) == [D("1600.00"), D("1500.00"), D("1500.00"), D("1500.00")]  # once, in May
+    _adds_up(s)
+    home.pot.balance = D(100)
+    await db.commit()
+    s = await home.schedule(plan)
+    assert (s.answer, s.purchases[0].saved, _available(s)[0]) == ("fits", D(100), D("1600.00"))
+
+
 async def test_a_payment_since_start_lowers_what_is_needed_and_a_paid_one_takes_nothing(db):
     home = await Home.make(db)
     await home.series("1000", DAY(2026, 5, 15))
@@ -411,6 +457,7 @@ async def test_a_payment_since_start_lowers_what_is_needed_and_a_paid_one_takes_
     ("9000", DAY(2026, 7, 5), "not_yet", "late"),
     ("90000", None, "not_yet", "missing"),
     ("90000", DAY(2030, 1, 1), "tight", "after_outlook"),
+    ("100", DAY(2030, 1, 1), "tight", "after_outlook"),  # there long before, but 2030 cannot be seen
 ])
 async def test_the_verdict_and_its_reason(db, price, by, answer, code):
     home = await Home.make(db)
@@ -503,6 +550,18 @@ async def test_the_default_buffer_is_the_balance_the_period_started_with(db):
     s = await home.schedule(plan)
     assert (s.buffer, s.buffer_is_default) == (D("1000.00"), True)
     assert s.periods[0].available == D("1700.00")
+
+
+async def test_a_household_in_debt_pays_it_off_first(db):
+    """1000 in cash and 5000 on the card: 99 a month never gets it above zero."""
+    home = await Home.make(db)
+    home.card.balance = D(-5000)
+    await home.series("100", DAY(2026, 5, 15))
+    await _eats(home, "1", "1", "1")
+    s = await home.schedule(await home.plan(_buy("1200")))
+    assert (s.buffer, s.buffer_is_default) == (D(0), True)
+    assert sum(_available(s, PERIODS)) == 0
+    assert s.answer == "not_yet" and s.purchases[0].missing == D(1200)
 
 
 async def test_correcting_a_balance_is_not_new_money(db):
