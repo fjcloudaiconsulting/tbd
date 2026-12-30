@@ -8,10 +8,11 @@ cycle when no period is open at all. The create side resolved an explicit
 suggestion's own period 400ed with "Billing period not found".
 
 ``create_budget`` and ``create_budgets_bulk`` now run
-``ensure_future_periods`` before ``resolve_period`` when a period is named
-and has no row yet — the same materialisation
+``ensure_future_periods`` before ``resolve_period`` only when the named
+period is one the stubs would add — the same materialisation
 ``create_budgets_from_forecast`` and ``copy_budgets_from_period`` already
-did. Naming a saved period adds nothing else, and the no-period path still
+did. Naming a saved period adds nothing else, naming a date that is no
+period writes nothing before the refusal, and the no-period path still
 creates nothing.
 """
 from __future__ import annotations
@@ -152,7 +153,8 @@ async def test_c_no_open_row_saves_to_the_current_cycle_the_suggestion_names(ses
 
 async def test_d_a_start_that_is_no_period_is_still_refused(session_factory):
     """Materialising stubs must not widen the accepted set: a period_start
-    that is neither a saved row nor the planned next stub is still a 400."""
+    that is neither a saved row nor a planned stub is still a 400 — and a
+    refused create writes no period rows."""
     ids = await _seed_org(session_factory, [BillingPeriod(org_id=1, start_date=STALE)])
     not_a_period = CUR + relativedelta(years=5)
     with _client(session_factory, ids) as client:
@@ -169,6 +171,10 @@ async def test_d_a_start_that_is_no_period_is_still_refused(session_factory):
         })
         assert res.status_code == 400
         assert res.json()["detail"] == "Billing period not found"
+
+        async with session_factory() as db:
+            count = await db.scalar(select(func.count()).select_from(BillingPeriod))
+        assert count == 1  # the seeded row alone; the refused creates wrote nothing
 
 
 async def test_e_no_period_start_stays_side_effect_free(session_factory):

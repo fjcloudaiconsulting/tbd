@@ -29,6 +29,7 @@ from app.services import billing_service, currency_service
 from app.services.billing_service import (
     ensure_future_periods,
     period_spend_window_end,
+    plan_future_periods,
     resolve_period,
     resolve_period_for_read,
 )
@@ -196,6 +197,25 @@ async def is_hidden(
         b.id for b in await list_budgets(db, org_id, budget.period_start, today=today)}
 
 
+async def _add_named_period(
+    db: AsyncSession, org_id: int, period_start: datetime.date, today: datetime.date | None
+) -> None:
+    """Add the stubs only when ``period_start`` is one ensure_future_periods would add (TBD-919).
+
+    A saved period needs nothing, and a date that is not a planned period is
+    refused by ``resolve_period`` without writing anything.
+    """
+    if await billing_service._find_period_by_start(db, org_id, period_start) is not None:
+        return
+    current = await resolve_period_for_read(
+        db, org_id, None, today=today or datetime.date.today())
+    planned = {s for s, _ in await plan_future_periods(db, org_id, current.start_date)}
+    if current.id is None:
+        planned.add(current.start_date)  # no open period: get_current_period creates this one
+    if period_start in planned:
+        await ensure_future_periods(db, org_id=org_id)
+
+
 async def create_budget(
     db: AsyncSession, org_id: int, body: BudgetCreate,
     period_start: datetime.date | None = None,
@@ -221,12 +241,9 @@ async def create_budget(
     if cat.parent_id is not None:
         raise ValidationError("Budgets can only be set for master categories, not subcategories")
 
-    # Only touch the future-stub machinery when the named period has no
-    # row yet, so a create for an existing period adds nothing else.
-    if period_start is not None and await billing_service._find_period_by_start(
-        db, org_id, period_start
-    ) is None:
-        await ensure_future_periods(db, org_id=org_id)
+    # Materialize the named period's stubs only when it is one they would add.
+    if period_start is not None:
+        await _add_named_period(db, org_id, period_start, today)
     period = await resolve_period(db, org_id, period_start, today=today)
 
     budget = await db.scalar(
@@ -304,12 +321,9 @@ async def create_budgets_bulk(
                 "Budgets can only be set for master categories, not subcategories"
             )
 
-    # Only touch the future-stub machinery when the named period has no
-    # row yet, so a create for an existing period adds nothing else.
-    if body.period_start is not None and await billing_service._find_period_by_start(
-        db, org_id, body.period_start
-    ) is None:
-        await ensure_future_periods(db, org_id=org_id)
+    # Materialize the named period's stubs only when it is one they would add.
+    if body.period_start is not None:
+        await _add_named_period(db, org_id, body.period_start, today)
     period = await resolve_period(db, org_id, body.period_start, today=today)
 
     existing = (await db.execute(
