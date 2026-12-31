@@ -70,7 +70,6 @@ async def org(db: AsyncSession) -> Organization:
 _ACTOR = {
     "actor_user_id": 1,
     "actor_email": "actor@example.test",
-    "request_id": "rid",
     "ip_address": "127.0.0.1",
 }
 

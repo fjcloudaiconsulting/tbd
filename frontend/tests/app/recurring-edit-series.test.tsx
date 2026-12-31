@@ -15,6 +15,9 @@
  *  E7  A refusal (the next-due guard's 409) is shown in the dialog, which
  *      stays open with the user's input.
  *  E8  A successful save closes the dialog, says so and reloads the list.
+ *  E9  Turning auto-settle on says that payments due before today stay pending
+ *      (TBD-512). Kills: the sentence on a series that is already on, where it
+ *      can be false.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -343,6 +346,29 @@ describe("recurring page: edit series (TBD-762)", () => {
 
     fireEvent.change(field(dialog, "Number of occurrences"), { target: { value: "2" } });
     expect(within(dialog).getByText("3 of 2 done. No more occurrences will be created.")).toBeInTheDocument();
+  });
+
+  it("E9: turning auto-settle on says older payments stay pending; nothing else does", async () => {
+    mockApi();
+    renderWithSWR(<RecurringPage />);
+    const copy = "Payments due before today stay pending.";
+    let dialog = await open("Rent");
+    expect(within(dialog).queryByText(copy)).toBeNull();
+    fireEvent.click(field(dialog, "Auto-settle"));
+    expect(within(dialog).getByText(copy)).toBeInTheDocument();
+    fireEvent.click(field(dialog, "Auto-settle"));
+    expect(within(dialog).queryByText(copy)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Already on: nothing is being turned on, off and back on included.
+    dialog = await open("Sofa");
+    expect(within(dialog).queryByText(copy)).toBeNull();
+    fireEvent.click(field(dialog, "Auto-settle"));
+    expect(within(dialog).queryByText(copy)).toBeNull();
+    fireEvent.click(field(dialog, "Auto-settle"));
+    expect(field(dialog, "Auto-settle").checked).toBe(true);
+    expect(within(dialog).queryByText(copy)).toBeNull();
   });
 
   it("E5: Never sends occurrence_count null", async () => {

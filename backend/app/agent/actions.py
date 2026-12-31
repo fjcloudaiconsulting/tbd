@@ -56,7 +56,6 @@ from app.models.user import User
 from app.rate_limit import limiter, user_rate_limit_key
 from app.rate_limit_overrides import load_rate_limit_overrides
 from app.services import audit_service
-from app import logs
 
 logger = logging.getLogger(__name__)
 
@@ -549,7 +548,6 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
         audit = audit_service.add_audit_event_to_session(
             db, event_type="agent.action.executed", actor_user_id=user_id, actor_email=email,
             target_org_id=org_id, target_org_name=None,
-            request_id=logs.CONTEXT.get({}).get("request_id"),
             ip_address=None,
             outcome="success" if status == ActionStatus.DONE else "failure",
             detail={

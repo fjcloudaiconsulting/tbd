@@ -50,7 +50,6 @@ from app.security import token_cutoff, wait_out_cutoff_second
 from app.services import api_token_service as svc
 from app.services import audit_service, notification_service
 from app.services.notification_templates import agent_token_created
-from app import logs
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +103,6 @@ async def _audit(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome=outcome,
         detail=detail,

@@ -245,6 +245,7 @@ const FIELD_LABELS: Record<string, string> = {
   "recurring_transactions.frequency": "Frequency",
   "recurring_transactions.next_due_date": "Next due date",
   "recurring_transactions.auto_settle": "Settle automatically",
+  "recurring_transactions.auto_settle_from": "Settle payments due from",
   "recurring_transactions.is_active": "Active",
   "recurring_transactions.occurrence_count": "Number of occurrences",
   "recurring_transactions.occurrences_elapsed": "Occurrences so far",

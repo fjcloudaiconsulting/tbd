@@ -177,7 +177,6 @@ async def run_ai_simulation(
     # Pass ``None`` explicitly when there is no request in scope (e.g. a
     # background job) — ``Optional`` says None is allowed, not that it is
     # the right value off-request.
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> dict[str, Any]:
     """Run the AI-enhanced projection for ``scenario`` (or analytic
@@ -346,7 +345,6 @@ async def run_ai_simulation(
             scenario=scenario,
             outcome="failure",
             detail=failure_detail,
-            request_id=request_id,
             ip_address=ip_address,
         )
         return await _baseline()
@@ -391,7 +389,6 @@ async def run_ai_simulation(
                 "proposed": len(provenance_adjustments),
                 "applied_adjustments": 0,
             },
-            request_id=request_id,
             ip_address=ip_address,
         )
         return await _baseline()
@@ -431,7 +428,6 @@ async def run_ai_simulation(
             "applied_adjustments": applied_count,
             "proposed_adjustments": len(provenance_adjustments),
         },
-        request_id=request_id,
         ip_address=ip_address,
     )
     logger.info(
@@ -558,7 +554,6 @@ async def _record_audit(
     scenario: Scenario,
     outcome: str,
     detail: dict[str, Any],
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> None:
     """Best-effort audit-event recording for this AI invocation."""
@@ -569,7 +564,6 @@ async def _record_audit(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome=outcome,  # type: ignore[arg-type]
         detail=detail,

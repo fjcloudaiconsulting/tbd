@@ -900,9 +900,10 @@ async def test_remove_member_blocks_removing_last_owner(session_factory):
         #
         # The actor must be an INACTIVE owner: the active-owner COUNT counts
         # only ACTIVE owners, so an active-owner actor would be counted itself
-        # and the guard could never fire. That is also precisely why this
-        # branch is unreachable through the router (get_current_user rejects
-        # inactive users) — see the F-3 fence.
+        # and the guard could never fire. That is also why the router reaches
+        # this branch only when another request removes the actor while this one
+        # waits (get_current_user rejects inactive users): fenced on MySQL in
+        # test_member_removal_mysql.py. See also the F-3 fence.
         second_owner = (
             await db.execute(select(User).where(User.id == second_owner_id))
         ).scalar_one()
@@ -1016,10 +1017,11 @@ async def test_remove_member_superadmin_reason_wins_over_last_owner(session_fact
     """F-3. Ordering: the superadmin guard precedes both OWNER guards, so the
     strongest protection is the one reported.
 
-    Service-level by necessity: the last-owner branch is UNREACHABLE through
-    the router. It needs an OWNER actor, and `get_current_user` rejects
+    Service-level by necessity: a single request cannot reach the last-owner
+    branch through the router. It needs an OWNER actor, and `get_current_user` rejects
     inactive users (deps.py:56), so via HTTP the actor is an active OWNER of
-    the org and is counted alongside the target — active_owners >= 2, always.
+    the org and is counted alongside the target, unless a concurrent request
+    removes them (test_member_removal_mysql.py).
     An inactive-OWNER actor is constructible only below HTTP.
 
     Kills: the guard appended at the END of the guard block, which would
