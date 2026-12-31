@@ -290,12 +290,15 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
     with:
       image: ${{ matrix.image }}
       context: backend
       file: ${{ matrix.file }}
       target: ${{ matrix.target }}
+    # Signs the pushed image; the key lives in the `release` environment. Not set: built, not signed (TBD-937).
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
 
   frontend-image:
     name: Image (frontend)
@@ -306,10 +309,12 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
     with:
       image: frontend
       context: frontend
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
 
   # Stable aggregate gate. Branch protection / required-check config can
   # point at this single "Backend Checks" context; it passes only when
@@ -762,6 +767,23 @@ jobs:
             exit 1
           fi
 
+      # TBD-917. MySQL-only tests that nothing ran: the migrated schema's types,
+      # defaults and indexes, and the races on agent tokens, OAuth, tag sharing
+      # and merchant sharing. A skip is red, as above.
+      - name: Run the schema, token, OAuth and sharing fences against MySQL
+        working-directory: backend
+        env:
+          PFV_RUN_MYSQL_TESTS: "1"
+          TAG_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+          MERCHANT_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m pytest tests/migrations/test_head_schema_mysql.py tests/agent/test_agent_token_mint_race_mysql.py tests/agent/test_oauth_race_mysql.py tests/services/test_tag_dictionary_mysql.py tests/services/test_merchant_vote_sharing_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/other-mysql-fences.log
+          if grep -q '^SKIPPED' /tmp/other-mysql-fences.log; then
+            echo "a schema, token, OAuth or sharing fence did not run"
+            exit 1
+          fi
+
       # INFRA-122: sessions, single-use tokens and leases live in MySQL. The
       # row-lock race fences (two refreshes of one token, exactly one wins)
       # need a real InnoDB, so they run here, with the INFRA-121 rate-limit
@@ -869,9 +891,11 @@ jobs:
             exit 1
           fi
 
-      # TBD-375. A removal or revocation that waited for another transaction must
-      # see what it did, and its audit row's foreign keys must not deadlock:
-      # row locks and REPEATABLE READ, which SQLite lacks. A skip is red, as above.
+      # TBD-375, TBD-916. A removal or revocation that waited for another transaction
+      # must see what it did, an organization must keep its last owner (the admin
+      # member edit and the user merge included), and the foreign keys of an audit
+      # row must not deadlock: row locks and REPEATABLE READ, which SQLite lacks.
+      # A skip is red, as above.
       - name: Run the member removal fences against MySQL
         working-directory: backend
         env:

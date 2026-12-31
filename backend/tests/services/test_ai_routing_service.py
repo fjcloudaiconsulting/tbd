@@ -96,7 +96,6 @@ def _set_ai_key(monkeypatch):
 _ACTOR = {
     "actor_user_id": 1,
     "actor_email": "actor@example.test",
-    "request_id": "rid",
     "ip_address": "127.0.0.1",
 }
 

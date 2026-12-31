@@ -75,6 +75,24 @@ def _acting_api_token_id() -> Optional[int]:
     return logs.CONTEXT.get({}).get("api_token_id")
 
 
+# Default of ``request_id`` on the two entry points: the caller said nothing, so
+# the builder resolves it. Not ``None``, which means "no request": the scheduler,
+# the catalog job and the operator CLI pass it on purpose and must stay NULL.
+_FROM_CONTEXT: Any = object()
+
+
+def _current_request_id() -> Optional[str]:
+    """The id of the current request, for every audit row (TBD-350).
+
+    Ambient for the same reason as ``_acting_api_token_id``. The log context
+    holds the value ``RequestContextMiddleware`` sanitized, so the row matches
+    the request's log lines. Never read the raw ``X-Request-Id`` header instead:
+    the column is ``String(64)``, and an oversized header would make MySQL
+    reject the row, which ``record_audit_event`` swallows.
+    """
+    return logs.CONTEXT.get({}).get("request_id")
+
+
 def _build_audit_event(
     *,
     event_type: str,
@@ -93,7 +111,7 @@ def _build_audit_event(
         actor_email=actor_email,
         target_org_id=target_org_id,
         target_org_name=target_org_name,
-        request_id=request_id,
+        request_id=_current_request_id() if request_id is _FROM_CONTEXT else request_id,
         ip_address=ip_address,
         outcome=AuditOutcome(outcome),
         detail=detail,
@@ -112,7 +130,7 @@ async def record_audit_event(
     actor_email: str,
     target_org_id: Optional[int],
     target_org_name: Optional[str],
-    request_id: Optional[str],
+    request_id: Optional[str] = _FROM_CONTEXT,
     ip_address: Optional[str],
     outcome: Literal["success", "failure"],
     detail: Optional[dict[str, Any]] = None,
@@ -189,7 +207,7 @@ def add_audit_event_to_session(
     actor_email: str,
     target_org_id: Optional[int],
     target_org_name: Optional[str],
-    request_id: Optional[str],
+    request_id: Optional[str] = _FROM_CONTEXT,
     ip_address: Optional[str],
     outcome: Literal["success", "failure"],
     detail: Optional[dict[str, Any]] = None,

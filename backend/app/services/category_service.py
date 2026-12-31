@@ -941,7 +941,6 @@ async def move_subcategory(
     actor_user_id: int,
     actor_email: str,
     actor_org_name: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> CategoryMoveResult:
     """Move ``subcategory_id`` under ``target_parent_id``.
@@ -975,7 +974,6 @@ async def move_subcategory(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=actor_org_name,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -1013,7 +1011,6 @@ async def batch_move_subcategories(
     actor_user_id: int,
     actor_email: str,
     actor_org_name: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> BatchMoveResult:
     """Atomic batch move (section 3.C).
@@ -1093,7 +1090,6 @@ async def batch_move_subcategories(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=actor_org_name,
-            request_id=request_id,
             ip_address=ip_address,
             outcome="success",
             detail={
@@ -1365,7 +1361,6 @@ async def delete_category_with_migration(
     actor_user_id: int,
     actor_email: str,
     actor_org_name: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> tuple[CategoryDeleteResult, bool]:
     """Delete ``category_id`` with optional migration target.
@@ -1385,7 +1380,7 @@ async def delete_category_with_migration(
         return await _delete_category_no_dependents(
             db, cat=cat, org_id=org_id,
             actor_user_id=actor_user_id, actor_email=actor_email,
-            actor_org_name=actor_org_name, request_id=request_id,
+            actor_org_name=actor_org_name,
             ip_address=ip_address,
         ), False
 
@@ -1468,7 +1463,6 @@ async def delete_category_with_migration(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=actor_org_name,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -1521,7 +1515,6 @@ async def _delete_category_no_dependents(
     actor_user_id: int,
     actor_email: str,
     actor_org_name: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> CategoryDeleteResult:
     """No-dependents delete path. The 204 path."""
@@ -1544,7 +1537,6 @@ async def _delete_category_no_dependents(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=actor_org_name,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={

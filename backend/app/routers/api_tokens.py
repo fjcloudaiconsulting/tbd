@@ -26,8 +26,6 @@ Security-critical paths:
   failure; ``api_token.revoked``; ``api_token.revoked_all`` (with count).
   Detail carries name/scope/expiry/prefix — never the secret.
 """
-from typing import Optional
-
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -45,16 +43,11 @@ from app.schemas.api_token import ApiTokenOut, MintTokenRequest, MintTokenRespon
 from app.schemas.common import ListEnvelope
 from app.services import api_token_service, audit_service, notification_service
 from app.services.notification_templates import api_token_created as _tpl_api_token_created
-from app import logs
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/system/api-tokens", tags=["api-tokens"])
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def require_superadmin(
@@ -208,7 +201,6 @@ async def mint_token(
                 actor_email=actor_email,
                 target_org_id=None,
                 target_org_name=None,
-                request_id=_request_id(),
                 ip_address=get_client_ip(request),
                 outcome="failure",
                 detail={
@@ -237,7 +229,6 @@ async def mint_token(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -341,7 +332,6 @@ async def revoke_token(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -380,7 +370,6 @@ async def revoke_all_tokens(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"count": count, "created_by": actor_email},

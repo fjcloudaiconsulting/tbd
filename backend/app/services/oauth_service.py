@@ -54,7 +54,6 @@ from app.services.api_token_service import (
     sha256_hex,
     token_hash_candidates,
 )
-from app import logs
 
 logger = logging.getLogger(__name__)
 
@@ -642,7 +641,6 @@ async def _revoke(
         actor_email=snap.pop("owner_email"),
         target_org_id=org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=ip,
         outcome="success",
         detail={**snap, "reason": reason},

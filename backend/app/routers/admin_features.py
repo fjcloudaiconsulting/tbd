@@ -55,7 +55,6 @@ from app.services.feature_gate import (
     org_preference_key,
     upsert_org_setting,
 )
-from app import logs
 
 logger = logging.getLogger(__name__)
 
@@ -105,11 +104,6 @@ class PlatformAIBody(BaseModel):
 
 
 # ─── misc helpers ─────────────────────────────────────────────────────────
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 def _feature_from_str(name: str) -> Feature:
@@ -202,7 +196,6 @@ async def set_global_feature(
     # Snapshot actor before any await that could expire the ORM object
     actor_user_id = current_user.id
     actor_email = current_user.email
-    req_id = _request_id()
     ip = get_client_ip(request)
 
     # Read the current value for the audit detail
@@ -227,7 +220,6 @@ async def set_global_feature(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=req_id,
         ip_address=ip,
         outcome="success",
         detail={"feature": feat.value, "old": old_value, "new": body.value},
@@ -311,7 +303,6 @@ async def set_org_feature(
     actor_user_id = current_user.id
     actor_email = current_user.email
     org_name = org.name
-    req_id = _request_id()
     ip = get_client_ip(request)
 
     key = feature_setting_key(feat)
@@ -347,7 +338,6 @@ async def set_org_feature(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=org_name,
-        request_id=req_id,
         ip_address=ip,
         outcome="success",
         detail={"feature": feat.value, "old": old_value, "new": body.value},
@@ -489,7 +479,6 @@ async def set_platform_ai(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={

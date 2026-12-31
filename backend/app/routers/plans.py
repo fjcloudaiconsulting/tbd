@@ -27,10 +27,6 @@ router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
 logger = logging.getLogger(__name__)
 
 
-def _request_id() -> str | None:
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 async def _audit_plan(
     session_factory, request: Request, *, event_type: str, actor_id: int,
     actor_email: str, detail: dict,
@@ -49,7 +45,6 @@ async def _audit_plan(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,
