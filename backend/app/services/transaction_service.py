@@ -458,7 +458,7 @@ async def _series_sync_targets(
 
     ⚠ Lock order: both callers hold the template when they get here, so this
     takes template -> pending rows, while ``_settle_due_auto`` takes due
-    pending rows -> template. That is the TBD-512 edge the account block below
+    pending rows -> template. That is the TBD-926 edge the account block below
     describes, now also reached by ``update_recurring`` (amount) and by two
     concurrent "this and future" edits of different siblings. InnoDB resolves
     it by aborting one side (1213); nothing here retries.
@@ -729,7 +729,7 @@ async def _propagate_fields_to_series(
         # transaction rows BEFORE the template, so an edit that already holds
         # the template can meet one of those rows below and InnoDB aborts one
         # side as a deadlock. Same order, same edge, as description/category;
-        # tracked as TBD-512. When the description changed too, the template
+        # tracked as TBD-926. When the description changed too, the template
         # row is already locked earlier in this function, by the description
         # UPDATE above, so the edit holds it for longer than this block.
         # TBD-600: never onto a transfer template. Its two accounts are edited
