@@ -846,11 +846,13 @@ async def test_the_year_ahead_counts_everyday_money(db):
 
 async def test_the_year_ahead_is_what_is_left_after_the_plan_s_monthly_amounts(db):
     """1300 a month, and a yearly bill of 3000 in September. The 2000 bought in
-    July is in the balances, and this month is not a whole one."""
+    July is in the balances. The year starts after this month, which 700 spent
+    today makes unlike the others."""
     home = await Home.make(db)
     await home.series("2000", DAY(2026, 5, 15))
     await home.series("3000", DAY(2026, 9, 20), kind="expense", frequency="yearly")
     await _eats(home, "500", "500", "500")
+    await home.row(TODAY, "700", moves=True)
     s = await home.schedule(await home.plan(_buy("2000", DAY(2026, 7, 10)), monthly_budget=D(200)))
     assert (s.year_ahead.monthly, s.year_ahead.total) == (D(1050), D(12600))
     assert s.year_ahead.short == [DAY(2026, 9, 1)]
