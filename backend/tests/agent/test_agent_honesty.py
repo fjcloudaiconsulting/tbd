@@ -40,6 +40,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import JSON, delete, func, select, update
 
+from app._time import utcnow_naive
 from app.agent import actions, registry
 from app.config import settings as app_settings
 from app.agent.registry import Change, Preview, ToolSpec
@@ -966,6 +967,7 @@ SENSITIVE_SCENARIOS = [
 # ── the budget and category tools (TBD-666) ───────────────────────────────
 
 NEXT = P_START + relativedelta(months=1)
+LATER = NEXT + relativedelta(months=1)
 
 
 async def _rent(f, a):
@@ -1193,6 +1195,38 @@ async def _owner_missing_some(f, a):
         await db.commit()
 
 
+async def _lump_plan(f, a):
+    """A started plan whose lump goal is funded by a one-payment series due in
+    NEXT: the Budget on the plan's master category is in NEXT, and LATER is a
+    stub with none — moving the series' due date re-budgets it (TBD-906)."""
+    [a["plan_cat"]] = await _ids(f, Category(org_id=a["org"], name="Trip",
+                                             type=CategoryType.EXPENSE))
+    [a["lump_cat"]] = await _ids(f, Category(org_id=a["org"], name="Flights",
+                                             type=CategoryType.EXPENSE, parent_id=a["plan_cat"]))
+    [a["lump_series"]] = await _ids(f, RecurringTransaction(
+        org_id=a["org"], account_id=a["acct"], category_id=a["lump_cat"], description="Flights",
+        amount=Decimal("600.00"), type="expense", frequency=Frequency("monthly"),
+        next_due_date=NEXT, occurrence_count=1))
+    [a["plan"]] = await _ids(f, Scenario(
+        org_id=a["org"], user_id=a["member"], name="Trip", scenario_type=ScenarioType.TRIP,
+        params_json={}, status=ScenarioStatus.ACTIVE, currency="EUR",
+        category_id=a["plan_cat"], started_at=utcnow_naive()))
+    await _add(
+        f,
+        PlanGoal(org_id=a["org"], scenario_id=a["plan"], name="Flights",
+                 tier=PlanGoalTier.ESSENTIAL, kind=PlanGoalKind.LUMP, enabled=True,
+                 category_id=a["lump_cat"], funding_recurring_id=a["lump_series"],
+                 target_amount=Decimal("600.00")),
+        BillingPeriod(org_id=a["org"], start_date=NEXT,
+                      end_date=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
+        BillingPeriod(org_id=a["org"], start_date=LATER,
+                      end_date=LATER + relativedelta(months=1) - datetime.timedelta(days=1)),
+        Budget(org_id=a["org"], category_id=a["plan_cat"], amount=Decimal("600.00"),
+               period_start=NEXT,
+               period_end=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
+    )
+
+
 PLANNING_SCENARIOS = [
     ("budget-create-in-the-open-period", _tool("budgets_create", category_id="@rent", amount="900.00"), _rent, False),
     ("budget-create-over-a-plans-empty-budget", _tool("budgets_create", category_id="@rent", amount="900.00"),
@@ -1246,6 +1280,11 @@ PLANNING_SCENARIOS = [
     ("category-delete-in-use-migrates", _tool("categories_delete", category_id="@c1", target_category_id="@c2"),
      _seq(_floor, _in_use), False),
     ("category-restore-recommended", _tool("categories_restore_recommended"), _owner_missing_some, False),
+    # TBD-906: a moved purchase re-budgets the plan it funds.
+    ("recurring-money-moves-a-plans-purchase",
+     _tool("recurring_update_money", recurring_id="@lump_series",
+           next_due_date=LATER.isoformat()),
+     _lump_plan, False),
 ]
 
 
