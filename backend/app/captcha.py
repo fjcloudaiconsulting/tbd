@@ -1,8 +1,11 @@
 """CAPTCHA verification — Cloudflare Turnstile siteverify.
 
-The register endpoint calls ``verify_captcha`` BEFORE any DB work or
-email send. Fail-closed by design: any non-OK result (rejection,
-timeout, network error, hostname/action mismatch) refuses registration.
+``POST /api/v1/auth/signup/start`` calls ``verify_captcha`` before the
+handler runs any query or queues an email. Only the rate limiter touches
+the database earlier: it counts the request in MySQL before the handler
+starts. ``/api/v1/auth/register`` is first-user setup only and has no
+captcha. Fail-closed by design: any non-OK result (rejection,
+timeout, network error, hostname/action mismatch) refuses the sign-up.
 
 The token is never logged. Only stable diagnostic fields (provider
 error codes, expected vs. observed hostname/action, latency) are
@@ -65,7 +68,7 @@ async def verify_captcha(token: str | None, remote_ip: str | None) -> CaptchaVer
     When ``captcha_required`` is False the function short-circuits with
     ``reason=disabled, ok=True`` — the caller may still bypass
     verification entirely, but treating disabled as ok keeps the
-    register handler's control flow linear.
+    ``signup_start`` handler's control flow linear.
     """
     if not app_settings.captcha_required:
         return CaptchaVerifyResult(ok=True, reason=REASON_DISABLED)
@@ -112,8 +115,8 @@ async def verify_captcha(token: str | None, remote_ip: str | None) -> CaptchaVer
         # ``TimeoutError`` — an ``OSError`` subclass deriving from
         # NEITHER ``httpx.TimeoutException`` nor ``httpx.HTTPError``, so
         # without this name it would escape ``verify_captcha`` entirely.
-        # This function's contract is "never raises" and the register
-        # handler leans on it: ``routers/auth.py`` calls it with no
+        # This function's contract is "never raises" and ``signup_start``
+        # leans on it: ``routers/auth.py`` calls it with no
         # ``try`` and ``main.py`` registers no generic ``Exception``
         # handler, so an escape is an unhandled 500 on a public, pre-auth
         # endpoint — exactly the failure TBD-179 existed to fix.

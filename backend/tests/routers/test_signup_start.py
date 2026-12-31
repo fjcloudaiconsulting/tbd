@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -244,8 +244,55 @@ async def test_start_setup_required_on_empty_install(session_factory, captcha_ok
         res = _start(client, "first@example.com")
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "setup_required"
-    assert captcha_ok == []
+    assert [token for token, _ in captcha_ok] == ["tok"]
     assert all(m.await_count == 0 for m in senders.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "seeded, captcha_passes, expected",
+    [
+        (True, False, (400, "captcha_failed")),
+        (False, False, (400, "captcha_failed")),
+        (True, True, (202, None)),
+        (False, True, (403, "setup_required")),
+    ],
+)
+async def test_start_runs_no_query_before_the_captcha(
+    session_factory, senders, monkeypatch, seeded, captcha_passes, expected
+):
+    """TBD-355: the handler runs no SQL until the captcha has answered, and a
+    refused captcha never reads ``users``, on an empty install too.
+
+    The rate limiter does write before the handler, on its own engine, so its
+    statements are not in this list.
+    """
+    if seeded:
+        await _seed(session_factory)
+    statements: list[str] = []
+    event.listen(
+        session_factory.kw["bind"].sync_engine,
+        "before_cursor_execute",
+        lambda conn, cursor, statement, *_: statements.append(statement),
+    )
+    before_captcha: list[list[str]] = []
+
+    async def _verify(token, remote_ip):
+        before_captcha.append(list(statements))
+        reason = REASON_OK if captcha_passes else REASON_PROVIDER_REJECTED
+        return CaptchaVerifyResult(ok=captcha_passes, reason=reason)
+
+    monkeypatch.setattr(app_settings, "captcha_required", True)
+    monkeypatch.setattr(auth_module, "verify_captcha", _verify)
+    with TestClient(_make_app(session_factory)) as client:
+        res = _start(client, "new@example.com")
+
+    detail = res.json()["detail"]
+    code = detail["code"] if isinstance(detail, dict) else None
+    assert (res.status_code, code) == expected
+    assert before_captcha == [[]]
+    # Also the control: a passed captcha does read users, so the listener sees SQL.
+    assert any("FROM users" in s for s in statements) is captcha_passes
 
 
 @pytest.mark.asyncio
