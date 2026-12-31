@@ -33,18 +33,12 @@ from app.services.category_service import (
     validate_category_type_change,
 )
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
-from app import logs
 
 router = APIRouter(prefix="/api/v1/categories", tags=["categories"])
 
 logger = logging.getLogger(__name__)
 
 Parent = aliased(Category)
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def _actor_org_name(db: AsyncSession, org_id: int) -> str:
@@ -233,7 +227,6 @@ async def restore_recommended_categories_endpoint(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=org_name,
-        request_id=_request_id(),
         ip_address=ip_address,
         outcome="success",
         detail={"created_count": created_count},
@@ -291,7 +284,6 @@ async def create_category(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=org_name,
-        request_id=_request_id(),
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -434,7 +426,6 @@ async def update_category(
             actor_email=current_user.email,
             target_org_id=current_user.org_id,
             target_org_name=org_name,
-            request_id=_request_id(),
             ip_address=ip_address,
             outcome="success",
             detail={
@@ -461,7 +452,6 @@ async def update_category(
             actor_email=current_user.email,
             target_org_id=current_user.org_id,
             target_org_name=org_name,
-            request_id=_request_id(),
             ip_address=ip_address,
             outcome="success",
             detail={
@@ -554,7 +544,6 @@ async def move_category_endpoint(
             actor_user_id=current_user.id,
             actor_email=current_user.email,
             actor_org_name=org_name,
-            request_id=_request_id(),
             ip_address=ip_address,
         )
     except NotFoundError as exc:
@@ -594,7 +583,6 @@ async def batch_move_endpoint(
             actor_user_id=current_user.id,
             actor_email=current_user.email,
             actor_org_name=org_name,
-            request_id=_request_id(),
             ip_address=ip_address,
         )
     except NotFoundError as exc:
@@ -641,7 +629,6 @@ async def delete_category(
             actor_user_id=current_user.id,
             actor_email=current_user.email,
             actor_org_name=org_name,
-            request_id=_request_id(),
             ip_address=ip_address,
         )
     except NotFoundError as exc:

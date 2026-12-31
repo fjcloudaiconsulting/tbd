@@ -1,5 +1,5 @@
 import datetime
-from typing import Literal, Optional
+from typing import Literal
 
 import logging
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -54,12 +54,6 @@ from app.services import (
 )
 from app.services.currency_service import normalise_currency
 from app.services.exceptions import NotFoundError, ValidationError
-from app import logs
-
-
-def _request_id() -> Optional[str]:
-    """Return the log-bound request_id, if any."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 # Dedicated logger for the suggestions endpoint so its events are easy
@@ -487,7 +481,6 @@ async def record_batch_audit(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=ip_address,
         outcome="success" if response.error_count == 0 else "failure",
         detail={

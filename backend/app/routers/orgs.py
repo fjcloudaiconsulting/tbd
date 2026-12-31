@@ -34,16 +34,10 @@ from app.rate_limit_overrides import dynamic_limit, load_rate_limit_overrides
 from app.schemas.orgs import OrgRenameRequest, OrgResponse
 from app.services import audit_service, notification_service, org_service
 from app.services.notification_templates import org_renamed as _tpl_org_renamed
-from app import logs
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/orgs", tags=["orgs"])
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 @router.patch(
@@ -133,7 +127,6 @@ async def rename_org_endpoint(
             actor_email=actor_email,
             target_org_id=target_org_id,
             target_org_name=new_name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={"old_name": old_name, "new_name": new_name},
@@ -178,7 +171,6 @@ async def rename_org_endpoint(
             actor_email=actor_email,
             target_org_id=target_org_id,
             target_org_name=attempted_name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={"attempted_name": attempted_name},

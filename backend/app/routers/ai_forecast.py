@@ -56,7 +56,6 @@ from app.services.ai_forecast_refine_token_estimate import Scope, _duration_band
 # time, silently.
 from app.services.feature_gate import Feature
 from app.services.feature_gate import require_feature as require_product_area
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -187,10 +186,6 @@ async def refine_forecast_endpoint(
             actor_email=current_user.email,
             target_org_id=current_user.org_id,
             target_org_name=None,
-            # Read the request_id from the log context so the
-            # audit row correlates with the access log for this HTTP
-            # call. Generating a fresh UUID here would orphan the row.
-            request_id=logs.CONTEXT.get({}).get("request_id"),
             ip_address=get_client_ip(request),
             outcome=outcome,
             detail=detail,
@@ -293,7 +288,6 @@ async def suggest(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         # Nothing to suggest is the user's data, not a failure.
         outcome="success" if out.fallback_reason in (None, "nothing_to_suggest") else "failure",

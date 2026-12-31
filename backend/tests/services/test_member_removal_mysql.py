@@ -1,4 +1,5 @@
-"""TBD-375: member removal and invitation revocation under REAL row locks.
+"""Member removal, invitation revocation (TBD-375) and the last-owner check on
+every path that has one (TBD-916) under REAL row locks.
 
 Run with MEMBER_REMOVAL_MYSQL_URL=mysql+aiomysql://... pointing at a disposable
 database already at ``alembic upgrade head``. SQLite has no row locks and no
@@ -20,7 +21,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import Depends, FastAPI, Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app._time import utcnow_naive
@@ -30,9 +31,9 @@ from app.models.audit_event import AuditEvent
 from app.models.invitation import Invitation
 from app.models.user import Organization, Role, User
 from app.rate_limit import limiter
-from app.routers import org_members
+from app.routers import admin_orgs, admin_users, org_members
 from app.security import create_invitation_token
-from app.services import audit_service, invitation_service
+from app.services import admin_org_members_service, audit_service, invitation_service
 
 URL = os.environ.get("MEMBER_REMOVAL_MYSQL_URL")
 if not URL:
@@ -57,7 +58,11 @@ async def factory():
     finally:
         async with eng.begin() as conn:
             for org_id in _CREATED_ORGS:
-                await conn.execute(delete(AuditEvent).where(AuditEvent.target_org_id == org_id))
+                # A merge's audit row names no org, only its actor.
+                users = select(User.id).where(User.org_id == org_id)
+                await conn.execute(delete(AuditEvent).where(
+                    or_(AuditEvent.target_org_id == org_id, AuditEvent.actor_user_id.in_(users))
+                ))
                 await conn.execute(delete(Invitation).where(Invitation.org_id == org_id))
                 await conn.execute(delete(User).where(User.org_id == org_id))
                 await conn.execute(delete(Organization).where(Organization.id == org_id))
@@ -79,7 +84,7 @@ def sent(monkeypatch):
 
 @pytest_asyncio.fixture
 async def org(factory):
-    """An owner, two admins and a pending invitation."""
+    """An owner, two admins, a platform superadmin and a pending invitation."""
     tag = uuid.uuid4().hex[:8]
     async with factory() as db:
         row = Organization(name=f"removal-{tag}", billing_cycle_day=1)
@@ -89,8 +94,9 @@ async def org(factory):
         users = [
             User(org_id=row.id, username=f"r{tag}{i}", email=f"r{tag}{i}@example.com",
                  password_hash="x", role=role, is_active=True, email_verified=True)
-            for i, role in enumerate((Role.OWNER, Role.ADMIN, Role.ADMIN))
+            for i, role in enumerate((Role.OWNER, Role.ADMIN, Role.ADMIN, Role.MEMBER))
         ]
+        users[3].is_superadmin = True
         db.add_all(users)
         await db.flush()
         inv = Invitation(
@@ -101,12 +107,17 @@ async def org(factory):
         db.add(inv)
         await db.commit()
     return SimpleNamespace(
-        id=row.id, owner=users[0], admin=users[1], other=users[2], inv=inv, tag=tag
+        id=row.id, owner=users[0], admin=users[1], other=users[2], platform=users[3],
+        inv=inv, tag=tag,
     )
 
 
 def _delete(factory, actor_id: int, path: str) -> asyncio.Task:
-    """The DELETE as ``actor_id``, whose row is loaded on the request session as
+    return _request(factory, actor_id, "DELETE", f"/orgs{path}")
+
+
+def _request(factory, actor_id: int, method: str, path: str, json=None) -> asyncio.Task:
+    """The request as ``actor_id``, whose row is loaded on the request session as
     in production: that read opens the snapshot a later plain read would use."""
     app = FastAPI()
     app.state.limiter = limiter
@@ -122,12 +133,13 @@ def _delete(factory, actor_id: int, path: str) -> asyncio.Task:
     app.dependency_overrides[get_db] = db_override
     app.dependency_overrides[get_current_user] = actor
     app.dependency_overrides[get_session_factory] = lambda: factory
-    app.include_router(org_members.router)
+    for module in (org_members, admin_orgs, admin_users):
+        app.include_router(module.router)
 
     async def call() -> int:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return (await client.delete(f"/api/v1/orgs{path}")).status_code
+            return (await client.request(method, f"/api/v1{path}", json=json)).status_code
 
     return asyncio.create_task(call())
 
@@ -208,8 +220,16 @@ async def test_a_removal_does_not_deadlock_with_the_members_own_write(factory, o
 @pytest.mark.asyncio
 async def test_two_admins_removing_each_other_do_not_deadlock(factory, org) -> None:
     """Each audit row locks its actor, the other request's target. Kills
-    locking the target alone."""
-    pair = (org.admin.id, org.other.id)
+    locking the target alone.
+
+    The owner gets the highest id of the three: the owners are locked too, in id
+    order, and with a lower id both requests would queue there and never overlap."""
+    async with factory() as db:
+        (await db.get(User, org.owner.id)).role = Role.ADMIN
+        (await db.get(User, org.other.id)).role = Role.OWNER
+        await db.commit()
+    pair = (org.owner.id, org.admin.id)
+    assert max(pair) < org.other.id
     for _ in range(10):
         async with factory() as db:
             for user_id in pair:
@@ -249,3 +269,92 @@ async def test_a_refusal_records_the_role_it_was_refused_for(factory, org) -> No
     (row,) = await _events(factory, org)
     assert row.detail["reason"] == invitation_service.CODE_OWNER_REMOVAL_REQUIRES_OWNER
     assert row.detail["target_role"] == "owner"
+
+
+def _change(factory, org, kind: str) -> asyncio.Task:
+    """A request that takes ``org.other`` out of the owners."""
+    if kind == "remove":
+        return _delete(factory, org.owner.id, f"/members/{org.other.id}")
+    if kind == "merge":
+        return _request(factory, org.platform.id, "POST", "/admin/users/merge",
+                        {"source_user_id": org.other.id, "target_user_id": org.admin.id})
+    body = {"role": "member"} if kind == "demote" else {"is_active": False}
+    return _request(
+        factory, org.platform.id, "PATCH", f"/admin/orgs/{org.id}/members/{org.other.id}", body
+    )
+
+
+async def _active_owners(factory, org) -> list[int]:
+    async with factory() as db:
+        return list(await db.scalars(select(User.id).where(
+            User.org_id == org.id, User.role == Role.OWNER, User.is_active.is_(True)
+        )))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("promoted", ["before", "during the wait"])
+@pytest.mark.parametrize("kind", ["remove", "demote", "deactivate", "merge"])
+async def test_the_last_owner_stays_when_the_request_waited(factory, org, kind, promoted) -> None:
+    """The other transaction holds one owner's row, the request waits for it, and
+    only then does that owner leave. Kills a count from the request's snapshot, a
+    target judged as it was before the wait, and the target locked first."""
+    async def promote(db) -> None:
+        (await db.get(User, org.other.id)).role = Role.OWNER
+        await db.flush()
+
+    if promoted == "before":
+        async with factory() as db:
+            await promote(db)
+            await db.commit()
+    async with factory() as first:
+        await first.execute(select(User.id).where(User.id == org.owner.id).with_for_update())
+        request = _change(factory, org, kind)
+        await _assert_blocked(request)
+        if promoted != "before":
+            await promote(first)
+        await admin_org_members_service.update_member(
+            first, org_id=org.id, user_id=org.owner.id, actor=org.platform, is_active=False
+        )
+        await first.commit()
+    assert await request == 409
+    assert await _active_owners(factory, org) == [org.other.id]
+
+
+@pytest.mark.asyncio
+async def test_two_owners_removing_each_other_leave_one(factory, org) -> None:
+    pair = (org.owner.id, org.other.id)
+    for _ in range(10):
+        async with factory() as db:
+            for user_id in pair:
+                user = await db.get(User, user_id)
+                user.role, user.is_active = Role.OWNER, True
+            await db.commit()
+        assert sorted(await asyncio.gather(
+            _delete(factory, pair[0], f"/members/{pair[1]}"),
+            _delete(factory, pair[1], f"/members/{pair[0]}"),
+        )) == [204, 409]
+        assert len(await _active_owners(factory, org)) == 1
+    reasons = [e.detail["reason"] for e in await _events(factory, org) if e.outcome == "failure"]
+    assert reasons == [invitation_service.CODE_LAST_ACTIVE_OWNER] * 10
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["deactivate", "merge"])
+async def test_an_admin_change_does_not_deadlock_with_the_members_own_write(
+    factory, org, kind
+) -> None:
+    """As for the removal above: the member's request locks the member, then the
+    org. Kills an exclusive org lock in the admin paths."""
+    async with factory() as own:
+        await own.execute(
+            select(User.id).where(User.id == org.other.id).with_for_update(read=True)
+        )
+        change = _change(factory, org, kind)
+        await _assert_blocked(change)
+        audit_service.add_audit_event_to_session(
+            own, event_type="test.own_write", actor_user_id=org.other.id,
+            actor_email=org.other.email, target_org_id=org.id, target_org_name=None,
+            request_id=None, ip_address=None, outcome="success",
+        )
+        await own.commit()
+    assert await change == 200

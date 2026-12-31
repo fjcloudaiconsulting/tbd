@@ -28,13 +28,17 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import Organization, Role, User
 from app.security import session_cutoff
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
-from app.services.invitation_service import CODE_TARGET_IS_SUPERADMIN
+from app.services.invitation_service import (
+    CODE_TARGET_IS_SUPERADMIN,
+    active_owner_count,
+    lock_members,
+)
 
 # ``CODE_TARGET_IS_SUPERADMIN`` is the ``ConflictError.code`` of the
 # platform-superadmin guard; the router answers it with 403 (BE-30: branch on
@@ -46,33 +50,6 @@ from app.services.invitation_service import CODE_TARGET_IS_SUPERADMIN
 # the org-scoped set; platform roles (e.g. superadmin) are managed on
 # a different surface.
 _ASSIGNABLE_ROLES = frozenset({Role.OWNER, Role.ADMIN, Role.MEMBER})
-
-
-async def _load_target_member(
-    db: AsyncSession, *, org_id: int, user_id: int
-) -> User:
-    target = (
-        await db.execute(
-            select(User).where(User.id == user_id, User.org_id == org_id)
-        )
-    ).scalar_one_or_none()
-    if target is None:
-        raise NotFoundError("Member")
-    return target
-
-
-async def _active_owner_count(db: AsyncSession, *, org_id: int) -> int:
-    return (
-        await db.scalar(
-            select(func.count())
-            .select_from(User)
-            .where(
-                User.org_id == org_id,
-                User.role == Role.OWNER,
-                User.is_active.is_(True),
-            )
-        )
-    ) or 0
 
 
 async def list_members(db: AsyncSession, *, org_id: int) -> list[dict]:
@@ -135,7 +112,10 @@ async def update_member(
     if role is not None and role not in _ASSIGNABLE_ROLES:
         raise ValidationError(f"Cannot assign role {role.value!r}")
 
-    target = await _load_target_member(db, org_id=org_id, user_id=user_id)
+    members = await lock_members(db, org_id, user_id)
+    target = members.get(user_id)
+    if target is None:
+        raise NotFoundError("Member")
 
     if target.is_superadmin:
         raise ConflictError(
@@ -162,8 +142,7 @@ async def update_member(
     )
 
     if (will_become_inactive or will_be_demoted) and target.role == Role.OWNER:
-        active_owners = await _active_owner_count(db, org_id=org_id)
-        if active_owners <= 1:
+        if active_owner_count(members) <= 1:
             raise ConflictError(
                 "Cannot remove the last active owner of the organization"
             )

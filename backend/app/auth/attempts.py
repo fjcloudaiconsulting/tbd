@@ -31,7 +31,7 @@ import time
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app import logs, rate_limit_db, state_db
+from app import rate_limit_db, state_db
 from app.rate_limit import get_client_ip
 from app.security import MFA_CHALLENGE_TTL_SECONDS
 from app.services import audit_service
@@ -166,7 +166,6 @@ async def audit_window_filled(
         actor_email=user_email,
         target_org_id=user_org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome="failure",
         detail={"failures": failures, "window_seconds": FAILURE_WINDOW_SECONDS},

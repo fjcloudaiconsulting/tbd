@@ -38,7 +38,6 @@ from app.services.notification_templates import (
     user_email_change_requested_old_address as _tpl_user_email_change_requested_old_address,
     user_password_changed as _tpl_user_password_changed,
 )
-from app import logs
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +45,6 @@ EMAIL_CHANGE_SECOND_FACTOR_DETAIL = (
     "An authenticator or recovery code is required to change the email of an account with two-factor on"
 )
 
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 _USERNAME_RE = re.compile(USERNAME_PATTERN)
 
@@ -298,7 +293,6 @@ async def update_profile(
             actor_email=current_user.email,
             target_org_id=current_user.org_id,
             target_org_name=current_user.organization.name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={
@@ -333,7 +327,6 @@ async def update_profile(
             actor_email=old_email_for_audit,
             target_org_id=current_user.org_id,
             target_org_name=current_user.organization.name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={
@@ -481,7 +474,6 @@ async def cancel_pending_email(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"cancelled_pending_email": cancelled_pending_email},
@@ -569,7 +561,6 @@ async def change_password(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={"password_set_initial": was_initial_password_set},

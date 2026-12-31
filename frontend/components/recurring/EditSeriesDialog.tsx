@@ -281,6 +281,11 @@ export default function EditSeriesDialog({ item, onCancel, onSaved }: Props) {
           progress={progress}
           countError={countError}
         />
+        {/* Only when this edit turns it on: a series that already settles
+            automatically may have no start day, and then settles all it owes. */}
+        {autoSettle && !item.auto_settle && (
+          <p className="text-xs text-text-muted">Payments due before today stay pending.</p>
+        )}
         <p className="text-xs text-text-muted">
           Pending occurrences already created follow a new name, category, account or amount,
           unless you changed them by hand. Paid occurrences never change. A new frequency,

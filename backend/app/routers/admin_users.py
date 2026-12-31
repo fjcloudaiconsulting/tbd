@@ -112,7 +112,6 @@ from app.services.notification_templates import (
     admin_initiated_email_change_requested_old_address as _tpl_admin_email_change_old,
 )
 from app.services.user_service import normalize_email
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -171,10 +170,6 @@ def _reset_audit_throttle_for_tests() -> None:
         _audit_throttle_state.clear()
 
 
-def _request_id() -> str | None:
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 @router.post(
     "/merge",
     response_model=UserMergeResponse,
@@ -221,7 +216,6 @@ async def merge_users(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -247,7 +241,6 @@ async def merge_users(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -274,7 +267,6 @@ async def merge_users(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -295,7 +287,6 @@ async def merge_users(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -379,7 +370,6 @@ async def list_users(
             actor_email=actor.email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={
@@ -435,7 +425,6 @@ async def get_user_detail(
             actor_email=actor.email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="success",
             detail={"target_user_id": user_id},
@@ -508,7 +497,6 @@ async def delete_user(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -537,7 +525,6 @@ async def delete_user(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -562,7 +549,6 @@ async def delete_user(
         # audit timeline.
         target_org_id=snapshot["org_id"],
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=request_ip,
         outcome="success",
         detail={
@@ -697,7 +683,6 @@ async def _record_email_change_failure(
         actor_email=actor_email,
         target_org_id=target_org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="failure",
         detail=detail,
@@ -949,7 +934,6 @@ async def trigger_email_change(
         actor_email=actor_email,
         target_org_id=target_org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -1092,7 +1076,6 @@ async def cancel_admin_pending_email(
         actor_email=actor_email,
         target_org_id=target_org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
