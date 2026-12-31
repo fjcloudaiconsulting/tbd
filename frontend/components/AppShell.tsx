@@ -528,7 +528,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   if (loading || !user) {
     return (
       <div className="flex h-screen items-center justify-center bg-bg" role="status" aria-label="Loading">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-accent" />{typeof window === "undefined" ? "server" : "client"}
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-accent" />
       </div>
     );
   }
@@ -685,8 +685,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               {(user.first_name || user.username).charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="truncate text-[13px] font-medium text-sidebar-text-bright">{user.username}</p>
-              <p className="truncate text-[11px] text-sidebar-muted">{user.username}</p>
+              <p className="truncate text-[13px] font-medium text-sidebar-text-bright">{user.first_name || user.username}</p>
+              <p className="truncate text-[11px] text-sidebar-muted">{user.org_name}</p>
             </div>
             <ChevronUp
               aria-hidden="true"
