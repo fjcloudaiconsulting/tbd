@@ -1,27 +1,23 @@
-"""TBD-881: ``budgets_create_bulk`` and the ``forecast_plan_items_bulk``
-stale guard. One confirmation creates several budgets, all or nothing; a
-plan item changed since the suggestion was shown refuses at preview.
-"""
+"""Bulk budget and forecast suggestions through MCP and browser confirmation."""
 from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import func, select
 
+from app.config import settings
 from app.models.budget import Budget
 from app.models.category import Category, CategoryType
 from app.models.forecast_plan import ForecastPlanItem
+from app.models.scenario import ScenarioStatus
+from app.models.tag import Tag
 
 from tests.agent.test_actions import (  # noqa: F401  (fixtures)
-    P_START, _confirm, _invoke, _refused, _rows, engine, factory, w,
+    MCP, _confirm, _invoke, _refused, _row, _rows, engine, factory, w,
 )
-from tests.agent.test_agent_honesty import _fplan, _ids, _income_category, _rent, _seq  # noqa: F401
-
-
-async def _apply(f, a, tool, args):
-    out = await _invoke(f, a["member"], tool, args)
-    return out, await _confirm(f, a["member"], out["action_id"])
+from tests.agent.test_agent_honesty import (
+    NEXT, _draft, _fplan, _ids, _income_category, _rent, _seq,
+)
 
 
 async def _count(f, model, *where) -> int:
@@ -35,10 +31,12 @@ async def _count(f, model, *where) -> int:
 async def test_bulk_create_needs_the_person_and_writes_every_row(factory, w):
     a = w["A"]
     await _seq(_rent, _income_category)(factory, a)
+    base = await _invoke(factory, a["member"], "budgets_suggestion_base", {}, api_token_id=a["t1"], **MCP)
+    assert {r["budget_id"] for r in base["existing"]} == {a["b1"], a["b2"]}
     out = await _invoke(factory, a["member"], "budgets_create_bulk", {"items": [
         {"category_id": a["rent"], "amount": "900.00"},
         {"category_id": a["salary"], "amount": "3000.00"},
-    ]})
+    ]}, api_token_id=a["t1"], **MCP)
     assert out["requires_browser_confirmation"] is True
     # every row to be written is in the preview, named and priced
     written = {(c["entity"], c["id"], c["field"], c["after"]) for c in out["changes"]}
@@ -59,6 +57,31 @@ async def test_bulk_create_needs_the_person_and_writes_every_row(factory, w):
         (a["rent"], Decimal("900.00")), (a["salary"], Decimal("3000.00"))}
 
 
+async def test_mcp_bulk_budget_never_stages_a_sample(factory, w):
+    a = w["A"]
+    ids = await _ids(factory, *(Category(org_id=a["org"], name=f"Expense {i}", type=CategoryType.EXPENSE)
+                                for i in range(60)))
+    err = await _refused(_invoke(factory, a["member"], "budgets_create_bulk", {
+        "items": [{"category_id": c, "amount": "10.00"} for c in ids],
+    }, api_token_id=a["t1"], **MCP))
+    assert err.code == "payload_too_large"
+    assert await _rows(factory) == []
+
+
+async def test_bulk_budget_refuses_unlisted_plan_rollover(factory, w, plans_entitled, monkeypatch):
+    a = w["A"]
+    monkeypatch.setattr(settings, "feature_plans", True)
+    await _rent(factory, a)
+    [tag] = await _ids(factory, Tag(org_id=a["org"], name="Trip", name_normalized="trip"))
+    await _ids(factory, _draft(a, "Trip", status=ScenarioStatus.ACTIVE, tag_id=tag,
+                               category_id=a["c1"], monthly_budget=Decimal("100.00")))
+    err = await _refused(_invoke(factory, a["member"], "budgets_create_bulk", {
+        "period_start": NEXT.isoformat(), "items": [{"category_id": a["rent"], "amount": "900.00"}],
+    }, api_token_id=a["t1"], **MCP))
+    assert err.code == "conflict"
+    assert await _rows(factory) == []
+
+
 async def test_bulk_create_refuses_at_preview_what_the_route_refuses(factory, w):
     a = w["A"]
     await _rent(factory, a)
@@ -77,7 +100,8 @@ async def test_bulk_create_refuses_at_preview_what_the_route_refuses(factory, w)
                     {"category_id": a["rent"], "amount": "2.00"}]}, "invalid_arguments"),
     ]
     for args, code in cases:
-        assert (await _refused(_invoke(factory, a["member"], "budgets_create_bulk", args))).code == code, args
+        err = await _refused(_invoke(factory, a["member"], "budgets_create_bulk", args, api_token_id=a["t1"], **MCP))
+        assert err.code == code, args
     assert await _rows(factory) == []
     assert await _count(factory, Budget, Budget.org_id == a["org"]) == 2
 
@@ -108,12 +132,51 @@ async def test_bulk_items_pass_expected_amount_and_a_stale_one_refuses(factory, 
         assert (await db.get(ForecastPlanItem, a["item"])).planned_amount == Decimal("60.00")
 
 
-async def test_bulk_items_null_expected_on_a_new_category_creates(factory, w):
+async def test_mcp_forecast_previews_changes_and_inserts_before_browser_confirm(factory, w):
     a = w["A"]
     await _seq(_fplan, _rent)(factory, a)
-    out, done = await _apply(factory, a, "forecast_plan_items_bulk",
-                             {"plan_id": a["plan"], "items": [
-                                 {"category_id": a["rent"], "type": "expense",
-                                  "planned_amount": "800.00", "expected_amount": None}]})
-    row = next(i for i in done["result"]["items"] if i["category_id"] == a["rent"])
-    assert row["planned_amount"] == "800.00"
+    await _fplan(factory, w["B"])
+    base = await _invoke(factory, a["member"], "forecast_plan_suggestion_base", {}, api_token_id=a["t1"], **MCP)
+    [existing] = base["existing"]
+    assert existing["item_id"] == a["item"]
+    assert base["plan_id"] == a["plan"]
+    items = [
+        {"category_id": existing["category_id"], "type": existing["type"],
+         "planned_amount": "60.00", "expected_amount": existing["planned_amount"]},
+        {"category_id": a["rent"], "type": "expense", "planned_amount": "800.00", "expected_amount": None},
+    ]
+    foreign = await _refused(_invoke(factory, a["member"], "forecast_plan_items_bulk",
+                                     {"plan_id": w["B"]["plan"], "items": items}, api_token_id=a["t1"], **MCP))
+    assert foreign.code == "not_found"
+    out = await _invoke(factory, a["member"], "forecast_plan_items_bulk",
+                        {"plan_id": base["plan_id"], "items": items}, api_token_id=a["t1"], **MCP)
+    assert out["requires_browser_confirmation"] is True
+    assert (await _row(factory, out["action_id"])).args_json["items"] == items
+    changes = {(c["id"], c["field"]): (c["before"], c["after"]) for c in out["changes"]}
+    assert changes[a["item"], "planned_amount"] == ("50.00", "60.00")
+    assert changes[a["item"], "source"] == ("history", "manual")
+    assert changes["new:1", "category_id"] == (None, a["rent"])
+    assert changes["new:1", "planned_amount"] == (None, "800.00")
+    err = await _refused(_confirm(factory, a["member"], out["action_id"], api_token_id=a["t1"], **MCP))
+    assert err.code == "requires_browser_confirmation"
+    assert await _invoke(factory, a["member"], "forecast_plan_suggestion_base", {},
+                         api_token_id=a["t1"], **MCP) == base
+
+    done = await _confirm(factory, a["member"], out["action_id"])
+    assert {i["category_id"]: i["planned_amount"] for i in done["result"]["items"]} == {
+        a["c2"]: "60.00", a["rent"]: "800.00"}
+
+
+async def test_mcp_forecast_refuses_change_after_preview(factory, w):
+    a = w["A"]
+    await _fplan(factory, a)
+    out = await _invoke(factory, a["member"], "forecast_plan_items_bulk", {
+        "plan_id": a["plan"], "items": [{"category_id": a["c2"], "type": "expense",
+                                        "planned_amount": "60.00", "expected_amount": "50.00"}],
+    }, api_token_id=a["t1"], **MCP)
+    async with factory() as db:
+        (await db.get(ForecastPlanItem, a["item"])).planned_amount = Decimal("55.00")
+        await db.commit()
+    assert (await _refused(_confirm(factory, a["member"], out["action_id"]))).code == "conflict"
+    async with factory() as db:
+        assert (await db.get(ForecastPlanItem, a["item"])).planned_amount == Decimal("55.00")

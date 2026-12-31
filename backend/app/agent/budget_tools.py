@@ -20,6 +20,7 @@ import datetime
 
 from sqlalchemy import select
 
+from app.agent.actions import listed_in_full
 from app.agent.registry import Change, Preview, ToolContext, ToolError, ToolSpec, register
 from app.agent.route_tool import CascadeDisclosure, route_tool
 from app.agent.sensitive_tools import CONFIRM
@@ -28,7 +29,9 @@ from app.models import Budget, Category, Organization
 from app.models.billing import BillingPeriod
 from app.models.user import Role
 from app.routers import budgets as budgets_router
-from app.services import billing_service, budget_service, currency_service, feature_service, suggestion_base_service
+from app.services import (
+    billing_service, budget_service, currency_service, feature_service, plan_lifecycle_service, suggestion_base_service,
+)
 from app.services.exceptions import NotFoundError, ValidationError
 from app.services.feature_gate import Feature
 
@@ -37,7 +40,7 @@ BUDGETS = Feature.BUDGETS
 WRITE_CONFIRM = "Returns a preview to confirm; nothing changes until it is confirmed."
 STUBS = "Also adds the next billing periods (a Budgets page visit adds them too)."
 # Known gap (TBD-604): adding the stubs also writes the active plans' Budgets
-# for them (plan_lifecycle_service.rollover), which the previews below do not name.
+# for them (plan_lifecycle_service.rollover). Bulk create refuses that case.
 
 # A period as ``(start_date, end_date, id)``; the id is None for a stub this call adds.
 Period = tuple[datetime.date, datetime.date | None, int | None]
@@ -267,9 +270,9 @@ register(ToolSpec(
     name="budgets_suggestion_base", risk="read", args=PeriodArgs, product_area=BUDGETS,
     min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/budgets/suggestion-base"),
     description=(
-        "Calculated amounts to base budget suggestions on, for the open billing period or the next "
-        "one: per expense category without a budget, its monthly average, what is planned for the "
-        "period, what it already has there and the highest of the three; plus the budgets already there."
+        "Use these figures to suggest budgets for this period or next. Shows existing budgets and "
+        "each unbudgeted expense category's average, planned and committed amounts and their maximum. "
+        "Apply with budgets_create_bulk."
     ),
     run=_suggestion_base, loads_with_domain=True,
 ))
@@ -372,14 +375,17 @@ register(route_tool(
 
 async def _create_bulk_preview(ctx: ToolContext, args) -> Preview:
     stubs: list = []
-    if args.period_start is not None:
-        if await billing_service._find_period_by_start(ctx.db, ctx.org_id, args.period_start) is None:
-            stubs = await billing_service.plan_future_periods(
-                ctx.db, ctx.org_id, (await _open_period(ctx)).start_date)
-        period = await _period(ctx, args.period_start, stubs)
-    else:
-        row = await _open_period(ctx)
+    row = (await _open_period(ctx) if args.period_start is None else
+           await billing_service._find_period_by_start(ctx.db, ctx.org_id, args.period_start))
+    if row is not None:
         period = (row.start_date, row.end_date, row.id)
+    else:
+        current = await _open_period(ctx)
+        stubs = await billing_service.plan_future_periods(ctx.db, ctx.org_id, current.start_date)
+        period = await _period(ctx, args.period_start, stubs)
+        if await plan_lifecycle_service.monthly_caps(ctx.db, ctx.org_id, current):
+            raise ToolError(
+                "conflict", "Open Budgets in the app to create the plan budgets first, then refresh the figures.")
     ids = [i.category_id for i in args.items]
     if len(set(ids)) != len(ids):
         raise ValidationError("Duplicate category_id in items")
@@ -409,13 +415,13 @@ async def _create_bulk_preview(ctx: ToolContext, args) -> Preview:
             "conflict",
             f"these categories already have a budget in that period: {sorted(taken)}")
     currency = await _currency(ctx)
-    return Preview(
+    return listed_in_full(Preview(
         summary=f"Create {len(rows)} budgets for the period starting {period[0].isoformat()}",
         changes=_stub_changes(stubs) + _budget_inserts(rows, period, currency, len(stubs) + 1),
         warnings=[STUBS] if stubs else [],
         context={"period_start": period[0].isoformat(),
                  "categories": await _names(ctx, ids)},
-    )
+    ), "Too many budgets to preview every row. Try a smaller batch.")
 
 
 register(route_tool(
@@ -424,10 +430,9 @@ register(route_tool(
     fields=("period_start", "items"), required=("items",),
     product_area=BUDGETS, min_role=Role.MEMBER,
     description=(
-        "Create several budgets at once, all or nothing: one master category "
-        "and amount per item in a billing period (default: the open period). "
-        "If any item fails (unknown or sub category, a duplicate, a budget "
-        f"already there) nothing is written. {CONFIRM}"
+        "Apply suggestions from budgets_suggestion_base or create other budgets in one period "
+        "(default: open). One amount per master category. If any budget exists, the whole batch fails. "
+        f"{CONFIRM}"
     ),
     preview=_create_bulk_preview,
 ))
