@@ -632,9 +632,11 @@ async def series_moved(db: AsyncSession, series: RecurringTransaction, before) -
     plan's spend goal funding the series are each a no-op. The caller holds
     the org's plan locks — taken before its own row lock, the order every
     plan write keeps — and commits. A period with a Budget takes the delta,
-    clamped at 0, so a hand edit survives as an offset; a period without one
-    gets the whole row from ``_ensure_budgets``. Past periods keep what they
-    had."""
+    clamped at 0: a Budget the user raised keeps the raise as an offset, but
+    one the user lowered can return to the goal's amount when the payment
+    moves back, the clamp dropping the below-zero shortfall. A period without
+    one gets the whole row from ``_ensure_budgets``. Past periods keep what
+    they had."""
     pairs = await _spend_funders(db, series.org_id, series.id)
     if not pairs or all(getattr(before, f) == getattr(series, f) for f in _SCHEDULE_FIELDS):
         return
@@ -811,9 +813,15 @@ async def attention(db: AsyncSession, plan: Scenario) -> list[str]:
         elif g.kind in _SPEND_KINDS:
             # A spend goal's Budget follows the series wherever it pays from:
             # moved to another account (a card included) is not a broken
-            # link, only another category is (TBD-906).
+            # link, only another category or another currency is (TBD-906).
             if series.category_id != g.category_id:
-                out.append(f"{goal}: its funding series was moved to another category or account")
+                out.append(f"{goal}: its funding series was moved to another category")
+            else:
+                account = await _live(db, Account, series.account_id, plan.org_id)
+                if (account is not None and plan.currency is not None
+                        and account.currency != plan.currency):
+                    out.append(f"{goal}: its funding series pays from an account in "
+                               f"another currency")
         elif (series.category_id, series.account_id, series.to_account_id) != (
                 g.category_id, (spec or {}).get("account_id", series.account_id),
                 (spec or {}).get("to_account_id", series.to_account_id)):

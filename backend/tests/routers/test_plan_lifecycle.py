@@ -40,6 +40,7 @@ from app.models.tag import Tag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Organization, Role, User
 from app.routers.recurring import router as recurring_router
+from app.routers.transactions import router as transactions_router
 from app.schemas.recurring import RecurringCreate
 from app.services import billing_service, org_data_service, plan_lifecycle_service, recurring_service
 from app.services.scheduler.jobs.billing_close import BillingCloseJob
@@ -169,6 +170,13 @@ def _rclient(factory, username: str):
     """``_client`` with the recurring router too: the Recurring page's PUT."""
     client = _client(factory, username)
     client.app.include_router(recurring_router)
+    return client
+
+
+def _tclient(factory, username: str):
+    """``_client`` with the transactions router too: the Transactions page's PUT."""
+    client = _client(factory, username)
+    client.app.include_router(transactions_router)
     return client
 
 
@@ -641,6 +649,50 @@ async def test_a_savings_goal_whose_series_moves_accounts_is_flagged(factory, w)
     async with factory() as db:
         out = await plan_lifecycle_service.attention(db, await db.get(Scenario, pid))
     assert any("moved" in s for s in out)
+
+
+async def test_a_spend_goal_whose_series_pays_in_another_currency_is_flagged(factory, w):
+    """TBD-906: a spend goal's Budget follows its series into any account, but
+    a series paying in another currency no longer funds it — flagged."""
+    with _rclient(factory, "alice") as alice:
+        pid = _draft(alice, w, monthly_budget=None, goals=[_goals(w)[0]])
+        assert alice.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+    flights = await _goal(factory, pid, "Flights")
+    with _rclient(factory, "alice") as alice:
+        res = alice.put(f"/api/v1/recurring/{flights.funding_recurring_id}",
+                        json={"account_id": w["usd"]})
+        assert res.status_code == 200, res.text
+    async with factory() as db:
+        out = await plan_lifecycle_service.attention(db, await db.get(Scenario, pid))
+    assert ('Goal "Flights": its funding series pays from an account in another '
+            'currency') in out
+
+
+async def test_a_lump_moved_on_the_transactions_page_moves_its_budget(factory, w):
+    """TBD-906: the same move made on the Transactions page — a PENDING
+    occurrence edited with ``series_scope="future"`` — moves the plan's
+    Budget with it."""
+    open_end = PERIOD_START + relativedelta(months=1) - datetime.timedelta(days=1)
+    goal = {**_goals(w)[0], "target_date": open_end.isoformat()}
+    with _tclient(factory, "alice") as alice:
+        pid = _draft(alice, w, monthly_budget=None, goals=[goal])
+        assert alice.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+    flights = await _goal(factory, pid, "Flights")
+    async with factory() as db:
+        tx = await recurring_service.materialise_next(
+            db, w["org"], flights.funding_recurring_id,
+            occurrence_date=open_end, skipped=False)
+        await billing_service.ensure_future_periods(db, w["org"], count=3)
+    # Two days into the next period: under a month, so the "this and future"
+    # move is allowed and crosses the Budget boundary.
+    moved = open_end + datetime.timedelta(days=2)
+    with _tclient(factory, "alice") as alice:
+        res = alice.put(f"/api/v1/transactions/{tx.id}",
+                        json={"date": moved.isoformat(), "series_scope": "future"})
+        assert res.status_code == 200, res.text
+    amounts = await _budget_amounts(factory, w["org"])
+    assert amounts[PERIOD_START] == Decimal("0.00")
+    assert amounts[PERIOD_START + relativedelta(months=1)] == Decimal("600.00")
 
 
 def test_a_monthly_goal_counts_the_payments_its_series_makes_in_the_window():
