@@ -24,6 +24,9 @@ isolation:
   wants. Any new path here that locks both must keep this order. An audit
   row staged in the same transaction counts: its foreign keys lock the org
   row and the actor's user row (TBD-375).
+- Last owner: member removal, the superadmin member edit and the user merge
+  all go through :func:`lock_members`, which keeps that order and takes the
+  user rows in id order (TBD-916).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from __future__ import annotations
 import datetime
 from app._time import utcnow_naive
 
-from sqlalchemy import func, null, select, update
+from sqlalchemy import and_, func, null, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,6 +114,48 @@ async def _lock_org(db: AsyncSession, org_id: int, *, shared: bool = False) -> N
         .where(Organization.id == org_id)
         .with_for_update(read=shared)
     )
+
+
+async def lock_members(
+    db: AsyncSession, org_id: int, *user_ids: int
+) -> dict[int, User]:
+    """Lock these members and the org's active owners, in the module's lock
+    order, and return them by id as they are now. A missing id is not a member.
+
+    For every change that can take an owner away: two of them then wait for each
+    other, and the last-owner check must read these rows only
+    (:func:`active_owner_count`). A plain read may answer from the snapshot the
+    request opened before it waited.
+
+    The first read only picks the ids. An owner it misses, promoted just now, can
+    cause a refusal but never an org without an owner. The locking read goes by
+    primary key, so it locks no range of the ``org_id`` index.
+    """
+    await _lock_org(db, org_id, shared=True)
+    ids = (
+        await db.scalars(
+            select(User.id).where(
+                User.org_id == org_id,
+                or_(
+                    User.id.in_(user_ids),
+                    and_(User.role == Role.OWNER, User.is_active.is_(True)),
+                ),
+            )
+        )
+    ).all()
+    locked = await db.scalars(
+        select(User)
+        .where(User.id.in_(ids))
+        .order_by(User.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {user.id: user for user in locked}
+
+
+def active_owner_count(members: dict[int, User]) -> int:
+    """Active owners among the rows :func:`lock_members` returned."""
+    return sum(user.role == Role.OWNER and user.is_active for user in members.values())
 
 
 async def _clear_expired_open_invites(
@@ -455,8 +500,8 @@ async def accept_invitation(
         # a public route must never write a platform flag in either direction.
         # Do not delete this guard on the grounds that the bootstrap coupling
         # is gone. Matches admin_users_service.py and
-        # admin_org_members_service.py:134, which both refuse rather than mutate
-        # a superadmin. Recovery is out-of-band, as every superadmin grant
+        # admin_org_members_service.update_member, which both refuse rather than
+        # mutate a superadmin. Recovery is out-of-band, as every superadmin grant
         # already is.
         #
         # Raised BEFORE any attribute assignment on ``existing`` so a refused
@@ -645,21 +690,11 @@ async def remove_member(
     if target_user_id == current_user.id:
         raise ConflictError("You cannot remove yourself", code=CODE_TARGET_IS_SELF)
 
-    await _lock_org(db, org_id, shared=True)
-    # A locking read, so a request that waited for another removal of the same
-    # member sees it. The actor's row is locked too, in id order: the caller's
-    # audit row locks it anyway (foreign key), and two admins removing each
-    # other would otherwise deadlock there.
-    locked = (
-        await db.execute(
-            select(User)
-            .where(User.id.in_((current_user.id, target_user_id)), User.org_id == org_id)
-            .order_by(User.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalars().all()
-    target = next((user for user in locked if user.id == target_user_id), None)
+    # The actor's row is locked too: the caller's audit row locks it anyway
+    # (foreign key), and two admins removing each other would otherwise
+    # deadlock there.
+    members = await lock_members(db, org_id, current_user.id, target_user_id)
+    target = members.get(target_user_id)
     if target is None:
         raise NotFoundError("Member")
 
@@ -671,7 +706,7 @@ async def remove_member(
     # reveals the lockout. Both siblings order it the same way —
     # admin_users_service.delete_user's guard precedes its is_active
     # precondition, and
-    # admin_org_members_service.py:134 precedes its no-op computation.
+    # admin_org_members_service.update_member's precedes its no-op computation.
     #
     # Also precedes the two OWNER guards below so the STRONGEST protection is
     # the one reported. Not hoisted above the self-check: a superadmin removing
@@ -705,21 +740,11 @@ async def remove_member(
         )
 
     # Cannot remove the last active OWNER, even if requester is OWNER.
-    if target.role == Role.OWNER:
-        active_owners = await db.scalar(
-            select(func.count())
-            .select_from(User)
-            .where(
-                User.org_id == org_id,
-                User.role == Role.OWNER,
-                User.is_active.is_(True),
-            )
+    if target.role == Role.OWNER and active_owner_count(members) <= 1:
+        raise ConflictError(
+            "Cannot remove the last owner of the organization",
+            code=CODE_LAST_ACTIVE_OWNER,
         )
-        if (active_owners or 0) <= 1:
-            raise ConflictError(
-                "Cannot remove the last owner of the organization",
-                code=CODE_LAST_ACTIVE_OWNER,
-            )
 
     target.is_active = False
     # The next whole second, as in admin_org_members_service.update_member (TBD-583).
