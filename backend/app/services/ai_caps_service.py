@@ -59,7 +59,6 @@ async def set_default_caps(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAIDefaultCaps:
     existing = await get_default_caps(db, org_id=org_id)
@@ -85,7 +84,6 @@ async def set_default_caps(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -108,7 +106,6 @@ async def set_feature_caps(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAIFeatureCaps:
     assert_known_feature(feature_key)
@@ -142,7 +139,6 @@ async def set_feature_caps(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -163,7 +159,6 @@ async def delete_feature_caps(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> bool:
     res = await db.execute(
@@ -184,7 +179,6 @@ async def delete_feature_caps(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"feature_key": feature_key},

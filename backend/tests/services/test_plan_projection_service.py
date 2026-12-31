@@ -664,6 +664,55 @@ def _spent_by_day(result):
             in zip(result.actual, result.with_plans)}
 
 
+async def test_pending_card_purchase_uses_the_budget_once_before_and_after_settlement(db_session):
+    books = await _books(db_session)
+    await _paid_card(db_session, books, close=25)
+    plan = _plan(books["org_id"], budget=D("500"), category_id=books["trip"])
+    plan.started_at = datetime.datetime(2026, 5, 1)
+    # This purchase is also the only evidence of which card pays for Trip.
+    row = _hist(books, books["card"], books["trip"], "100", datetime.date(2026, 5, 5))
+    row.status, row.settled_date = TransactionStatus.PENDING, None
+    db_session.add(row)
+    await db_session.commit()
+    pending = await _project(db_session, books, [plan], [])
+
+    card = await db_session.get(Account, books["card"])
+    card.balance -= row.amount
+    row.status, row.settled_date = TransactionStatus.SETTLED, TODAY
+    await db_session.commit()
+    settled = await _project(db_session, books, [plan], [])
+
+    # June 5 pays May's 100 card bill and the remaining 400, exactly once.
+    payment = datetime.date(2026, 6, 5)
+    assert dict(pending.actual)[payment] == D("900")
+    assert dict(settled.with_plans)[payment] == D("500")
+    assert _month(pending, MAY).allocated == D("400")
+    assert dict(pending.with_plans)[payment] == D("500")
+    assert pending.with_plans == settled.with_plans
+    assert pending.months == settled.months
+
+
+async def test_pending_cash_and_claimed_card_rows_do_not_reduce_the_budget_twice(db_session):
+    books = await _books(db_session)
+    await _paid_card(db_session, books)
+    series = _series(books["org_id"], books["card"], books["trip"], "80", JUNE)
+    db_session.add(series)
+    await db_session.flush()
+    cash = _hist(books, books["main"], books["trip"], "35", TODAY)
+    charge = _hist(books, books["card"], books["trip"], "80", MAY, rid=series.id)
+    old = _hist(books, books["card"], books["trip"], "60", datetime.date(2026, 4, 30))
+    cash.status = charge.status = old.status = TransactionStatus.PENDING
+    db_session.add_all([cash, charge, old])
+    await db_session.commit()
+
+    plan = _plan(books["org_id"], budget=D("500"), category_id=books["trip"])
+    result = await _project(db_session, books, [plan], [])
+    assert _month(result, MAY).allocated == D("500")
+    # Only the series funds May. Neither card row chooses the payment date.
+    may = next(o for o in result.overlays if o.month == MAY)
+    assert (may.amount, may.on) == (D("420"), TODAY)
+
+
 async def test_a_card_paid_category_leaves_the_pool_on_the_payment_date(db_session):
     """The card closes on the 25th and is paid on the 1st of the next month.
     Trip spend is mostly on it (200 on the card + 150 in a child category on

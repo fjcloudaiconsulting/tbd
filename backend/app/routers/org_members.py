@@ -40,17 +40,11 @@ from app.security import (
 from app.services import invitation_service
 from app.services.email_service import send_invitation_email, send_member_removed_email
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
-from app import logs
 
 
 router = APIRouter(prefix="/api/v1/orgs", tags=["org-members"])
 
 logger = logging.getLogger(__name__)
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 def _serialize_invitation(inv) -> InvitationResponse:
@@ -116,7 +110,6 @@ async def _stage_success_audit(
         actor_email=actor.email,
         target_org_id=actor.org_id,
         target_org_name=org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,
@@ -498,7 +491,6 @@ async def remove_member(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=target_org_name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={

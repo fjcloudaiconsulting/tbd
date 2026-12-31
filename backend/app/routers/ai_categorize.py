@@ -7,8 +7,6 @@ must accept it explicitly on the frontend.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -33,16 +31,11 @@ from app.services.ai_dispatch import (
     http_for_dispatch_error,
 )
 from app.services.ai_providers import NativeNotAvailable, StructuredOutputError
-from app import logs
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 @router.post(
@@ -82,7 +75,6 @@ async def categorize_transaction(
                 session_factory=session_factory,
                 actor_user_id=current_user.id,
                 actor_email=current_user.email,
-                request_id=_request_id(),
                 ip_address=get_client_ip(request),
             )
         )

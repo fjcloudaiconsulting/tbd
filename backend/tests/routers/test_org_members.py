@@ -735,9 +735,10 @@ async def test_every_router_reachable_refusal_writes_exactly_one_row(
 
     ⚠ Only THREE of the four refusal branches are constructible here.
     `last_active_owner` needs an actor who is an active OWNER of the org, who
-    is therefore counted alongside the target, so active_owners >= 2 always;
-    and get_current_user rejects inactive users. It is fenced at the service
-    layer instead (see test_remove_member_blocks_removing_last_owner).
+    is therefore counted alongside the target, unless another request removes
+    them while this one waits. That needs row locks, so it is fenced on MySQL
+    (test_member_removal_mysql.py) and at the service layer
+    (test_remove_member_blocks_removing_last_owner).
     """
     seed = await _seed(session_factory)
     if scenario == "self_removal":
