@@ -166,7 +166,6 @@ async def create_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAICredential:
     result = await _run_validate(
@@ -203,7 +202,6 @@ async def create_credential(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -223,7 +221,6 @@ async def rotate_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAICredential:
     assert_provider_supported(credential)
@@ -253,7 +250,6 @@ async def rotate_credential(
         actor_email=actor_email,
         target_org_id=credential.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -272,7 +268,6 @@ async def validate_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAICredential:
     assert_provider_supported(credential)
@@ -308,7 +303,6 @@ async def validate_credential(
         actor_email=actor_email,
         target_org_id=credential.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success" if result.ok else "failure",
         detail={
@@ -329,7 +323,6 @@ async def update_credential_label(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAICredential:
     credential.label = label
@@ -342,7 +335,6 @@ async def update_credential_label(
         actor_email=actor_email,
         target_org_id=credential.org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"credential_id": credential.id, "label": label},
@@ -357,7 +349,6 @@ async def delete_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> None:
     org_id = credential.org_id
@@ -372,7 +363,6 @@ async def delete_credential(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"credential_id": credential_id, "provider": provider},
@@ -427,7 +417,6 @@ async def create_platform_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAICredential:
     conf = await platform_ai_settings.load(db)
@@ -483,7 +472,6 @@ async def create_platform_credential(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -503,7 +491,6 @@ async def delete_platform_credential(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> bool:
     """No flag, plan or consent check: an org can always turn it off. Routing
@@ -523,7 +510,6 @@ async def delete_platform_credential(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"credential_id": credential_id, "platform_provider": platform_provider},

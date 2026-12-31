@@ -22,17 +22,11 @@ from app.services import (
     org_reset_lock_service,
 )
 from app.services.notification_templates import org_data_reset as _tpl_org_data_reset
-from app import logs
 from app import tracing
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/orgs/data", tags=["org-data"])
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 @router.post(
@@ -126,7 +120,6 @@ async def reset_org_data(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=org_name,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={
@@ -160,7 +153,6 @@ async def reset_org_data(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={

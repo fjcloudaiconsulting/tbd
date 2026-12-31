@@ -64,7 +64,6 @@ from app.services.demo_seed_service import (
     DemoSeedAlreadyApplied,
     seed_org,
 )
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -84,10 +83,6 @@ class SeedDemoResponse(BaseModel):
 
 class RestartTourResponse(BaseModel):
     onboarded_at: Optional[str]
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 @router.post("/complete", response_model=OnboardingCompleteResponse, dependencies=[Depends(load_rate_limit_overrides)])
@@ -161,7 +156,6 @@ async def seed_demo(
             actor_email=actor_email,
             target_org_id=org_id,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={"reason": exc.code, "empty_org_only": empty_org_only},
@@ -178,7 +172,6 @@ async def seed_demo(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -238,7 +231,6 @@ async def restart_tour(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=None,

@@ -74,7 +74,6 @@ async def _record_auth_rejected(
             actor_email=row.created_by_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=logs.CONTEXT.get({}).get("request_id"),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail={

@@ -869,9 +869,11 @@ jobs:
             exit 1
           fi
 
-      # TBD-375. A removal or revocation that waited for another transaction must
-      # see what it did, and its audit row's foreign keys must not deadlock:
-      # row locks and REPEATABLE READ, which SQLite lacks. A skip is red, as above.
+      # TBD-375, TBD-916. A removal or revocation that waited for another transaction
+      # must see what it did, an organization must keep its last owner (the admin
+      # member edit and the user merge included), and the foreign keys of an audit
+      # row must not deadlock: row locks and REPEATABLE READ, which SQLite lacks.
+      # A skip is red, as above.
       - name: Run the member removal fences against MySQL
         working-directory: backend
         env:

@@ -111,6 +111,8 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("recurring_update_money", "s", [])).toBe("Change a recurring transaction's amount or schedule");
     const left = c({ field: "recurring_id", before: 4, after: null });
     expect(changeLabel(left)).toBe("Recurring series");
+    expect(changeLabel(c({ entity: "recurring_transactions", field: "auto_settle_from" })))
+      .toBe("Settle payments due from");
     expect(changeValue(left, "before", undefined, {})).toBe("recurring transaction #4");
     const frontier = c({ entity: "recurring_transactions", id: 4, field: "next_due_date" });
     expect(changeLabel(frontier)).toBe("Next due date");

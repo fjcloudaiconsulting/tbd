@@ -37,7 +37,6 @@ from app.schemas.tag import (
 )
 from app.services import audit_service, tag_service
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -51,10 +50,6 @@ router = APIRouter(prefix="/api/v1/tags", tags=["tags"])
 transaction_tags_router = APIRouter(
     prefix="/api/v1/transactions", tags=["tags"]
 )
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 def _rest_allows_dictionary_changes() -> bool:
@@ -140,7 +135,6 @@ async def create_tag_endpoint(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request) if request is not None else None,
         outcome="success",
         detail={"tag_id": tag.id, "name": tag.name_normalized},
@@ -191,7 +185,6 @@ async def rename_tag_endpoint(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request) if request is not None else None,
         outcome="success",
         detail={"tag_id": tag.id, "name": tag.name_normalized},
@@ -238,7 +231,6 @@ async def delete_tag_endpoint(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request) if request is not None else None,
         outcome="success",
         detail={"tag_id": tag_id, "name": deleted_name},
@@ -327,7 +319,6 @@ async def replace_transaction_tags_endpoint(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request) if request is not None else None,
         outcome="success",
         detail={

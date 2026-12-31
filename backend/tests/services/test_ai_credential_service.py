@@ -108,7 +108,6 @@ def _patch_adapter(validate_mock):
 _ACTOR_KW = {
     "actor_user_id": 1,
     "actor_email": "actor@example.test",
-    "request_id": "rid-test",
     "ip_address": "127.0.0.1",
 }
 

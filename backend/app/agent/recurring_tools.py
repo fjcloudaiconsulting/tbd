@@ -289,9 +289,13 @@ async def _update_present(ctx: ToolContext, r: RecurringTransaction, args, chang
         warnings.append(f"Also updates {occurrences} pending occurrence(s) that still had the old value.")
     if post.next_due_date != r.next_due_date and "next_due_date" not in sent:
         warnings.append("Resuming moves the next due date onto the current billing cycle.")
+    bound = recurring_service.auto_settle_from_after(r, new["auto_settle"], today)
+    follows = []  # written with the switch, so not named in the summary as asked for
+    if bound != r.auto_settle_from:
+        follows.append(Change(TEMPLATE, r.id, "auto_settle_from", _iso(r.auto_settle_from), _iso(bound)))
     return Preview(
         summary=f"Change {', '.join(dict.fromkeys(c.field for c in out))} of recurring transaction {r.id}",
-        changes=out + siblings, warnings=warnings, context={"description": r.description},
+        changes=out + follows + siblings, warnings=warnings, context={"description": r.description},
     )
 
 
@@ -331,7 +335,8 @@ register(route_tool(
         "transfer cannot change type and its category must be of type both), auto_settle, frequency, next_due_date or occurrence_count "
         "(null: open-ended), or resume it (is_active true). An amount or account change also "
         "applies to its pending occurrences (a transfer's pending pairs) that still have the old "
-        f"value; generation settles auto-settle occurrences into the balance. {CONFIRM}"
+        "value; generation settles auto-settle occurrences into the balance, except those due "
+        f"before the day auto_settle was turned on, which stay pending. {CONFIRM}"
     ),
     entity=RecurringTransaction, check=_is_active_only(True, "recurring_update"),
     present=_update_present, no_change="the recurring transaction already has these values",
@@ -610,7 +615,7 @@ async def _generate_preview(ctx: ToolContext, args) -> Preview:
             ).limit(1))
             if not exists:
                 n += 1
-                settled = r.auto_settle and due <= today
+                settled = r.auto_settle and recurring_service.auto_settles(due, today, r.auto_settle_from)
                 status = "settled" if settled else PENDING
                 changes += _occurrence(r, due, status, cur, first=k + 1)
                 k += len(_legs(r))
@@ -641,8 +646,8 @@ register(route_tool(
     fields=(), product_area=None, min_role=Role.MEMBER,
     description=(
         "Write every recurring occurrence due by the end of the current billing cycle, and settle "
-        "the pending ones of auto-settle templates whose date has passed. Settled rows move "
-        f"account balances. {CONFIRM}"
+        "the pending ones of auto-settle templates whose date has passed, except those due before "
+        f"the day auto-settle was turned on. Settled rows move account balances. {CONFIRM}"
     ),
     preview=_generate_preview,
 ))
