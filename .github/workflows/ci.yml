@@ -762,6 +762,23 @@ jobs:
             exit 1
           fi
 
+      # TBD-917. MySQL-only tests that nothing ran: the migrated schema's types,
+      # defaults and indexes, and the races on agent tokens, OAuth, tag sharing
+      # and merchant sharing. A skip is red, as above.
+      - name: Run the schema, token, OAuth and sharing fences against MySQL
+        working-directory: backend
+        env:
+          PFV_RUN_MYSQL_TESTS: "1"
+          TAG_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+          MERCHANT_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m pytest tests/migrations/test_head_schema_mysql.py tests/agent/test_agent_token_mint_race_mysql.py tests/agent/test_oauth_race_mysql.py tests/services/test_tag_dictionary_mysql.py tests/services/test_merchant_vote_sharing_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/other-mysql-fences.log
+          if grep -q '^SKIPPED' /tmp/other-mysql-fences.log; then
+            echo "a schema, token, OAuth or sharing fence did not run"
+            exit 1
+          fi
+
       # INFRA-122: sessions, single-use tokens and leases live in MySQL. The
       # row-lock race fences (two refreshes of one token, exactly one wins)
       # need a real InnoDB, so they run here, with the INFRA-121 rate-limit
