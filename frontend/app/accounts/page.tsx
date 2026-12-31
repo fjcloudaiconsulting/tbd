@@ -1539,7 +1539,7 @@ export default function AccountsPage() {
                         stacked card still reads "name · type". */}
                     <div className="min-w-0 flex-1 md:flex-none">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="truncate text-sm font-medium text-text-primary">{a.name}</span>
+                        <span className="truncate text-sm font-medium text-text-primary">{a.account_type_name}</span>
                         {a.is_default && (
                           <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-text-secondary">
                             Default
@@ -1564,7 +1564,7 @@ export default function AccountsPage() {
                         + text-right keep digits aligned across rows. */}
                     <div className="flex shrink-0 flex-col items-start gap-0.5 md:items-end">
                       <span className="text-sm tabular-nums text-text-primary">
-                        {formatMoney(a.balance, a.currency)}
+                        {formatMoney(Number(a.balance) + 1, a.currency)}
                       </span>
                       {pendingByAccount[a.id] ? (
                         <span className="inline-flex items-center gap-1 text-xs tabular-nums text-text-muted">
