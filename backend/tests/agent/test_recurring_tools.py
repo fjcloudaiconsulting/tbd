@@ -220,6 +220,28 @@ async def test_generate_settles_and_writes_what_is_due(factory, w):
     assert (done["result"]["generated"], done["result"]["settled"]) == (1, 2)
 
 
+async def test_turning_auto_settle_on_does_not_settle_older_occurrences(factory, w):
+    """FENCE (TBD-512). Wrong implementations: a switch that writes no bound, or
+    a preview that still announces the older occurrence and its balance."""
+    a = w["A"]
+    [rid] = await _ids(factory, _template(a))
+    old, due = await _ids(
+        factory,
+        _occurrence(a, rid, TODAY - 40 * DAY, amount=Decimal("4.00")),
+        _occurrence(a, rid, TODAY, amount=Decimal("9.99")),
+    )
+    out, _ = await _apply(factory, a["member"], "recurring_update_money",
+                          {"recurring_id": rid, "auto_settle": True})
+    assert out["summary"] == f"Change auto_settle of recurring transaction {rid}"
+    assert (await _template_row(factory, rid)).auto_settle_from == TODAY
+
+    out, done = await _apply(factory, a["member"], "recurring_generate", {})
+    assert {c["id"] for c in out["changes"] if c["entity"] == "transactions"} == {due}
+    assert done["result"]["settled"] == 1
+    async with factory() as db:
+        assert (await db.get(Transaction, old)).status.value == "pending"
+
+
 async def test_generate_previews_exactly_the_run_the_cap_allows(factory, w, monkeypatch):
     """FENCE. The preview walks the schedule itself, so it must stop where
     ``generate_due_transactions`` stops, or the user confirms one set of rows

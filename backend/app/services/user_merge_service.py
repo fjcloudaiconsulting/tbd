@@ -57,6 +57,7 @@ from app.models.tag import Tag
 from app.models.user import Role, User
 from app.security import hash_password, run_bcrypt
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.invitation_service import active_owner_count, lock_members
 
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,16 @@ async def merge_users(
             code="cross_org",
         )
 
+    # Locked before any check below, so a merge that waited for another change
+    # to an owner judges both rows as they are now (TBD-916).
+    members = await lock_members(db, source.org_id, source_user_id, target_user_id)
+    source = members.get(source_user_id)
+    if source is None:
+        raise MergeUserNotFoundError("source", source_user_id)
+    target = members.get(target_user_id)
+    if target is None:
+        raise MergeUserNotFoundError("target", target_user_id)
+
     if source.is_superadmin and not target.is_superadmin:
         # Refusing rather than silently promoting target. If the operator
         # really wants this, flip target.is_superadmin via the admin API
@@ -179,35 +190,19 @@ async def merge_users(
     # endpoint level; an admin must not be able to do via merge what
     # they can't do via the regular member removal flow.
     #
-    # Scope is source.org_id only. Target's org membership preserves
-    # the invariant naturally when target is in the SAME org AND is
-    # an active OWNER. Otherwise, after the delete, source's org is
-    # ownerless — even if target happens to be an owner of a different
-    # org. Refuse with 409 so the operator promotes another user
-    # first.
-    if source.role == Role.OWNER and source.is_active:
-        other_active_owners_in_source_org = await db.scalar(
-            select(func.count())
-            .select_from(User)
-            .where(
-                User.org_id == source.org_id,
-                User.role == Role.OWNER,
-                User.is_active.is_(True),
-                User.id != source.id,
-            )
+    # Target is in the same org (checked above), so an active OWNER target
+    # counts. Refuse with 409 so the operator promotes another user first.
+    if (
+        source.role == Role.OWNER
+        and source.is_active
+        and active_owner_count(members) <= 1
+    ):
+        raise ConflictError(
+            f"Cannot merge: source is the only active owner of org "
+            f"{source.org_id}. Promote another user to owner in that "
+            f"org first, then retry.",
+            code="last_active_owner",
         )
-        target_preserves_invariant = (
-            target.org_id == source.org_id
-            and target.role == Role.OWNER
-            and target.is_active
-        )
-        if (other_active_owners_in_source_org or 0) == 0 and not target_preserves_invariant:
-            raise ConflictError(
-                f"Cannot merge: source is the only active owner of org "
-                f"{source.org_id}. Promote another user to owner in that "
-                f"org first, then retry.",
-                code="last_active_owner",
-            )
 
     counts: dict[str, int] = {}
 
