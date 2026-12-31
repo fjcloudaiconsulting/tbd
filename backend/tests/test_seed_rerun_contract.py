@@ -3,9 +3,9 @@ after confirmation. It never appends a second dataset and never refuses.
 
 Operator ruling, 2026-09-29. "Dirty" is any account or any billing period:
 an account means a re-run would duplicate the dataset, and a billing period
-alone (``get_current_period`` auto-creates one on first use) is enough for a
-re-run's open-period POST to land a second ``end_date IS NULL`` row, the
-``duplicate_open`` shape. Replacing goes through the existing audited, locked
+alone (``get_current_period`` auto-creates one on first use) is enough for the
+API to refuse a re-run's own open period (409, TBD-335), which would leave the
+dataset on the old one. Replacing goes through the existing audited, locked
 ``POST /api/v1/orgs/data/reset``, so a re-seed always starts from zero periods.
 
 ``seed.main`` cannot be driven in-process (see
@@ -67,7 +67,7 @@ async def test_clean_org_seeds_without_asking_or_resetting():
 
 
 # fence — kills: a dirty predicate that looks at accounts only. A lone open
-# period is exactly what makes a re-run create a second open row.
+# period is exactly what keeps a re-run from creating its own.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("accounts,periods", [
     ([{"id": 1}], []),

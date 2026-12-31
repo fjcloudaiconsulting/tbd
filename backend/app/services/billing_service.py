@@ -398,9 +398,9 @@ async def plan_future_periods(
         #
         # Known hole: this is blind to a SECOND open row whose start is not
         # a candidate start. `get_current_period` warns when it finds
-        # several, and `POST /billing-period` can insert an open row at an
-        # arbitrary start (`seed.py`'s current-open-period POST does).
-        # `uq_billing_period_org_start` backstops only exact-start
+        # several. `POST /billing-period` refuses a second open row since
+        # TBD-335, but older rows and two concurrent requests can still
+        # leave one. `uq_billing_period_org_start` backstops only exact-start
         # collisions.
         overlapping = await db.scalar(
             select(BillingPeriod.id).where(
@@ -1618,8 +1618,8 @@ def period_status(row: RosterRow, *, today: datetime.date) -> PeriodStatus:
 
     ⚠ **Branch 1 is UNREACHABLE through shipped code and stays anyway, as a
     DEFENSIVE branch.** Every `end_date` writer was enumerated and each is
-    provably non-inverting (`BillingPeriodCreate`'s validator at
-    `schemas/settings.py:32-35`; :func:`ensure_future_periods`' stub insert,
+    provably non-inverting (`BillingPeriodCreate`'s validator in
+    `schemas/settings.py`; :func:`ensure_future_periods`' stub insert,
     `snap(next_start + 1mo) - 1`; :func:`_apply_close_step`'s `resolved`,
     guarded by :func:`close_period`'s `requested < current.start_date` check;
     three writers that write NULL). ⚠ Those three are cited by SYMBOL rather

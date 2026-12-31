@@ -229,6 +229,27 @@ def _refuse_card_or_loan_source(slug) -> None:
         )
 
 
+# ── Auto-settle bound (TBD-512) ───────────────────────────────────────────────
+
+def auto_settle_from_after(
+    r: RecurringTransaction, auto_settle: bool, today: datetime.date,
+) -> datetime.date | None:
+    """``auto_settle_from`` once ``r.auto_settle`` becomes ``auto_settle``: today
+    when that turns it on, nothing when it is off. A re-sent ``True`` is not a
+    switch and keeps what is stored, so a series with no bound does not get one."""
+    if not auto_settle:
+        return None
+    return r.auto_settle_from if r.auto_settle else today
+
+
+def auto_settles(
+    due: datetime.date, today: datetime.date, auto_settle_from: datetime.date | None,
+) -> bool:
+    """Whether auto-settle settles a payment due on ``due``: it has come due, and
+    not before the day auto-settle was turned on."""
+    return due <= today and (auto_settle_from is None or due >= auto_settle_from)
+
+
 # ── CRUD ──────────────────────────────────────────────────────────────────────
 
 async def list_recurring(db: AsyncSession, org_id: int) -> list[RecurringTransaction]:
@@ -421,6 +442,7 @@ async def update_recurring(
     if body.next_due_date is not None:
         r.next_due_date = body.next_due_date
     if body.auto_settle is not None:
+        r.auto_settle_from = auto_settle_from_after(r, body.auto_settle, today)
         r.auto_settle = body.auto_settle
     if body.is_active is not None:
         r.is_active = body.is_active
@@ -1101,7 +1123,7 @@ async def _create_occurrence(
     """
     tx_status = (
         TransactionStatus.SETTLED
-        if (settle and r.auto_settle and due <= today)
+        if (settle and r.auto_settle and auto_settles(due, today, r.auto_settle_from))
         else TransactionStatus.PENDING
     )
     if r.type == "transfer":
@@ -1308,9 +1330,14 @@ async def due_auto_settle_units(
     early. A pair settles both legs together, once both are due. Generation
     writes pending occurrences with ``settled_date`` NULL, so an unmoved row is
     due on its date, as before. ``lock`` takes the sweep's row locks; the agent
-    preview reads the same set unlocked."""
+    preview reads the same set unlocked.
+
+    TBD-512: a unit due before its template's ``auto_settle_from`` is left
+    pending. Checked per unit, not in the query: a pair is due with its later
+    leg, and dropping only the earlier one would leave the other waiting for it
+    forever. The legs can belong to two series; the later bound then holds."""
     q = (
-        select(Transaction)
+        select(Transaction, RecurringTransaction.auto_settle_from)
         .join(RecurringTransaction, Transaction.recurring_id == RecurringTransaction.id)
         .where(
             Transaction.org_id == org_id,
@@ -1328,10 +1355,11 @@ async def due_auto_settle_units(
         q.with_for_update(of=Transaction) if lock
         else q.execution_options(populate_existing=True)
     )
-    rows = list((await db.execute(q)).scalars().all())
-    by_id = {tx.id: tx for tx in rows}
+    rows = (await db.execute(q)).all()
+    by_id = {tx.id: tx for tx, _ in rows}
+    bounds = {tx.id: bound for tx, bound in rows}
     units = []
-    for tx in rows:
+    for tx in by_id.values():
         partner = by_id.get(tx.linked_transaction_id)
         if is_reciprocal_pair(tx, partner):
             if tx.type == TransactionType.EXPENSE:
@@ -1351,7 +1379,13 @@ async def due_auto_settle_units(
             ):
                 continue
         units.append([tx])
-    return units
+    return [
+        unit for unit in units
+        if auto_settles(
+            max(tx.settled_date or tx.date for tx in unit), today,
+            max((bounds[tx.id] for tx in unit if bounds[tx.id]), default=None),
+        )
+    ]
 
 
 async def _settle_due_auto(db: AsyncSession, org_id: int, today: datetime.date) -> int:
@@ -1387,7 +1421,8 @@ async def generate_due_transactions(
 
     Window is derived purely from org.billing_cycle_day + today (no BillingPeriod
     row reads/writes). Future-in-period instances are PENDING; auto_settle only
-    settles instances whose date has passed. Overdue prior-period instances are
+    settles instances whose date has passed, and none due before the day it was
+    turned on (``auto_settle_from``). Overdue prior-period instances are
     caught up. Idempotent: re-running advances next_due_date past the window end.
 
     Catch-up writes back-dated rows on their REAL nominal dates, even into a

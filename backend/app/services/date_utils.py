@@ -45,15 +45,14 @@ def _next_occurrence(
       ``ValueError`` (monthly, quarterly, yearly). Catching only one of the two
       leaves three frequencies unguarded, so both are caught.
 
-      An ``end`` in year 9999 is admin-reachable — ``POST
-      /api/v1/settings/billing-period`` validates ordering and overlap but not
-      span (``schemas/settings.py``), and it is the shape a "no end" sentinel
-      typo takes. With the collect loop capped at 500 the walk stopped long
-      before the ceiling and this never fired; uncapping it without this guard
-      would turn ``GET /api/v1/forecast`` into an unhandled 500 rather than the
-      truncation TBD-286 removed. Terminating is also the *correct* answer, not
-      merely a safe one: there is no occurrence after ``date.max``, and ``end``
-      can never exceed it, so nothing in ``[start, end]`` is being dropped.
+      ``POST /api/v1/settings/billing-period`` limits a new period's start and
+      span (TBD-335), so it can no longer store an ``end`` in year 9999. Rows
+      stored before that are not repaired, so the guard stays: without it such
+      a row would turn ``GET /api/v1/forecast`` into an unhandled 500 rather
+      than the truncation TBD-286 removed. Terminating is also the *correct*
+      answer, not merely a safe one: there is no occurrence after
+      ``date.max``, and ``end`` can never exceed it, so nothing in
+      ``[start, end]`` is being dropped.
     """
     try:
         nxt = advance_date(d, freq)
@@ -161,14 +160,12 @@ def occurrences_in_window(
     **The COLLECT loop carries no iteration budget either, since TBD-286.** It
     kept one — ``max_iterations``, 500 — on the argument that its exposure was
     bounded by the WINDOW rather than by a user-supplied date, and that the
-    window comes from the billing-period roster. The premise was false. The
-    roster is not a bound: ``POST /api/v1/settings/billing-period`` takes
-    ``start_date`` and ``end_date`` straight from an admin request body, and
-    ``BillingPeriodCreate`` validates only their ORDER (plus an overlap check
-    in the router, which bounds position, not length). A closed period spanning
-    decades is one accepted request, and ``compute_forecast`` reads
-    ``period.end_date`` verbatim into ``window_end``. Reaching >500 occurrences
-    of one template therefore needs no corruption, just a long period row.
+    window comes from the billing-period roster. The premise was false: the
+    roster did not bound a period's length, and ``compute_forecast`` reads
+    ``period.end_date`` verbatim into ``window_end``. Since TBD-335
+    ``POST /api/v1/settings/billing-period`` refuses a period longer than 366
+    days, but rows stored before that are tolerated as they are, so this loop
+    still does not rely on a short window.
 
     Once past it the failure was the ticket's own defect class: the projection
     truncated in silence — no log, no marker, just a smaller number — while
@@ -201,21 +198,14 @@ def occurrences_in_window(
     this removal: *"If a period roster ever admits multi-year windows, delete
     the budget"*.
 
-    ⚠ What is NOT fixed here, and is a separate ticket (TBD-335): an absurd
-    window still makes ``account_balance_forecast_service`` emit one response
-    line per projected occurrence. Bounding a billing period's SPAN at its
-    writer is the honest place for that, and it is a product decision about the
-    limit. Deferred because such a bound needs ``start_date`` bounded too (an
-    OPEN row at 2000-01-01 with a successor in 2026 is a 26-year window on its
-    own) and because it does not repair rows already stored. It is NOT deferred
-    on the ground that "a bound tight enough to matter would bite below 500 and
-    re-create this defect at a lower boundary" — that argument was made and is
-    unsound. A span bound is a 400 at the WRITER: the over-long window never
-    exists, so nothing truncates and nothing is hidden. This defect was a SILENT
+    The size of the window itself is limited at the WRITER (TBD-335):
+    ``POST /api/v1/settings/billing-period`` refuses a long span, a far-off
+    ``start_date`` and an open row behind a period that already started. That
+    is not this loop's old cap in another place: a refused window never exists,
+    so nothing truncates and nothing is hidden, while the cap was a SILENT
     TRUNCATION at the READER. And ``generate_due_transactions`` materialises on
     ``current_cycle_window(cycle_day, today)``, which is roster-independent, so
-    bounding a period's span cannot move what generation creates — the
-    conservation property is not in play at all.
+    the limit cannot move what generation creates.
 
     ``budget`` (TBD-275) is the instalment series' REMAINING occurrence count,
     ``None`` for an open-ended series. It is spent by **BOTH loops**, and the

@@ -7,7 +7,7 @@
  * - End of horizon and its change from that plan's own path: each
  *   plan's ``actual`` differs (goal accounts are out of its free
  *   pool), so there is no shared Actual line to compare against.
- * - The yearly consequence is the panel's ``yearAhead``: the total
+ * - The yearly consequence is ``yearAhead``: the total
  *   under_over over the next 12 full months (months[0], the partial
  *   current month, is left out), stated as a monthly and a yearly
  *   figure in both directions plus months that still fall short.
@@ -203,7 +203,7 @@ describe("PlanCompareView", () => {
     );
     // total 1200 over 2 months -> 600 a month, 1200 over the year.
     expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "About €600.00 a month left over, €1,200.00 over the next year",
+      "About €600.00 a month left before everyday spending, €1,200.00 over the next year",
     );
   });
 
@@ -305,7 +305,7 @@ describe("PlanCompareView", () => {
     expect(card.textContent).toContain("change from today");
     expect(card.textContent).toContain("-€100.00");
     expect(card.textContent).toContain(
-      "About €400.00 a month left over, €400.00 over the next year",
+      "About €400.00 a month left before everyday spending, €400.00 over the next year",
     );
     fireEvent.click(
       within(card).getByTestId("plan-compare-view-card-open-1"),

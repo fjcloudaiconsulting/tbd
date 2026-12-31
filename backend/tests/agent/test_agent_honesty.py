@@ -713,6 +713,16 @@ async def _lapsed(f, a):
 CLAMP_START = P_START - relativedelta(months=1)
 
 
+async def _held_back(f, a):
+    """TBD-512: auto-settle was turned on today, on a weekly template a week
+    behind with an older pending occurrence. Only today's one settles."""
+    [a["rec"]] = await _ids(f, _template(
+        a, auto_settle=True, auto_settle_from=TODAY, frequency=Frequency.WEEKLY,
+        next_due_date=TODAY - 7 * DAY, amount=Decimal("15.00"),
+    ))
+    await _add(f, _occurrence(a, a["rec"], TODAY - 14 * DAY, amount=Decimal("4.00")))
+
+
 async def _clamp(f, a):
     """The open period started a month ago with a budget, and a stub begins five
     days after it: a close today is clamped to the day before the stub, which
@@ -908,9 +918,15 @@ RECURRING_SCENARIOS = [
     ("recurring-materialise-next", _rec_next("recurring_materialise_next"), _series, False),
     ("recurring-generate", _plain("recurring_generate"), _due, False),
     ("recurring-generate-catches-up-several-cycles", _plain("recurring_generate"), _lapsed, False),
+    ("recurring-generate-holds-back-what-was-due-before-auto-settle", _plain("recurring_generate"),
+     _held_back, False),
+    ("recurring-update-money-turns-auto-settle-off",
+     _rec("recurring_update_money", auto_settle=False), _held_back, False),
     ("billing-cycle-day", _plain("billing_cycle_update", billing_cycle_day=15), _none, False),
     ("billing-period-create", _plain("billing_period_create",
-                                     start_date=(P_START + relativedelta(months=6)).isoformat()), _none, False),
+                                     start_date=(P_START + relativedelta(months=6)).isoformat(),
+                                     end_date=(P_START + relativedelta(months=7, days=-1)).isoformat()),
+     _none, False),
     ("billing-periods-ensure-future", _plain("billing_periods_ensure_future", count=2), _none, False),
     ("billing-periods-ensure-future-skips-a-stub", _plain("billing_periods_ensure_future"),
      _next_month_stub, False),
