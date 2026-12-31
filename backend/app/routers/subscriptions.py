@@ -8,14 +8,8 @@ from app.models.user import Role, User
 from app.rate_limit import get_client_ip
 from app.schemas.subscription import ChangePlanRequest, PlanResponse, SubscriptionResponse
 from app.services import audit_service, subscription_service
-from app import logs
 
 router = APIRouter(prefix="/api/v1/subscriptions", tags=["subscriptions"])
-
-
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 def _require_owner(user: User) -> None:
@@ -65,7 +59,6 @@ async def _audit_subscription_change(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={

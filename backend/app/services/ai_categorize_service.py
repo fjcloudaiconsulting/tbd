@@ -205,7 +205,6 @@ async def suggest_category(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: Optional[int],
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> tuple[Category, float, str]:
     """Suggest a category for ``transaction_id``.
@@ -333,7 +332,6 @@ async def suggest_category(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={

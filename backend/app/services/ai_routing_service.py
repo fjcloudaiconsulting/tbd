@@ -195,7 +195,6 @@ async def set_default_routing(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAIDefaultRouting:
     cred = await _assert_credential_in_org(
@@ -223,7 +222,6 @@ async def set_default_routing(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"credential_id": credential_id, "model": model},
@@ -241,7 +239,6 @@ async def set_feature_routing(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAIFeatureRouting:
     assert_known_feature(feature_name)
@@ -279,7 +276,6 @@ async def set_feature_routing(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={
@@ -299,7 +295,6 @@ async def delete_feature_routing(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> bool:
     res = await db.execute(
@@ -320,7 +315,6 @@ async def delete_feature_routing(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={"feature_name": feature_name},

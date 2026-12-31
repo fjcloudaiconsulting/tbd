@@ -38,16 +38,11 @@ from app.schemas.common import ListEnvelope
 from app.services import audit_service
 from app.services.exceptions import ValidationError
 from app.services.list_query import resolve_order_by
-from app import logs
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/admin/announcements", tags=["admin-announcements"])
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def require_superadmin(
@@ -167,7 +162,6 @@ async def create_announcement(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),
@@ -249,7 +243,6 @@ async def update_announcement(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={**_audit_detail(row), "patched_fields": sorted(patch.keys())},
@@ -302,7 +295,6 @@ async def delete_announcement(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=audit_blob,

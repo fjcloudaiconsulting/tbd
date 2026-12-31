@@ -121,7 +121,6 @@ async def write_consent_row(
     session_factory: async_sessionmaker[AsyncSession],
     actor_user_id: int,
     actor_email: str,
-    request_id: Optional[str],
     ip_address: Optional[str],
 ) -> OrgAIConsent:
     # Pin the ToS version. POSTs MUST carry the current pinned
@@ -164,7 +163,6 @@ async def write_consent_row(
         actor_email=actor_email,
         target_org_id=org_id,
         target_org_name=None,
-        request_id=request_id,
         ip_address=ip_address,
         outcome="success",
         detail={

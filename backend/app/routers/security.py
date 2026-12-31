@@ -70,13 +70,11 @@ from app.services import audit_service
 # uses. ``tests/test_csp_report.py::test_csp_row_is_hidden_from_the_default_
 # audit_view`` is the end-to-end fence that closes that gap.
 from app.services.audit_service import CSP_VIOLATION_EVENT_TYPE  # noqa: F401
-from app import logs
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/security", tags=["security"])
-
 
 
 # Hard cap on the request body we will read. CSP reports are small
@@ -238,10 +236,6 @@ def _parse_reports(payload: Any) -> list[dict[str, Any]]:
     return bodies[:_MAX_REPORTS_PER_REQUEST]
 
 
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 def _fingerprint(network: str, detail: dict[str, Any]) -> str:
     # The client network is part of the identity: one sender must not be
     # able to pre-seed a report and hide the same one from everybody else.
@@ -392,7 +386,6 @@ async def csp_report(request: Request) -> Response:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     client_ip = get_client_ip(request)
-    request_id = _request_id()
 
     network = rate_limit_key(request)
     # Identical reports in one body collapse to the first (order kept).
@@ -459,7 +452,6 @@ async def csp_report(request: Request) -> Response:
                     actor_email="anonymous",
                     target_org_id=None,
                     target_org_name=None,
-                    request_id=request_id,
                     ip_address=client_ip,
                     # Always "failure": a CSP violation is a policy breach.
                     # See the endpoint docstring — audit alerting / default
