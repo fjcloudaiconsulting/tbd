@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.318.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.317.0...v0.318.0) (2026-12-30)
+
+
+### Features
+
+* **plans:** answer whether a plan fits, on the Plans screen (TBD-907) ([#1305](https://github.com/fjcloudaiconsulting/tbd/issues/1305)) ([69a9ace](https://github.com/fjcloudaiconsulting/tbd/commit/69a9aceb3e787b5999f928b520a8977df2d1b87e))
+* **plans:** work out when a plan's purchases can be paid (TBD-888) ([#1301](https://github.com/fjcloudaiconsulting/tbd/issues/1301)) ([b71cb8f](https://github.com/fjcloudaiconsulting/tbd/commit/b71cb8fe0f42313e6677069b6ca6f5bdd98455dd))
+
+
+### Bug Fixes
+
+* **admin:** report org_settings under its real table name (TBD-354) ([#1298](https://github.com/fjcloudaiconsulting/tbd/issues/1298)) ([68c124b](https://github.com/fjcloudaiconsulting/tbd/commit/68c124b8ebaf596ad95273a202ef1ec2bdd056c4))
+* **billing:** limit the dates of a new billing period (TBD-335) ([#1306](https://github.com/fjcloudaiconsulting/tbd/issues/1306)) ([9404f78](https://github.com/fjcloudaiconsulting/tbd/commit/9404f789b7836139f6f3ed1155cb3f70bd32f7ab))
+* **budgets:** count pending card purchases as spent (TBD-860) ([#1296](https://github.com/fjcloudaiconsulting/tbd/issues/1296)) ([21229d4](https://github.com/fjcloudaiconsulting/tbd/commit/21229d40e63f87908340a72209cb4887ea94a80e))
+* **budgets:** require a finalized forecast before creating budgets (TBD-901) ([#1299](https://github.com/fjcloudaiconsulting/tbd/issues/1299)) ([efd4b5e](https://github.com/fjcloudaiconsulting/tbd/commit/efd4b5e85fc7d84b4d9ee1257be881602627765c))
+* **budgets:** save to the period a budget suggestion offers (TBD-919) ([#1303](https://github.com/fjcloudaiconsulting/tbd/issues/1303)) ([067da24](https://github.com/fjcloudaiconsulting/tbd/commit/067da2492070209c5a3d4a406d3d647877721e50))
+* **forecast:** stop projecting a card statement that was already paid (TBD-904) ([#1295](https://github.com/fjcloudaiconsulting/tbd/issues/1295)) ([1005d36](https://github.com/fjcloudaiconsulting/tbd/commit/1005d366355bf1bb4fd6f6dbaf24a559fbf91a33))
+* **notifications:** email org admins after the response (TBD-331) ([#1297](https://github.com/fjcloudaiconsulting/tbd/issues/1297)) ([f76a455](https://github.com/fjcloudaiconsulting/tbd/commit/f76a455df391bb56d366078ba695661f255c033f))
+* **orgs:** audit member removal and invitation revocation (TBD-375) ([#1302](https://github.com/fjcloudaiconsulting/tbd/issues/1302)) ([e67f626](https://github.com/fjcloudaiconsulting/tbd/commit/e67f62621b2188f5bbfaec3561edef9c00964993))
+* **transactions:** edit settlement dates without moving card spending between budgets (TBD-859) ([#1304](https://github.com/fjcloudaiconsulting/tbd/issues/1304)) ([ac67729](https://github.com/fjcloudaiconsulting/tbd/commit/ac677293ff5087945ade9cadbca5d61e515e2f6e))
+
 ## [0.317.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.316.0...v0.317.0) (2026-12-29)
 
 

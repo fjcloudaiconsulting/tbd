@@ -11,8 +11,8 @@
  *   Actual line to draw. Colour is never the only distinguisher: each
  *   line also has its own dash pattern, and the legend and table
  *   carry the names.
- * - The summary table states the yearly consequence exactly as the
- *   projection panel does (``yearAhead`` on PlanProjection): the total
+ * - The summary table states the yearly consequence (``yearAhead`` on
+ *   PlanProjection), before everyday spending: the total
  *   ``under_over`` over the next 12 full months, as about-X a month
  *   and Y over the next year, plus the months that still fall short.
  *   The end-of-horizon column is the last ``with_plans`` point against
@@ -138,7 +138,7 @@ export function PlanCompareView({
           end !== undefined && ownActualEnd !== undefined
             ? end - ownActualEnd
             : undefined;
-        // The same consequence the projection panel states: the total
+        // The total
         // over the next 12 full months (months[0] is the partial
         // current one), as a monthly and a yearly figure.
         const { total, short, count } = yearAhead(r.projection.months);
@@ -395,7 +395,7 @@ function Yearly({ s, testId }: { s: SummaryRow; testId: string }) {
       ) : s.cents < 0 ? (
         <>Goes over by about {s.monthly} a month, {s.yearly} over the next year</>
       ) : s.cents > 0 ? (
-        <>About {s.monthly} a month left over, {s.yearly} over the next year</>
+        <>About {s.monthly} a month left before everyday spending, {s.yearly} over the next year</>
       ) : (
         <>Uses exactly what is free over the next year</>
       )}

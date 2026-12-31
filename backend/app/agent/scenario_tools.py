@@ -238,12 +238,18 @@ class PurchaseScheduleArgs(BaseModel):
     buffer: Decimal | None = Field(
         default=None, ge=0, max_digits=12, decimal_places=2,
         description="What must stay in the accounts. Left out: what was there when this period started.")
+    off: list[int] = Field(default=[], max_length=100, description="Goal ids to leave out, for this answer only.")
+    on: list[int] = Field(default=[], max_length=100, description="Goal ids to count, for this answer only.")
+    with_plan: list[int] = Field(
+        default=[], max_length=R.MAX_PROJECTED_PLANS - 1,
+        description="Drafts to count as if started. Active plans always count.")
 
 
 async def _plans_purchase_schedule(ctx: ToolContext, args: PurchaseScheduleArgs) -> dict:
     with refusals():  # the handler past its rate-limit decorator: it writes nothing
         out = await R.get_purchase_schedule.__wrapped__(
-            request=None, scenario_id=args.scenario_id, buffer=args.buffer, current_user=ctx.user, db=ctx.db)
+            request=None, current_user=ctx.user, db=ctx.db,
+            **{k: getattr(args, k) for k in PurchaseScheduleArgs.model_fields})
     return PurchaseScheduleResponse.model_validate(out).model_dump(mode="json")
 
 

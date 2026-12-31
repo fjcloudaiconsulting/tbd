@@ -82,6 +82,58 @@ export interface PlanProjectionResponse {
   } | null;
 }
 
+/** GET /scenarios/{id}/purchase-schedule: whether a plan fits, and when. */
+export interface PurchaseSchedule {
+  plan_id: number;
+  currency: string;
+  buffer: string;
+  buffer_is_default: boolean;
+  answer: "fits" | "tight" | "not_yet" | null;
+  reasons: {
+    code:
+      | "missing"
+      | "late"
+      | "same_period"
+      | "small_margin"
+      | "after_outlook"
+      | "no_price"
+      | "short_history"
+      | "below_buffer";
+    goal_id: number | null;
+    amount: string | null;
+    on: string | null;
+  }[];
+  everyday: {
+    basis: "average" | "recent" | "not_compared";
+    history_months: number;
+    average_spending: string;
+    average_income: string;
+    average_net: string;
+    recent_net: string | null;
+    used_net: string;
+  };
+  /** 24 billing periods; amounts are what is there at each one's end. */
+  periods: { start: string; end: string; without_plan: string; with_plan: string }[];
+  purchases: {
+    goal_id: number;
+    name: string;
+    target_date: string | null;
+    price: string;
+    paid: string;
+    saved: string;
+    needed: string;
+    status: "paid" | "fits" | "tight" | "not_yet";
+    ready_by: string | null;
+    missing: string;
+    balance_after: string | null;
+  }[];
+  plan_monthly: string;
+  extra_monthly: string;
+  history: { on: string; balance: string }[];
+  rising: { category_id: number; name: string; usual: string; recent: string }[];
+  checks: ("no_income" | "income_not_seen")[];
+}
+
 export function projectionPath(ids: number[], compare = false) {
   const params = new URLSearchParams();
   for (const id of ids) params.append("plan_id", String(id));
