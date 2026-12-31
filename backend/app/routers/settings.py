@@ -150,11 +150,6 @@ _PLANNING_TOOLS: dict[str, Feature] = {
 }
 
 
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware."""
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 def _require_admin(user: User) -> None:
     if user.role not in (Role.OWNER, Role.ADMIN) and not user.is_superadmin:
         raise HTTPException(
@@ -424,7 +419,6 @@ async def set_planning_tool(
     actor_user_id = current_user.id
     actor_email = current_user.email
     actor_org_id = current_user.org_id
-    req_id = _request_id()
     ip = get_client_ip(request)
 
     org = await db.scalar(
@@ -477,7 +471,6 @@ async def set_planning_tool(
         actor_email=actor_email,
         target_org_id=actor_org_id,
         target_org_name=org_name,
-        request_id=req_id,
         ip_address=ip,
         outcome="success",
         detail={
@@ -557,7 +550,6 @@ async def update_billing_cycle(
     actor_user_id = current_user.id
     actor_email = current_user.email
     actor_org_id = current_user.org_id
-    req_id = _request_id()
 
     result = await db.execute(
         select(Organization).where(Organization.id == actor_org_id)
@@ -612,7 +604,6 @@ async def update_billing_cycle(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=org_name,
-            request_id=req_id,
             ip_address=ip,
             outcome=outcome,
             detail=payload,
@@ -1157,7 +1148,6 @@ async def close_period(
     actor_user_id = current_user.id
     actor_email = current_user.email
     actor_org_id = current_user.org_id
-    req_id = _request_id()
 
     org_name = await db.scalar(
         select(Organization.name).where(Organization.id == actor_org_id)
@@ -1199,7 +1189,6 @@ async def close_period(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=org_name,
-            request_id=req_id,
             ip_address=ip,
             outcome=outcome,
             detail=payload,
@@ -1306,7 +1295,6 @@ async def update_manual_balance_adjustment(
     actor_user_id = current_user.id
     actor_email = current_user.email
     actor_org_id = current_user.org_id
-    req_id = _request_id()
     ip = get_client_ip(request)
 
     org = await db.scalar(
@@ -1337,7 +1325,6 @@ async def update_manual_balance_adjustment(
         actor_email=actor_email,
         target_org_id=actor_org_id,
         target_org_name=org_name,
-        request_id=req_id,
         ip_address=ip,
         outcome="success",
         detail={"old": old_value, "new": new_value},

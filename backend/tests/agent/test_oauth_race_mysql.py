@@ -68,6 +68,9 @@ async def _cleanup(factory, uid, org_id, cid):
 
 async def _race(factory, form):
     async with factory() as a, factory() as b:
+        # Connect both first: otherwise one request is done before the other has a connection, and nothing races.
+        await a.connection()
+        await b.connection()
         return await asyncio.gather(
             *(oauth_service.token_request(sess, factory, form, "203.0.113.1") for sess in (a, b)),
             return_exceptions=True,

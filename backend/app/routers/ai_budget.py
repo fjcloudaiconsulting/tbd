@@ -43,7 +43,6 @@ from app.services.ai_feature_map import ui_to_routing
 # time, silently.
 from app.services.feature_gate import Feature
 from app.services.feature_gate import require_feature as require_product_area
-from app import logs
 
 # Source the routing name from the canonical map so it can't drift from the
 # entitlement/UI mapping (budget_rebalance_service exposes no ROUTING_KEY).
@@ -127,7 +126,6 @@ async def rebalance(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         outcome=audit_outcome,
         detail={
@@ -171,7 +169,6 @@ async def suggest(
         actor_email=current_user.email,
         target_org_id=current_user.org_id,
         target_org_name=None,
-        request_id=logs.CONTEXT.get({}).get("request_id"),
         ip_address=get_client_ip(request),
         # Nothing to suggest is the user's data, not a failure.
         outcome="success" if out.fallback_reason in (None, "nothing_to_suggest") else "failure",

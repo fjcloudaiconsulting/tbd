@@ -160,7 +160,8 @@ class Reason:
 
 @dataclass(frozen=True)
 class EverydayMoney:
-    """The household's everyday money in an average month, and what was used."""
+    """The household's everyday money in an average month from the next period on,
+    and what was used."""
     basis: str  # "average", "recent", or "not_compared": under 4 months of history
     history_months: int
     average_spending: Decimal
@@ -408,19 +409,20 @@ def _income_history(s: GroupSources) -> Decimal:
 
 def _everyday(
     sources: dict[tuple[int, str], GroupSources], planned: set[int], first_month: datetime.date,
-) -> tuple[EverydayMoney, bool, Decimal]:
+) -> tuple[EverydayMoney, bool, Decimal, dict[int, Decimal]]:
     """(the household's everyday money, is the history too short to be sure,
-    how much worse than the average a month is taken to be). ``first_month``
-    is the 1st of the current period's month: the history ends before it."""
+    how much worse than the average a month is taken to be, how much less
+    each income category then brings). ``first_month`` is the 1st of the
+    current period's month: the history ends before it."""
     spending = [s for (c, t), s in sources.items() if t == "expense" and c not in planned]
-    income = [s for (c, t), s in sources.items() if t == "income" and c not in planned]
+    income = {c: s for (c, t), s in sources.items() if t == "income" and c not in planned}
     # The 2-month gate leaves a lone month out of the average: leave it out here too.
-    habits, earned = [s for s in spending if s.history > 0], [s for s in income if _income_history(s) > 0]
+    habits, earned = [s for s in spending if s.history > 0], {c: s for c, s in income.items() if _income_history(s) > 0}
     average_spending = sum((s.history for s in habits), _ZERO)
-    average_income = sum((_income_history(s) for s in earned), _ZERO)
+    average_income = sum((_income_history(s) for s in earned.values()), _ZERO)
     average = average_income - average_spending
 
-    months = [m for s in (*spending, *income) for m in s.months]
+    months = [m for s in (*spending, *income.values()) for m in s.months]
     count = 0
     if months:
         year, month = min(months)
@@ -429,25 +431,29 @@ def _everyday(
     short = count < RECENT_MONTHS or any(
         sum((s.months.get(m, _ZERO) for s in spending), _ZERO) <= 0 for m in recent)
 
-    basis, recent_net, worse = "not_compared", None, _ZERO
+    basis, recent_net, worse, lost = "not_compared", None, _ZERO, {}
     if count > RECENT_MONTHS:
-        nets = [sum((max(_ZERO, s.months.get(m, _ZERO) - s.recurring) for s in earned), _ZERO)
-                - sum((s.months.get(m, _ZERO) for s in habits), _ZERO) for m in recent]
+        came = {c: [max(_ZERO, s.months.get(m, _ZERO) - s.recurring) for m in recent] for c, s in earned.items()}
+        nets = [sum((got[i] for got in came.values()), _ZERO) - sum((s.months.get(m, _ZERO) for s in habits), _ZERO)
+                for i, m in enumerate(recent)]
         recent_net = sum(nets, _ZERO) / len(nets)
         limit = average - MARGIN * average_spending
         # Both: the mean alone falls for one odd month.
         if recent_net < limit and statistics.median(nets) < limit:
             basis, worse = "recent", average - recent_net
+            lost = {c: max(_ZERO, _income_history(earned[c]) - sum(got, _ZERO) / len(got)) for c, got in came.items()}
         else:
             basis = "average"
     return EverydayMoney(
         basis=basis, history_months=count, average_spending=_q(average_spending),
         average_income=_q(average_income), average_net=_q(average),
         recent_net=None if recent_net is None else _q(recent_net), used_net=_q(average - worse),
-    ), short, worse
+    ), short, worse, lost
 
 
-def _habits(sources: dict[tuple[int, str], GroupSources], planned: set[int], worse: Decimal) -> _Habits:
+def _habits(
+    sources: dict[tuple[int, str], GroupSources], planned: set[int], worse: Decimal, lost: dict[int, Decimal],
+) -> _Habits:
     spending = income = over = _ZERO
     for (category, kind), s in sources.items():
         if category in planned:
@@ -457,7 +463,11 @@ def _habits(sources: dict[tuple[int, str], GroupSources], planned: set[int], wor
             if s.history > 0:
                 over += max(_ZERO, s.own_rows - s.history)
         elif kind == "income":
-            income += max(_ZERO, _income_history(s) - s.own_rows)
+            due = max(_ZERO, _income_history(s) - s.own_rows)
+            income += due
+            # Income that came in after all is not lost: only what its own
+            # category still expects can be.
+            over += max(_ZERO, lost.get(category, _ZERO) - due)
     # What the period has already overspent is in the books: not a second time.
     return _Habits(spending + max(_ZERO, worse - over), income)
 
@@ -551,8 +561,13 @@ async def purchase_schedule(
         db, org_id, start, end, group_key=key_of.__getitem__, currency_scope=scope, today=first,
     ) for start, end in periods]
     first_month = first.replace(day=1)
-    everyday, short, worse = _everyday(sources[0], planned, first_month)
-    habits = [_habits(s, planned, worse) for s in sources]
+    # Each period by its own sources: once a new recurring item starts, its old
+    # rows leave the average, and months without them are no longer worse.
+    usual = [_everyday(s, planned, first_month) for s in sources]
+    habits = [_habits(s, planned, worse, lost) for s, (_, _, worse, lost) in zip(sources, usual)]
+    # Shown next to what the coming months leave, so the next period's.
+    everyday, short = usual[1][0], usual[0][1]
+    stress = [e.average_spending + worse + e.average_income for e, _, worse, _ in usual]
 
     # ── Commitments: per period, what the books do not hold yet ──
     commitments = _commitments(plans, [*goals, *other_goals])
@@ -659,8 +674,7 @@ async def purchase_schedule(
 
     def caps(share: Decimal) -> tuple[_Caps, list[Decimal]]:
         """What the purchases can count on, with everyday money worse by ``share``."""
-        strain = share * (everyday.average_spending + worse + everyday.average_income)
-        nets = [h.spending - h.income + strain for h in habits]
+        nets = [h.spending - h.income + share * money for h, money in zip(habits, stress)]
         spent, used = [], _ZERO
         for c, n in zip(committed_in, nets):
             used += c + n
