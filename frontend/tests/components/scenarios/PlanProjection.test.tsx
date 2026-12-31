@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 
-import { PlanLongView, ProjectionScopeNote } from "@/components/scenarios/PlanProjection";
+import { PlanLongView } from "@/components/scenarios/PlanProjection";
 import { setBalancesHidden } from "@/lib/format";
 import type { PlanGoal, PlanProjectionResponse } from "@/lib/plans";
 import { renderChartsWithReducedMotion } from "@/tests/utils/recharts";
@@ -105,12 +105,4 @@ describe("PlanLongView", () => {
     const labels = screen.getAllByRole("img").map((n) => n.getAttribute("aria-label")).join(" ");
     expect(container.textContent + labels).not.toMatch(/\d\.\d\d/);
   });
-});
-
-it("says what the compare page's projection leaves out", () => {
-  render(<ProjectionScopeNote />);
-  const note = screen.getByTestId("plan-projection-scope");
-  expect(note).toHaveTextContent("This counts your recurring income and expenses and your pending payments");
-  expect(note).toHaveTextContent("It does not count everyday spending");
-  expect(note.querySelector("a")).toHaveAttribute("href", "/recurring");
 });

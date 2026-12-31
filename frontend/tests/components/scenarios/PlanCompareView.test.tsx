@@ -1,293 +1,180 @@
 /**
- * Tests for PlanCompareView (TBD-871): the summary of
- * GET /api/v1/scenarios/projection/compare.
+ * Tests for PlanCompareView (TBD-871, TBD-932): two or three plans' purchase
+ * schedules, side by side.
  *
  * Checks:
  * - One row per plan, named in text (never colour alone).
- * - End of horizon and its change from that plan's own path: each
- *   plan's ``actual`` differs (goal accounts are out of its free
- *   pool), so there is no shared Actual line to compare against.
- * - The yearly consequence is ``yearAhead``: the total
- *   under_over over the next 12 full months (months[0], the partial
- *   current month, is left out), stated as a monthly and a yearly
- *   figure in both directions plus months that still fall short.
- * - The over_funded note counts distinct goals.
+ * - The end balance is the one the Plans screen states for the same answer.
+ * - The change is with the plan against without it, at the end.
+ * - The yearly figures are the server's ``year_ahead``, stated as a monthly
+ *   and a yearly figure in both directions, plus the months that fall short.
+ * - What is not counted is said: everyday money without history, and
+ *   purchases that never leave the balance.
  * - The chart has an accessible name; Open calls back with the plan id.
  */
-import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import {
   compareRows,
   compareTickLabel,
   PlanCompareView,
-  type PlanComparisonResponse,
 } from "@/components/scenarios/PlanCompareView";
-import type { Plan, PlanProjectionResponse } from "@/lib/plans";
+import { PlanOutlook } from "@/components/scenarios/PlanOutlook";
+import type { Plan, PurchaseSchedule } from "@/lib/plans";
+import { planSchedule } from "@/tests/utils/purchase-schedule";
+import { renderChartsWithReducedMotion } from "@/tests/utils/recharts";
 
-// Weak mock: the chart is absent here, not rendered. For real chart output see rechartsWithFixedSize() in tests/utils/recharts.tsx (TBD-446).
-vi.mock("recharts", () => ({
-  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="recharts-responsive">{children}</div>
-  ),
-  LineChart: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="recharts-line-chart">{children}</div>
-  ),
-  CartesianGrid: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-  Legend: () => null,
-  // Each Line renders a marker so tests can see which lines exist
-  // (e.g. that no shared "Actual" line is drawn).
-  Line: ({ dataKey, name }: { dataKey?: string; name?: string }) => (
-    <div data-testid={`recharts-line-${dataKey}`} data-line-name={name} />
-  ),
-}));
-
-const ACTUAL: [string, string][] = [
-  ["2026-06-30", "4000.00"],
-  ["2026-07-31", "4100.00"],
-];
-
-type MonthRow = PlanProjectionResponse["months"][number];
-
-// months[0] is the partial current month and never counts; the rest
-// are full months. `underOvers` fills slice(1, 13).
-function makeMonths(underOvers: number[]): MonthRow[] {
-  const row = (day: string, underOver: number): MonthRow => ({
-    month: day,
-    free_pool_net: "0",
-    surplus_ex_plans: "0",
-    allocated: "0",
-    under_over: underOver.toFixed(2),
-    annualised: (underOver * 12).toFixed(2),
-  });
-  return [
-    row("2026-06-01", -999),
-    ...underOvers.map((v, i) => {
-      const d = new Date(Date.UTC(2026, 6 + i, 1));
-      // UTC fixture (TBD-314): the projection series is keyed by UTC dates.
-      return row(d.toISOString().slice(0, 10), v);
-    }),
-  ];
-}
-
-function makeProjection(overrides: Partial<PlanProjectionResponse> = {}): PlanProjectionResponse {
-  return {
-    currency: "EUR",
-    actual: ACTUAL,
-    with_plans: [
-      ["2026-06-30", "3900.00"],
-      ["2026-07-31", "4000.00"],
-    ],
-    goal_accounts: {},
-    months: makeMonths([400]),
-    overlays: [],
-    over_funded: [],
-    lifetime: null,
-    ...overrides,
-  };
-}
-
-function makeResult(planId: number, overrides: Partial<PlanProjectionResponse> = {}): PlanComparisonResponse {
-  return { plan_id: planId, projection: makeProjection(overrides) };
-}
+vi.mock("recharts", async () => {
+  const { rechartsWithFixedSize } = await import("@/tests/utils/recharts");
+  return rechartsWithFixedSize();
+});
+renderChartsWithReducedMotion();
 
 const PLANS: Plan[] = [
   { id: 1, user_id: 1, name: "House fund", status: "active", currency: "EUR", monthly_budget: null, birth_year: null, return_pct: "0", inflation_pct: "0", funding_account_id: null },
   { id: 2, user_id: 1, name: "Trip to Japan", status: "draft", currency: "EUR", monthly_budget: null, birth_year: null, return_pct: "0", inflation_pct: "0", funding_account_id: null },
 ];
 
+const show = (...results: PurchaseSchedule[]) => render(<PlanCompareView results={results} plans={PLANS} />);
+const yearly = (id = 1) => screen.getByTestId(`plan-compare-view-yearly-${id}`).textContent;
+const year = (monthly: string, total: string, short: string[] = []) => ({ year_ahead: { monthly, total, short } });
+const NO_EVERYDAY = {
+  everyday: { ...planSchedule(1).everyday, history_months: 1, average_spending: "0.00", average_income: "0.00" },
+};
+
 describe("PlanCompareView", () => {
-  it("states what the projection counts, only once plans are compared", () => {
-    const { unmount } = render(
-      <PlanCompareView results={[]} plans={PLANS} />,
-    );
+  it("states what is counted, only once plans are compared", () => {
+    const { unmount } = show();
     expect(screen.getByTestId("plan-compare-view-empty")).toBeInTheDocument();
     expect(screen.queryByTestId("plan-compare-scope")).toBeNull();
     unmount();
 
-    render(
-      <PlanCompareView results={[makeResult(1), makeResult(2)]} plans={PLANS} />,
-    );
+    show(planSchedule(1), planSchedule(2));
     const note = screen.getByTestId("plan-compare-scope");
     expect(note).toHaveTextContent(
-      "This counts your recurring income and expenses and your pending payments",
+      "This counts your recurring items, pending payments, all card debt, your active plans and your usual everyday income and spending.",
     );
+    expect(note).toHaveTextContent("Money in a goal’s own account is not in it.");
     expect(note.querySelector("a")).toHaveAttribute("href", "/recurring");
+    expect(note.textContent).not.toMatch(/does not count|no everyday/i);
   });
 
-  it("renders one row per plan with end of horizon and the diff vs Actual", () => {
-    render(
-      <PlanCompareView
-        results={[makeResult(1), makeResult(2)]}
-        plans={PLANS}
-      />,
-    );
+  it("says so when no everyday money is counted for any plan", () => {
+    const { unmount } = show(planSchedule(1, NO_EVERYDAY), planSchedule(2, NO_EVERYDAY));
+    const note = screen.getByTestId("plan-compare-scope");
+    expect(note).toHaveTextContent("No everyday income or spending is counted: your past months show none yet.");
+    expect(note.textContent).not.toMatch(/usual everyday/);
+    unmount();
+
+    // A plan can cover the household's only everyday category itself.
+    show(planSchedule(1, NO_EVERYDAY), planSchedule(2));
+    expect(screen.getByTestId("plan-compare-scope")).toHaveTextContent("usual everyday income and spending");
+  });
+
+  it("ends a plan on the balance the Plans screen states for it", () => {
+    const schedule = planSchedule(1);
+    render(<PlanOutlook schedule={schedule} names={new Map([[7, "Boiler"]])} />);
+    const plans = screen.getByText(/^By Dec 2028 you would have/).textContent!;
+    const [, withPlan, withoutPlan] = plans.match(/have (\S+) with this plan, and (\S+) if nothing changes/)!;
+    cleanup();
+
+    show(schedule, planSchedule(2));
     const row = screen.getByTestId("plan-compare-view-row-1");
-    expect(row).toBeInTheDocument();
-    expect(screen.getByTestId("plan-compare-view-row-2")).toBeInTheDocument();
     expect(within(row).getByText("House fund")).toBeInTheDocument();
-    // with_plans ends at 4000.00, this plan's own actual at 4100.00 -> -100.00.
-    expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
+    expect(within(row).getByText(withPlan)).toBeInTheDocument();
+    expect([withPlan, withoutPlan]).toEqual(["€6,378.00", "€11,278.00"]);
+    expect(compareRows([schedule]).at(-1)).toEqual({ t: Date.parse("2028-12-31T00:00:00Z"), plan_1: 6378 });
+    // What the plan adds, not what the household loses anyway.
+    expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€4,900.00");
   });
 
-  it("states each plan's change from its own path and draws no shared Actual line", () => {
-    render(
-      <PlanCompareView
-        results={[
-          makeResult(1, {
-            actual: [
-              ["2026-06-30", "4000.00"],
-              ["2026-07-31", "4100.00"],
-            ],
-            with_plans: [
-              ["2026-06-30", "3900.00"],
-              ["2026-07-31", "4000.00"],
-            ],
-          }),
-          makeResult(2, {
-            // Its own path ends elsewhere (1050, not 4100): the old
-            // shared-actual code would read -€3,050.00 here.
-            actual: [
-              ["2026-06-30", "1000.00"],
-              ["2026-07-31", "1050.00"],
-            ],
-            with_plans: [
-              ["2026-06-30", "1000.00"],
-              ["2026-07-31", "1050.00"],
-            ],
-          }),
-        ]}
-        plans={PLANS}
-      />,
+  it("states each plan's change from its own path and draws one line per plan", () => {
+    const { container } = show(
+      planSchedule(1),
+      planSchedule(2, { periods: planSchedule(2).periods.map((p) => ({ ...p, with_plan: p.without_plan })) }),
     );
-    expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€100.00");
+    expect(screen.getByTestId("plan-compare-view-diff-1").textContent).toBe("-€4,900.00");
     expect(screen.getByTestId("plan-compare-view-diff-2").textContent).toBe("no change");
-    expect(screen.queryByTestId("recharts-line-actual")).toBeNull();
-    expect(screen.getByTestId("recharts-line-plan_1")).toBeInTheDocument();
-    expect(screen.getByTestId("recharts-line-plan_2")).toBeInTheDocument();
+    expect(container.querySelectorAll(".recharts-line-curve")).toHaveLength(2);
+    expect(container).toHaveTextContent("With House fund");
+    expect(container).toHaveTextContent("With Trip to Japan");
   });
 
-  it("builds one chart row per date with every plan's value on a daily series", () => {
-    const daily = (n: number, base: number): [string, string][] =>
-      Array.from({ length: n }, (_, i) => {
-        const d = new Date(Date.UTC(2026, 5, 15 + i));
-        // UTC fixture (TBD-314): the projection series is keyed by UTC dates.
-        return [d.toISOString().slice(0, 10), String(base + i)];
-      });
-    const rows = compareRows([
-      makeResult(1, { with_plans: daily(730, 1000) }),
-      makeResult(2, { with_plans: daily(730, 2000) }),
-    ]);
-    expect(rows).toHaveLength(730);
-    expect(rows[0].t).toBe(Date.parse("2026-06-15T00:00:00Z"));
-    for (let i = 0; i < rows.length; i++) {
-      expect(rows[i].plan_1).toBe(1000 + i);
-      expect(rows[i].plan_2).toBe(2000 + i);
-      if (i > 0) expect(rows[i].t).toBeGreaterThan(rows[i - 1].t);
-    }
+  it("draws every plan from the last known balance over the ends of the periods", () => {
+    const rows = compareRows([planSchedule(1), planSchedule(2)]);
+    expect(rows).toHaveLength(25);
+    expect(rows[0]).toEqual({ t: Date.parse("2026-12-31T00:00:00Z"), plan_1: 35278, plan_2: 35278 });
+    expect(rows[8]).toEqual({ t: Date.parse("2027-08-31T00:00:00Z"), plan_1: 22378, plan_2: 22378 });
   });
 
-  it("labels a mid-month daily tick as Mon YYYY", () => {
+  it("labels a mid-month tick as Mon YYYY", () => {
     expect(compareTickLabel(Date.parse("2026-08-17T00:00:00Z"))).toBe("Aug 2026");
   });
 
   it("states money left over as about-X a month and Y over the next year", () => {
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months: makeMonths([600, 600]) })]}
-        plans={PLANS}
-      />,
-    );
-    // total 1200 over 2 months -> 600 a month, 1200 over the year.
-    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "About €600.00 a month left before everyday spending, €1,200.00 over the next year",
-    );
+    const { container } = show(planSchedule(1, year("600.00", "7200.00")));
+    expect(yearly()).toBe("About €600.00 a month left, €7,200.00 over the next year");
+    expect(container.textContent).not.toMatch(/before everyday spending/);
+    expect(container).toHaveTextContent("The yearly figures leave out one-time purchases of the plan itself; the balances include them.");
   });
 
   it("states going over in words, not just colour", () => {
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months: makeMonths([-50, -50, -20]) })]}
-        plans={PLANS}
-      />,
-    );
-    // total -120 over 3 months -> 40 a month, 120 over the year.
-    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "Goes over by about €40.00 a month, €120.00 over the next year",
-    );
-    expect(
-      screen.queryByTestId("plan-compare-view-short-1"),
-    ).not.toBeInTheDocument();
+    show(planSchedule(1));
+    expect(yearly()).toBe("Goes over by about €1,000.00 a month, €12,000.00 over the next year");
+    expect(screen.queryByTestId("plan-compare-view-short-1")).not.toBeInTheDocument();
   });
 
   it("names a fully planned year when the total is zero", () => {
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months: makeMonths([0, 0, 0]) })]}
-        plans={PLANS}
-      />,
-    );
-    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toContain(
-      "Uses exactly what is free over the next year",
-    );
+    show(planSchedule(1, year("0.00", "0.00")));
+    expect(yearly()).toBe("Uses exactly what is free over the next year");
   });
 
   it("names the months that still fall short in a year that ends ahead", () => {
-    // +500 then -100: the year ends ahead but one month is short.
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months: makeMonths([500, -100]) })]}
-        plans={PLANS}
-      />,
+    show(
+      planSchedule(1, year("33.33", "400.00", ["2027-08-01"])),
+      planSchedule(2, year("62.50", "750.00", ["2027-08-01", "2027-10-01"])),
     );
     expect(screen.getByTestId("plan-compare-view-short-1").textContent).toBe(
-      "One month still falls short, starting in Aug 2026",
+      "One month still falls short, starting in Aug 2027",
+    );
+    expect(screen.getByTestId("plan-compare-view-short-2").textContent).toBe(
+      "2 months still fall short, starting in Aug 2027",
     );
   });
 
-  it("names several short months together", () => {
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months: makeMonths([900, -100, -50]) })]}
-        plans={PLANS}
-      />,
-    );
-    expect(screen.getByTestId("plan-compare-view-short-1").textContent).toBe(
-      "2 months still fall short, starting in Aug 2026",
-    );
-  });
-
-  it("shows a dash when there are no full months to total", () => {
-    const months: MonthRow[] = [];
-    render(
-      <PlanCompareView
-        results={[makeResult(1, { months })]}
-        plans={PLANS}
-      />,
-    );
-    expect(screen.getByTestId("plan-compare-view-yearly-1").textContent).toBe("—");
-  });
-
-  it("notes over-funded goals, counting each goal once", () => {
-    const over_funded = [
-      { plan_id: 1, goal_id: 7, month: "2026-06-30", excess: "10.00" },
-      { plan_id: 1, goal_id: 7, month: "2026-07-31", excess: "10.00" },
-      { plan_id: 1, goal_id: 8, month: "2026-07-31", excess: "5.00" },
-    ];
-    render(<PlanCompareView results={[makeResult(1, { over_funded })]} plans={PLANS} />);
-    expect(screen.getByTestId("plan-compare-view-overfunded-1").textContent).toContain(
+  it("notes over-funded goals", () => {
+    show(planSchedule(1, { over_funded_goal_ids: [7, 8] }), planSchedule(2, { over_funded_goal_ids: [9] }));
+    expect(screen.getByTestId("plan-compare-view-overfunded-1").textContent).toBe(
       "Already funded above target for 2 goals",
     );
+    expect(screen.getByTestId("plan-compare-view-overfunded-2").textContent).toBe(
+      "Already funded above target for 1 goal",
+    );
+  });
+
+  it("says which plans have purchases that never leave the balance", () => {
+    const [boiler] = planSchedule(1).purchases;
+    const never = { ...boiler, goal_id: 8, target_date: null, balance_after: null };
+    const paid = { ...boiler, goal_id: 9, status: "paid" as const, balance_after: null };
+    show(
+      planSchedule(1, { purchases: [boiler, never, paid], unpriced_goal_ids: [10] }),
+      planSchedule(2, { purchases: [boiler, never] }),
+    );
+    expect(screen.getByTestId("plan-compare-view-uncounted-1").textContent).toBe(
+      "2 purchases are not counted: they have no price, or are not paid within 24 months",
+    );
+    expect(screen.getByTestId("plan-compare-view-uncounted-2").textContent).toBe(
+      "One purchase is not counted: it has no price, or is not paid within 24 months",
+    );
+    cleanup();
+
+    show(planSchedule(1, { purchases: [boiler, paid] }));
+    expect(screen.queryByTestId("plan-compare-view-uncounted-1")).toBeNull();
   });
 
   it("gives the chart an accessible name and calls onOpen with the plan id", () => {
     const onOpen = vi.fn();
-    render(
-      <PlanCompareView results={[makeResult(1)]} plans={PLANS} onOpen={onOpen} />,
-    );
+    render(<PlanCompareView results={[planSchedule(1)]} plans={PLANS} onOpen={onOpen} />);
     expect(screen.getByRole("img")).toHaveAccessibleName();
     fireEvent.click(screen.getByTestId("plan-compare-view-open-1"));
     expect(onOpen).toHaveBeenCalledWith(1);
@@ -295,21 +182,12 @@ describe("PlanCompareView", () => {
 
   it("stacks each plan as a labelled block below the sm breakpoint", () => {
     const onOpen = vi.fn();
-    render(
-      <PlanCompareView results={[makeResult(1)]} plans={PLANS} onOpen={onOpen} />,
-    );
+    render(<PlanCompareView results={[planSchedule(1)]} plans={PLANS} onOpen={onOpen} />);
     const card = screen.getByTestId("plan-compare-view-card-1");
     expect(within(card).getByText("House fund")).toBeInTheDocument();
-    expect(card.textContent).toContain("End of horizon:");
-    expect(card.textContent).toContain("€4,000.00");
-    expect(card.textContent).toContain("change from today");
-    expect(card.textContent).toContain("-€100.00");
-    expect(card.textContent).toContain(
-      "About €400.00 a month left before everyday spending, €400.00 over the next year",
-    );
-    fireEvent.click(
-      within(card).getByTestId("plan-compare-view-card-open-1"),
-    );
+    expect(card.textContent).toContain("End of horizon: €6,378.00 · change from today's path -€4,900.00");
+    expect(card.textContent).toContain("Goes over by about €1,000.00 a month, €12,000.00 over the next year");
+    fireEvent.click(within(card).getByTestId("plan-compare-view-card-open-1"));
     expect(onOpen).toHaveBeenCalledWith(1);
   });
 });

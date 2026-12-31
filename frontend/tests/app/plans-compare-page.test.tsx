@@ -1,14 +1,14 @@
 /**
- * Tests for the new /plans/compare page (TBD-871): two or three plans,
- * each projected alone by GET /api/v1/scenarios/projection/compare.
+ * Tests for the /plans/compare page (TBD-871, TBD-932): two or three plans,
+ * each from GET /api/v1/scenarios/{id}/purchase-schedule.
  *
  * Checks:
- * - Picker renders one checkbox per plan row (``currency`` set);
- *   legacy scenarios (``currency`` null) are excluded.
- * - Status shows as text (Draft / Active / Finished).
+ * - Picker renders one checkbox per draft or active plan (``currency``
+ *   set); finished plans and legacy scenarios are excluded.
+ * - Status shows as text (Draft / Active).
  * - Compare is disabled below 2 selections; the picker caps at 3.
- * - Compare calls the projection compare endpoint with plan_id params.
- * - A 404 from the endpoint shows the feature-unavailable state.
+ * - Compare asks for each plan's schedule once, as the Plans screen does.
+ * - 404, 409 and 429 from the schedule each say what to do.
  */
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -16,6 +16,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import ComparePlansPage from "@/app/plans/compare/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { ApiResponseError, apiFetch } from "@/lib/api";
+import { planSchedule } from "@/tests/utils/purchase-schedule";
 
 const replaceMock = vi.fn();
 const pushMock = vi.fn();
@@ -92,47 +93,41 @@ function planRow(id: number, name: string, status: "draft" | "active" | "finishe
   };
 }
 
-// Rows 1-4 are plans; row 5 is a legacy scenario and must not appear.
+// Row 4 is finished and row 5 a legacy scenario: neither may appear.
 const PLANS = [
   planRow(1, "House fund", "active"),
   planRow(2, "Trip to Japan", "draft"),
   planRow(3, "Retire at 60", "active"),
   planRow(4, "Old car fund", "finished"),
+  planRow(6, "New roof", "draft"),
   { id: 5, name: "Legacy scenario", scenario_type: "trip", horizon_months: 24, currency: null },
 ];
 
-function makeComparison(planId: number) {
-  return {
-    plan_id: planId,
-    projection: {
-      currency: "EUR",
-      actual: [
-        ["2026-06-30", "4000.00"],
-        ["2026-07-31", "4100.00"],
-      ] as [string, string][],
-      with_plans: [
-        ["2026-06-30", "3900.00"],
-        ["2026-07-31", "3950.00"],
-      ] as [string, string][],
-      goal_accounts: {},
-      months: [
-        { month: "2026-06-01", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
-        { month: "2026-07-01", free_pool_net: "0", surplus_ex_plans: "500.00", allocated: "100.00", under_over: "400.00", annualised: "4800.00" },
-      ],
-      overlays: [],
-      over_funded: [],
-      lifetime: null,
-    },
-  };
-}
+const scheduleUrl = (id: number) => `/api/v1/scenarios/${id}/purchase-schedule`;
 
-const COMPARE_URL = (ids: number[]) =>
-  "/api/v1/scenarios/projection/compare?" +
-  ids.map((id) => `plan_id=${id}`).join("&");
+/** The list, and what each plan's schedule answers (its own by default). */
+function serve(schedule: (id: number) => unknown = planSchedule, list: () => unknown = () => PLANS) {
+  vi.mocked(apiFetch).mockImplementation((async (url: string) => {
+    if (url === "/api/v1/scenarios") return list();
+    const id = url.match(/^\/api\/v1\/scenarios\/(\d+)\/purchase-schedule$/)?.[1];
+    if (id) return schedule(Number(id));
+    throw new Error("Unexpected request " + url);
+  }) as never);
+}
+const refuse = (status: number) => () => {
+  throw new ApiResponseError(status, "refused");
+};
+
+async function pick(...ids: number[]) {
+  await screen.findByTestId(`compare-plan-checkbox-${ids[0]}`);
+  for (const id of ids) fireEvent.click(screen.getByTestId(`compare-plan-checkbox-${id}`));
+}
 
 describe("/plans/compare page", () => {
   const apiFetchMock = vi.mocked(apiFetch);
   const useAuthMock = vi.mocked(useAuth);
+  const schedulesAsked = () =>
+    apiFetchMock.mock.calls.map(([url]) => url).filter((url) => url !== "/api/v1/scenarios");
 
   beforeEach(() => {
     apiFetchMock.mockReset();
@@ -153,91 +148,67 @@ describe("/plans/compare page", () => {
     } as never);
   }
 
-  function mockPlans(rows: unknown[] = PLANS) {
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(rows);
-      return Promise.resolve(undefined);
-    }) as never);
-  }
-
-  it("renders one checkbox per plan with its status as text, and excludes legacy rows", async () => {
+  it("offers the drafts and active plans with their status, and no finished or legacy row", async () => {
     setUser();
-    mockPlans();
+    serve();
     render(<ComparePlansPage />);
-    await waitFor(() => {
-      expect(screen.getByTestId("compare-plan-checkbox-1")).toBeInTheDocument();
-      expect(screen.getByTestId("compare-plan-checkbox-2")).toBeInTheDocument();
-      expect(screen.getByTestId("compare-plan-checkbox-3")).toBeInTheDocument();
-      expect(screen.getByTestId("compare-plan-checkbox-4")).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("compare-plan-checkbox-5")).not.toBeInTheDocument();
+    await screen.findByTestId("compare-plan-checkbox-1");
+    expect(screen.getAllByRole("checkbox").map((box) => box.id)).toEqual([
+      "compare-plan-1", "compare-plan-2", "compare-plan-3", "compare-plan-6",
+    ]);
     expect(screen.getByText("House fund").textContent).toContain("Active");
     expect(screen.getByText("Trip to Japan").textContent).toContain("Draft");
-    expect(screen.getByText("Old car fund").textContent).toContain("Finished");
   });
 
   it("keeps Compare disabled until two plans are picked, and caps at 3", async () => {
     setUser();
-    mockPlans();
+    serve();
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-
     const run = screen.getByTestId("compare-run") as HTMLButtonElement;
+    await pick(1);
     expect(run.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    expect(run.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(2);
     expect(run.disabled).toBe(false);
 
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-3"));
-    const fourth = screen.getByTestId("compare-plan-checkbox-4") as HTMLInputElement;
+    await pick(3);
+    const fourth = screen.getByTestId("compare-plan-checkbox-6") as HTMLInputElement;
     expect(fourth.disabled).toBe(true);
   });
 
-  it("calls the projection compare endpoint and renders the results", async () => {
+  it("asks for the schedule the Plans screen shows, once per picked plan", async () => {
     setUser();
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
-      if (url === COMPARE_URL([1, 2])) {
-        return Promise.resolve([makeComparison(1), makeComparison(2)]);
-      }
-      return Promise.resolve(undefined);
-    }) as never);
-
+    // A different end per plan, so a mixed-up answer shows.
+    serve((id) =>
+      planSchedule(id, {
+        periods: planSchedule(id).periods.map((p) => ({ ...p, with_plan: `${id}000.00` })),
+      }),
+    );
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(3, 1);
     fireEvent.click(screen.getByTestId("compare-run"));
 
     await screen.findByTestId("compare-results");
-    expect(apiFetchMock).toHaveBeenCalledWith(COMPARE_URL([1, 2]));
-    expect(screen.getByTestId("plan-compare-view-row-1")).toBeInTheDocument();
-    expect(screen.getByTestId("plan-compare-view-row-2")).toBeInTheDocument();
+    expect(schedulesAsked()).toEqual([scheduleUrl(3), scheduleUrl(1)]);
+    expect(screen.getByTestId("plan-compare-view-row-1")).toHaveTextContent(/House fund.*€1,000\.00/);
+    expect(screen.getByTestId("plan-compare-view-row-3")).toHaveTextContent(/Retire at 60.*€3,000\.00/);
   });
 
   it("ignores a compare response that lands after the selection changed", async () => {
     setUser();
-    let resolveCompare!: (v: unknown) => void;
-    const comparePromise = new Promise((r) => {
-      resolveCompare = r;
+    let resolveSecond!: (v: unknown) => void;
+    const second = new Promise((r) => {
+      resolveSecond = r;
     });
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
-      if (url === COMPARE_URL([1, 2])) return comparePromise;
-      return Promise.resolve(undefined);
-    }) as never);
+    serve((id) => (id === 2 ? second : planSchedule(id)));
 
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(1, 2);
     fireEvent.click(screen.getByTestId("compare-run"));
     // Untick before the response arrives: the stale result must be dropped.
     fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
     await act(async () => {
-      resolveCompare([makeComparison(1), makeComparison(2)]);
-      await comparePromise;
+      resolveSecond(planSchedule(2));
+      await second;
     });
     expect(screen.queryByTestId("compare-results")).toBeNull();
     // Ticking it again must leave Compare usable without a reload.
@@ -245,88 +216,79 @@ describe("/plans/compare page", () => {
     expect(screen.getByTestId("compare-run")).toBeEnabled();
   });
 
-  it("shows the empty state linking to /plans when fewer than two plans exist", async () => {
+  it("shows the empty state linking to /plans when fewer than two plans can be compared", async () => {
     setUser();
-    mockPlans([planRow(1, "Only plan", "draft")]);
+    serve(planSchedule, () => [planRow(1, "Only plan", "draft"), planRow(4, "Old car fund", "finished")]);
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-picker");
-    expect(screen.getByText(/at least two plans/i)).toBeInTheDocument();
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalled());
+    expect(await screen.findByText(/at least two plans that are not finished/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /open plans/i })).toHaveAttribute("href", "/plans");
     expect((screen.getByTestId("compare-run") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a 404 from the projection endpoint plus a 404 list reload shows the unavailable state", async () => {
+  it("a 404 from the schedule plus a 404 list reload shows the unavailable state", async () => {
     setUser();
     let listCalls = 0;
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") {
-        listCalls += 1;
-        // The reload after the compare 404 fails the same way: gate closed.
-        if (listCalls > 1) return Promise.reject(new ApiResponseError(404, "not found"));
-        return Promise.resolve(PLANS);
-      }
-      if (url.startsWith("/api/v1/scenarios/projection/compare")) {
-        return Promise.reject(new ApiResponseError(404, "not found"));
-      }
-      return Promise.resolve(undefined);
-    }) as never);
+    // The reload after the compare 404 fails the same way: gate closed.
+    serve(refuse(404), () => (++listCalls > 1 ? refuse(404)() : PLANS));
 
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(1, 2);
     fireEvent.click(screen.getByTestId("compare-run"));
 
     await screen.findByTestId("plans-feature-unavailable");
     expect(screen.getByText(/This feature is currently unavailable/i)).toBeInTheDocument();
   });
 
-  it("a 404 with a working list reload means a selected plan was deleted", async () => {
+  it.each([
+    ["deleted", 404, PLANS.filter((p) => p.id !== 2)],
+    ["finished", 409, PLANS.map((p) => (p.id === 2 ? { ...p, status: "finished" } : p))],
+  ])("a selected plan that was %s meanwhile leaves the picker", async (_, status, reloaded) => {
     setUser();
     let listCalls = 0;
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") {
-        listCalls += 1;
-        // The reload no longer contains plan 2: it was deleted meanwhile.
-        return Promise.resolve(listCalls === 1 ? PLANS : PLANS.filter((p) => p.id !== 2));
-      }
-      if (url.startsWith("/api/v1/scenarios/projection/compare")) {
-        return Promise.reject(new ApiResponseError(404, "not found"));
-      }
-      return Promise.resolve(undefined);
-    }) as never);
+    serve(
+      (id) => (id === 2 ? refuse(status)() : planSchedule(id)),
+      () => (++listCalls === 1 ? PLANS : reloaded),
+    );
 
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(1, 2);
     fireEvent.click(screen.getByTestId("compare-run"));
 
-    await screen.findByText(/no longer exists\. Pick again\./i);
+    await screen.findByText("One of the selected plans was deleted or finished. Pick again.");
     expect(screen.queryByTestId("plans-feature-unavailable")).not.toBeInTheDocument();
-    // The deleted plan left the picker and the selection.
+    expect(screen.queryByTestId("compare-results")).not.toBeInTheDocument();
+    // The plan left the picker and the selection.
     await waitFor(() => {
       expect(screen.queryByTestId("compare-plan-checkbox-2")).not.toBeInTheDocument();
     });
     expect(
       (screen.getByTestId("compare-plan-checkbox-1") as HTMLInputElement).checked,
     ).toBe(true);
+    expect(screen.getByTestId("compare-run")).toBeDisabled();
+  });
+
+  it("asks to wait when the schedule's limit is reached, and keeps the selection", async () => {
+    setUser();
+    let limited = true;
+    serve((id) => (limited && id === 2 ? refuse(429)() : planSchedule(id)));
+    render(<ComparePlansPage />);
+    await pick(1, 2);
+    fireEvent.click(screen.getByTestId("compare-run"));
+
+    await screen.findByText("Too many requests. Wait a minute and try again.");
+    expect(screen.queryByTestId("compare-results")).not.toBeInTheDocument();
+    limited = false;
+    fireEvent.click(screen.getByTestId("compare-run"));
+    await screen.findByTestId("compare-results");
+    expect(screen.queryByText(/Too many requests/)).not.toBeInTheDocument();
   });
 
   it("changing the selection clears the previous results", async () => {
     setUser();
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
-      if (url === COMPARE_URL([1, 2])) {
-        return Promise.resolve([makeComparison(1), makeComparison(2)]);
-      }
-      return Promise.resolve(undefined);
-    }) as never);
-
+    serve();
     render(<ComparePlansPage />);
-    await screen.findByTestId("compare-plan-checkbox-1");
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(1, 2);
     fireEvent.click(screen.getByTestId("compare-run"));
     await screen.findByTestId("compare-results");
 
@@ -339,21 +301,13 @@ describe("/plans/compare page", () => {
 
   it("navigates back to /plans and opens a plan via /plans?open=<id>", async () => {
     setUser();
-    apiFetchMock.mockImplementation(((url: string) => {
-      if (url === "/api/v1/scenarios") return Promise.resolve(PLANS);
-      if (url === COMPARE_URL([1, 2])) {
-        return Promise.resolve([makeComparison(1), makeComparison(2)]);
-      }
-      return Promise.resolve(undefined);
-    }) as never);
-
+    serve();
     render(<ComparePlansPage />);
     await screen.findByTestId("compare-plan-checkbox-1");
     fireEvent.click(screen.getByTestId("compare-back"));
     expect(pushMock).toHaveBeenCalledWith("/plans");
 
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-1"));
-    fireEvent.click(screen.getByTestId("compare-plan-checkbox-2"));
+    await pick(1, 2);
     fireEvent.click(screen.getByTestId("compare-run"));
     await screen.findByTestId("plan-compare-view-open-1");
     fireEvent.click(screen.getByTestId("plan-compare-view-open-1"));

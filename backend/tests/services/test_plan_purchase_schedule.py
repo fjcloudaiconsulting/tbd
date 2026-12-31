@@ -140,7 +140,7 @@ def _dates(s):
     return (s.answer, s.buffer, [(p.name, p.needed, p.status, p.ready_by, p.missing, p.shares, p.balance_after)
                                  for p in s.purchases],
             [(p.start, p.end, p.position, p.available, p.leftover, p.held_back_by, p.without_plan, p.with_plan)
-             for p in s.periods], s.reasons, s.plan_monthly, s.extra_monthly, s.history)
+             for p in s.periods], s.reasons, s.plan_monthly, s.extra_monthly, s.year_ahead, s.history)
 
 
 def _adds_up(s):
@@ -827,6 +827,55 @@ async def test_a_household_that_spends_more_than_it_earns_is_told_the_whole_gap(
     assert s.answer == "not_yet"
     assert s.periods[12].without_plan - s.periods[0].without_plan == D(-1200)
     assert s.extra_monthly == D("105.00")  # the 100 a month, and 120 over 24 months
+
+
+async def test_the_year_ahead_counts_everyday_money(db):
+    """TBD-932: 8000 comes in, 5000 of bills and 4000 of everyday spending go
+    out. Before everyday spending the year looked 3000 a month better."""
+    home = await Home.make(db)
+    home.main.balance = D("35278")
+    await home.series("8000", DAY(2026, 5, 15))
+    await home.series("5000", DAY(2026, 5, 20), kind="expense")
+    await _eats(home, "4000", "4000", "4000")
+    s = await home.schedule(await home.plan(_buy("4900", DAY(2026, 8, 10))))
+    last = s.periods[-1]
+    assert (last.with_plan, last.without_plan) == (D(6378), D(11278))
+    assert (s.year_ahead.monthly, s.year_ahead.total) == (D(-1000), D(-12000))
+    assert s.year_ahead.short == [p.start for p in s.periods[1:13]]
+
+
+async def test_the_year_ahead_is_what_is_left_after_the_plan_s_monthly_amounts(db):
+    """1300 a month, and a yearly bill of 3000 in September. The 2000 bought in
+    July is in the balances, and this month is not a whole one."""
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    await home.series("3000", DAY(2026, 9, 20), kind="expense", frequency="yearly")
+    await _eats(home, "500", "500", "500")
+    s = await home.schedule(await home.plan(_buy("2000", DAY(2026, 7, 10)), monthly_budget=D(200)))
+    assert (s.year_ahead.monthly, s.year_ahead.total) == (D(1050), D(12600))
+    assert s.year_ahead.short == [DAY(2026, 9, 1)]
+    # The Plans screen's two figures say the same.
+    left = s.periods[12].without_plan - s.periods[0].without_plan
+    assert left - 12 * s.plan_monthly == s.year_ahead.total
+
+
+async def test_a_goal_its_own_series_pays_too_much_for_is_named(db):
+    home = await Home.make(db)
+    await home.series("2000", DAY(2026, 5, 15))
+    gym, trip = await home.category("Gym"), await home.category("Trip")
+    big = await home.series("150", DAY(2026, 5, 20), kind="expense", category=gym)
+    small = await home.series("50", DAY(2026, 5, 20), kind="expense", category=gym)
+    await home.series("90", DAY(2026, 5, 20), kind="expense", category=trip)
+
+    def goal(name, series):
+        return {"name": name, "kind": "monthly_spend", "monthly_amount": D(100), "funding_recurring_id": series.id}
+    # The plan's own budget is over too, and is no goal.
+    plan = await home.plan(goal("Over", big), goal("Under", small), category_id=trip, monthly_budget=D(10))
+    [over, _] = await plan_draft_service.list_goals(db, plan=plan)
+    assert (await home.schedule(plan)).over_funded_goal_ids == [over.id]
+    # Another plan's goals are not this one's.
+    other = await home.plan(name="Other", status="active")
+    assert (await home.schedule(other, plan)).over_funded_goal_ids == []
 
 
 @pytest.mark.parametrize("budget,answer", [(1000, "fits"), (1400, "tight"), (1600, "not_yet")])

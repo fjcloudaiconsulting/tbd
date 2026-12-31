@@ -264,7 +264,9 @@ async def compare_plan_projections(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Each plan projected on its own, side by side: drafts compared. Read-only."""
+    """Each plan projected on its own, side by side: drafts compared. Without
+    everyday money, so not what the Compare screen shows: that one reads each
+    plan's ``purchase-schedule``. Read-only."""
     plans, goals = await _projection_inputs(db, current_user, plan_id, [], [])
     return [
         PlanComparisonResponse(plan_id=plan.id, projection=await _project(

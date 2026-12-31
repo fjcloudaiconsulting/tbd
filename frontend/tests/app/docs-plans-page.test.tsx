@@ -49,20 +49,15 @@ describe("/docs/plans", () => {
     expect(section.textContent).toMatch(/nothing is saved/i);
   });
 
-  it("explains Actual vs With plans and the yearly consequence in both directions", async () => {
+  it("explains the two lines and what they count", async () => {
     render(await PlansDocsPage());
     const section = screen.getByTestId("plans-docs-section-projection");
-    expect(section.textContent).toMatch(/Actual/);
-    expect(section.textContent).toMatch(/With plans/);
-    expect(section.textContent).toMatch(/left over/i);
-    expect(section.textContent).toMatch(/goes over/i);
-    expect(section.textContent).toMatch(/12 full months/i);
+    expect(section.textContent).toMatch(/If nothing changes/);
+    expect(section.textContent).toMatch(/With this plan/);
     expect(section.textContent).toMatch(
-      /only your recurring income and expenses and your pending payments/i,
+      /recurring items, your pending payments, all card debt, your other active plans, and your usual everyday income and spending/i,
     );
-    expect(section.textContent).toMatch(
-      /Add your salary and regular bills in Recurring first/i,
-    );
+    expect(section.textContent).not.toMatch(/count only|not your past income or spending/i);
   });
 
   it("covers the lifetime view and calls it a projection, not advice", async () => {
@@ -78,6 +73,11 @@ describe("/docs/plans", () => {
     render(await PlansDocsPage());
     const compare = screen.getByTestId("plans-docs-section-compare");
     expect(compare.textContent).toMatch(/two or three/i);
+    // TBD-932: what the Compare screen counts, and its yearly figures.
+    expect(compare.textContent).toMatch(/everyday money and your other active plans included/i);
+    expect(compare.textContent).toMatch(/12 billing periods after the current one/i);
+    expect(compare.textContent).toMatch(/a month left, or it goes over/i);
+    expect(compare.textContent).toMatch(/one-time purchases are not in the yearly consequence/i);
     const household = screen.getByTestId("plans-docs-section-household");
     expect(household.textContent).toMatch(/every member/i);
     expect(household.textContent).toMatch(/one currency/i);

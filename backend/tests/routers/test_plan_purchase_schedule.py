@@ -39,6 +39,7 @@ async def test_members_read_it_another_org_does_not_and_nothing_is_written(facto
     body = res.json()
     assert (body["plan_id"], body["currency"], len(body["periods"])) == (pid, "EUR", 24)
     assert [p["name"] for p in body["purchases"]] == ["Flights"]
+    assert set(body["year_ahead"]) == {"monthly", "total", "short"} and body["over_funded_goal_ids"] == []
     # The dollars and the goal's own savings are not in it.
     assert (body["buffer"], body["buffer_is_default"]) == ("1000.00", True)
 
