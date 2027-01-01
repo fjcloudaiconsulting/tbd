@@ -302,7 +302,8 @@ async def lock_templates(
 
     By primary key, so it locks these rows and not the gap after the org's last
     one: a path that holds a row and inserts a new template
-    (``promote_to_recurring``) never waits for these locks.
+    (``promote_to_recurring``) never waits for these locks. Hinted, or MySQL
+    scans a small table whole and locks every org's templates.
     """
     wanted = sorted({i for i in ids if i is not None})
     if not wanted:
@@ -310,10 +311,24 @@ async def lock_templates(
     return list((await db.scalars(
         select(RecurringTransaction)
         .where(RecurringTransaction.id.in_(wanted), RecurringTransaction.org_id == org_id)
+        .with_hint(RecurringTransaction, BY_ID, "mysql")
         .order_by(RecurringTransaction.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )).all())
+
+
+# The index hint for every statement that locks a series' rows by ``recurring_id``
+# (TBD-926). Such a statement locks each row it passes, not only the matches, and
+# once a series has a dozen settled rows MySQL prefers ``status`` or the org's
+# dates: then it locks rows of series whose template it does not hold.
+# It also holds the index gaps around those rows, which a request that has the
+# account may be waiting to insert into (a promote, a generated occurrence). So
+# a path that waits for an account afterwards locks the rows by id instead, as
+# ``due_auto_settle_units`` does. Known exception: a "this and future" date
+# move that also settles the occurrence.
+SERIES_INDEX = "FORCE INDEX (ix_transactions_recurring)"
+BY_ID = "FORCE INDEX (PRIMARY)"
 
 
 async def assert_no_dependents(
@@ -496,7 +511,7 @@ async def _series_sync_targets(
         ~exists().where(
             referrer.org_id == org_id, referrer.linked_transaction_id == Transaction.id
         ),
-    )
+    ).with_hint(Transaction, SERIES_INDEX, "mysql")
     if tx_type is not None:
         q = q.where(Transaction.type == tx_type)
     if exclude_id is not None:
@@ -714,6 +729,7 @@ async def _propagate_fields_to_series(
                 Transaction.org_id == org_id,
                 Transaction.status == TransactionStatus.PENDING,
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(description=description)
         )
     if category_id is not None:
@@ -738,6 +754,7 @@ async def _propagate_fields_to_series(
                 Transaction.type == tx_type,
                 Transaction.linked_transaction_id.is_(None),
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(category_id=category_id)
         )
     if account_id is not None:
@@ -766,6 +783,7 @@ async def _propagate_fields_to_series(
                 Transaction.status == TransactionStatus.PENDING,
                 Transaction.linked_transaction_id.is_(None),
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(account_id=account_id)
         )
     if amount is not None or date_move is not None:

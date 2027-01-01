@@ -34,6 +34,8 @@ from app.services.transaction_filters import (
     settlement_date_expr,
 )
 from app.services.transaction_service import (
+    BY_ID,
+    SERIES_INDEX,
     _link_pair,
     _load_opts as _tx_load_opts,
     BatchSettlementPlan,
@@ -628,6 +630,7 @@ async def _sync_pending_transfer_pairs(
                 referrer.id != Transaction.linked_transaction_id,
             ),
         )
+        .with_hint(Transaction, SERIES_INDEX, "mysql")
         .order_by(Transaction.id)
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -696,6 +699,7 @@ async def _check_frontier_clears_series(
     latest = await db.scalar(
         select(Transaction.date)
         .where(Transaction.org_id == org_id, Transaction.recurring_id == r.id)
+        .with_hint(Transaction, SERIES_INDEX, "mysql")
         .order_by(Transaction.date.desc())
         .limit(1)
         .with_for_update(read=True)
@@ -1042,6 +1046,7 @@ async def stop_recurring_no_commit(
             Transaction.recurring_id == recurring_id,
             Transaction.org_id == org_id,
         )
+        .with_hint(SERIES_INDEX, dialect_name="mysql")
         .values(recurring_id=None)
     )
     return outcome
@@ -1365,7 +1370,13 @@ async def due_auto_settle_units(
         .execution_options(populate_existing=True)
     )
     if held is not None:
-        q = q.with_for_update()
+        # Locked by id, found with a plain read. This run waits for accounts
+        # next, and a locking search by series (``SERIES_INDEX``) would also
+        # hold the index gaps around its rows: a promote holds the account and
+        # waits to put its row in one. A row due only since this snapshot waits
+        # for the next run; one settled or moved since is dropped here.
+        ids = (await db.scalars(q.with_only_columns(Transaction.id))).all()
+        q = q.where(Transaction.id.in_(ids)).with_hint(Transaction, BY_ID, "mysql").with_for_update()
     by_id = {tx.id: tx for tx in (await db.scalars(q)).all()}
     units = []
     for tx in by_id.values():
@@ -1480,11 +1491,8 @@ async def generate_due_transactions(
     ))
     settled_now = await _settle_due_auto(db, org_id, today, held)
     # The filter again, on the locked state: the rest are held for the sweep,
-    # or changed while this run waited for them.
-    due_items = [
-        r for r in held
-        if r.is_active and has_remaining_occurrences(r) and r.next_due_date <= period_end
-    ]
+    # or changed while this run waited for them. The loop checks the budget.
+    due_items = [r for r in held if r.is_active and r.next_due_date <= period_end]
     created = 0
     created_settled = 0
     backfilled: list[datetime.date] = []
@@ -1492,11 +1500,10 @@ async def generate_due_transactions(
     for r in due_items:
         iterations = 0
         while r.next_due_date <= period_end:
-            # Series budget (TBD-275). The ``due_items`` filter above dropped
-            # the templates already exhausted; this stops the ones that
-            # exhaust DURING the catch-up walk. Neither subsumes the
-            # other, and this is the arm ``forecast_service`` must agree with —
-            # it spends the same budget over the same grid via
+            # Series budget (TBD-275): skips a template that was already
+            # exhausted and stops one that exhausts DURING the catch-up walk.
+            # This is the arm ``forecast_service`` must agree with: it spends
+            # the same budget over the same grid via
             # ``occurrences_in_window(budget=...)``.
             if not has_remaining_occurrences(r):
                 break

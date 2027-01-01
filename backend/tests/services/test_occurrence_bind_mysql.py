@@ -776,20 +776,132 @@ async def test_generation_waits_for_a_bind_that_creates_the_occurrence(factory, 
     assert balance == _counted(rows) == Decimal("-472.00")
 
 
-async def test_generation_waits_for_a_row_being_promoted(factory, monkeypatch):
-    """A promote holds its row and then inserts a template: generation, which holds templates and
-    waits for that row, must not hold the gap the insert goes into. The series has a settled
-    history, so MySQL finds its pending rows by status, past the promoted one."""
+# A locking search also locks the rows it passes. Once a series has a dozen settled rows, MySQL
+# would rather find its pending ones by status, past those of every other series.
+
+
+def _settled_history(seed, recurring_id: int) -> list[Transaction]:
+    first = datetime.date(2024, 1, 1)
+    return [
+        Transaction(
+            org_id=seed["org_id"], account_id=seed["account_id"], category_id=seed["category_id"],
+            description="Old", amount=Decimal("1.00"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED, recurring_id=recurring_id, date=day, settled_date=day)
+        for day in (first + datetime.timedelta(days=n) for n in range(60))]
+
+
+async def _two_series(factory, *, auto_settle: bool = False, transfer: bool = False) -> tuple[dict, dict]:
+    """``_series`` and, in the same org, another one with its own category and one due pending
+    occurrence. Both have a settled history. Generation has nothing to do for the first."""
+    seed = await _series(factory)
+    async with factory() as db:
+        atype_id = await db.scalar(select(AccountType.id).where(AccountType.org_id == seed["org_id"]))
+        savings = Account(org_id=seed["org_id"], account_type_id=atype_id, name="Savings",
+                          balance=Decimal("0"), currency="EUR")
+        category = Category(org_id=seed["org_id"], name="Sport", slug="sport", type=CategoryType.BOTH)
+        db.add_all([savings, category])
+        await db.flush()
+        common = dict(org_id=seed["org_id"], category_id=category.id, description="Gym", amount=Decimal("20.00"))
+        r = RecurringTransaction(
+            **common, account_id=seed["account_id"], to_account_id=savings.id if transfer else None,
+            type="transfer" if transfer else "expense", frequency="monthly",
+            next_due_date=datetime.date(2026, 8, 20), auto_settle=auto_settle)
+        db.add(r)
+        await db.flush()
+        common.update(recurring_id=r.id, status=TransactionStatus.PENDING, date=datetime.date(2026, 6, 20))
+        rows = [Transaction(**common, account_id=seed["account_id"], type=TransactionType.EXPENSE)]
+        if transfer:
+            rows.append(Transaction(**common, account_id=savings.id, type=TransactionType.INCOME))
+        db.add_all(rows)
+        await db.flush()
+        if transfer:
+            rows[0].linked_transaction_id, rows[1].linked_transaction_id = rows[1].id, rows[0].id
+        other = dict(seed, recurring_id=r.id, category_id=category.id, rows=[t.id for t in rows],
+                     savings_id=savings.id)
+        db.add_all([*_settled_history(seed, seed["recurring_id"]), *_settled_history(other, r.id)])
+        await db.commit()
+    return seed, other
+
+
+@pytest.mark.parametrize("more", ["nothing", "templates", "rows"])
+async def test_generation_does_not_wait_for_an_edit_of_a_series_it_does_not_hold(factory, monkeypatch, more):
+    """With many ids to lock, MySQL leaves the primary key too: for the whole table of templates,
+    and for the rows' status."""
+    seed, other = await _two_series(factory, auto_settle=True)
+    common = dict(org_id=seed["org_id"], account_id=seed["account_id"], category_id=other["category_id"],
+                  description="Gym", amount=Decimal("20.00"))
+    async with factory() as db:
+        if more == "templates":
+            db.add_all([
+                RecurringTransaction(**common, type="expense", frequency="monthly", auto_settle=True,
+                                     next_due_date=datetime.date(2026, 8, 20)) for _ in range(30)])
+        if more == "rows":
+            db.add_all([
+                Transaction(**common, type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+                            recurring_id=other["recurring_id"],
+                            date=datetime.date(2025, 1, 1) + datetime.timedelta(days=n)) for n in range(30)])
+        await db.commit()
+        await db.execute(text("ANALYZE TABLE transactions, recurring_transactions"))
+    await _race(factory, monkeypatch, IN_ROW_EDIT,
+                _update_row(seed, 1, description="Power"), _generate(seed), waits=False)
+    _, rows = await _state(factory, seed)
+    assert next(t for t in rows if t.id == other["rows"][0]).status == TransactionStatus.SETTLED
+    assert {t.description for t in rows if t.id in seed["rows"]} == {"Power"}
+
+
+def _stop(other):
+    return lambda db: recurring_service.stop_recurring(db, other["org_id"], other["recurring_id"])
+
+
+def _preview_pairs(other):
+    """The lock the assistant's preview of a transfer edit takes on the pending pairs."""
+    async def preview(db):
+        r = await db.get(RecurringTransaction, other["recurring_id"])
+        new = {f: getattr(r, f) for f in recurring_tools.UPDATE_FIELDS} | {"amount": Decimal("33.00")}
+        _, pairs = await recurring_tools._pair_changes(SimpleNamespace(db=db, org_id=other["org_id"]), r, new)
+        assert pairs == 1
+    return preview
+
+
+@pytest.mark.parametrize("transfer,edit", [
+    pytest.param(False, lambda o: _update_row(o, 0, description="Club"), id="rename"),
+    pytest.param(False, lambda o: _update_row(o, 0, category_id=o["general_id"]), id="category"),
+    pytest.param(False, lambda o: _update_row(o, 0, account_id=o["savings_id"]), id="account"),
+    pytest.param(False, lambda o: _update_row(o, 0, amount=Decimal("33.00"), series_scope="future"), id="future"),
+    pytest.param(False, lambda o: _update_series(o, amount=Decimal("33.00")), id="series"),
+    pytest.param(False, lambda o: _update_series(o, next_due_date=datetime.date(2026, 9, 5)), id="next_due"),
+    pytest.param(False, _stop, id="stop"),
+    pytest.param(True, lambda o: _update_series(o, amount=Decimal("33.00")), id="transfer"),
+    pytest.param(True, _preview_pairs, id="transfer_preview"),
+])
+async def test_edits_of_two_series_do_not_wait_for_each_other(factory, monkeypatch, transfer, edit):
+    """They hold different templates, so nothing orders them: one that locks a row of the other's
+    series can deadlock with it."""
+    seed, other = await _two_series(factory, transfer=transfer)
+    await _race(factory, monkeypatch, IN_ROW_EDIT, _update_row(seed, 1, description="Power"),
+                edit(dict(other, general_id=seed["category_id"])), waits=False)
+    _, rows = await _state(factory, seed)
+    assert {t.description for t in rows if t.id in seed["rows"]} == {"Power"}
+
+
+async def test_deleting_a_category_does_not_wait_for_an_edit_of_another_series(factory, monkeypatch):
+    seed, other = await _two_series(factory)
+    _, delete_category = await _delete_category(factory, other)
+    await _race(factory, monkeypatch, IN_ROW_EDIT,
+                _update_row(seed, 1, description="Power"), delete_category, waits=False)
+
+
+@pytest.mark.parametrize("flush", [1, 2], ids=["holds_its_row", "holds_the_account"])
+async def test_generation_and_a_row_being_promoted(factory, monkeypatch, flush):
+    """A promote holds its row, inserts a template (which locks the account) and then puts the row
+    at the end of the series index. The sweep waits for that account, so it must not hold the gap
+    after its own rows there, nor wait for the promoted row, nor hold the templates' gap."""
     seed = await _series(factory, auto_settle=True)
     async with factory() as db:
-        common = dict(org_id=seed["org_id"], account_id=seed["account_id"],
-                      category_id=seed["category_id"], type=TransactionType.EXPENSE)
-        history = [datetime.date(2024, 1, 1) + datetime.timedelta(days=n) for n in range(60)]
-        db.add_all([
-            Transaction(**common, description="Energy", amount=Decimal("107.00"), date=day, settled_date=day,
-                        status=TransactionStatus.SETTLED, recurring_id=seed["recurring_id"])
-            for day in history])
-        tx = Transaction(**common, description="Gym", amount=Decimal("20.00"),
+        db.add_all(_settled_history(seed, seed["recurring_id"]))
+        tx = Transaction(org_id=seed["org_id"], account_id=seed["account_id"],
+                         category_id=seed["category_id"], type=TransactionType.EXPENSE,
+                         description="Gym", amount=Decimal("20.00"),
                          status=TransactionStatus.PENDING, date=JUN_29)
         db.add(tx)
         await db.commit()
@@ -800,7 +912,7 @@ async def test_generation_waits_for_a_row_being_promoted(factory, monkeypatch):
                     db, seed["org_id"], tx_id,
                     PromoteToRecurringRequest(frequency="monthly", next_due_date=datetime.date(2026, 7, 29)),
                     today=JUL_1),
-                _generate(seed))
+                _generate(seed), after=flush == 2, waits=flush == 2)
     balance, rows = await _state(factory, seed)
     assert next(t for t in rows if t.id == tx_id).recurring_id not in (None, seed["recurring_id"])
     assert balance == Decimal("-107.00")

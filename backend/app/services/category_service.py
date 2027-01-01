@@ -1407,6 +1407,8 @@ async def delete_category_with_migration(
             Transaction.org_id == org_id,
             Transaction.category_id == cat.id,
         )
+        # As ``SERIES_INDEX``: lock no row of another category on the way.
+        .with_hint("FORCE INDEX (ix_transactions_category)", dialect_name="mysql")
         .values(category_id=target.id)
     )
     rec_updated = await db.execute(

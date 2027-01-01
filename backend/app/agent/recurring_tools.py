@@ -55,7 +55,7 @@ from app.services.transaction_filters import (
     REVERTED_RECONCILIATION_STATES, is_reciprocal_pair, non_reverted_transaction_filter,
 )
 from app.services.transaction_service import (
-    _series_sync_targets, lock_templates, validate_account, validate_category_for_type,
+    SERIES_INDEX, _series_sync_targets, lock_templates, validate_account, validate_category_for_type,
 )
 
 ROUTER = recurring_router.router
@@ -174,7 +174,8 @@ async def _pair_changes(ctx: ToolContext, r: RecurringTransaction, new: dict) ->
                 referrer.org_id == ctx.org_id, referrer.linked_transaction_id == Transaction.id,
                 referrer.id != Transaction.linked_transaction_id,
             ),
-        ).order_by(Transaction.id).with_for_update().execution_options(populate_existing=True)
+        ).with_hint(Transaction, SERIES_INDEX, "mysql").order_by(Transaction.id)
+        .with_for_update().execution_options(populate_existing=True)
     )).all()
     by_id = {t.id: t for t in legs}
     cur = await _currencies(ctx, _accounts(r) | _accounts(SimpleNamespace(**new)))
