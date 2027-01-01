@@ -1,9 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import AccountMonthEndForecast, {
   type AccountMonthEndForecastResponse,
 } from "@/components/dashboard/AccountMonthEndForecast";
+import { setBalancesHidden } from "@/lib/format";
 import { expectDecorativeIcon } from "@/tests/utils/decorative-icon";
+
+// Unmount first: the reset re-renders every mounted money component outside act().
+afterEach(() => {
+  cleanup();
+  setBalancesHidden(false);
+});
 
 function defaults(
   overrides: Partial<Parameters<typeof AccountMonthEndForecast>[0]> = {},
@@ -37,6 +44,8 @@ const TWO_ACCOUNTS_EUR: AccountMonthEndForecastResponse = {
       account_type_slug: "checking",
       balance: "1000.00",
       pending_delta: "-250.00",
+      pending_in: "0.00",
+      pending_out: "250.00",
       expected_month_end_balance: "750.00",
     },
     {
@@ -47,6 +56,8 @@ const TWO_ACCOUNTS_EUR: AccountMonthEndForecastResponse = {
       account_type_slug: "savings",
       balance: "5000.00",
       pending_delta: "100.00",
+      pending_in: "100.00",
+      pending_out: "0.00",
       expected_month_end_balance: "5100.00",
     },
   ],
@@ -78,6 +89,8 @@ const TWO_CURRENCIES: AccountMonthEndForecastResponse = {
       account_type_slug: "checking",
       balance: "1000.00",
       pending_delta: "0.00",
+      pending_in: "0.00",
+      pending_out: "0.00",
       expected_month_end_balance: "1000.00",
     },
     {
@@ -88,6 +101,8 @@ const TWO_CURRENCIES: AccountMonthEndForecastResponse = {
       account_type_slug: "cash",
       balance: "200.00",
       pending_delta: "-50.00",
+      pending_in: "0.00",
+      pending_out: "50.00",
       expected_month_end_balance: "150.00",
     },
   ],
@@ -152,14 +167,20 @@ describe("AccountMonthEndForecast — current period", () => {
     expect(screen.getByText(/^DEFAULT$/)).toBeInTheDocument();
   });
 
-  it("shows the pending subtext only on rows whose pending delta is non-zero", () => {
+  it("prints each side of pending only when that side is non-zero (TBD-944)", () => {
     render(
       <AccountMonthEndForecast {...defaults({ forecast: TWO_ACCOUNTS_EUR })} />,
     );
-    // Checking pending: -250
-    expect(screen.getByText(/Includes -€250\.00 pending/)).toBeInTheDocument();
-    // Savings pending: +100
-    expect(screen.getByText(/Includes \+€100\.00 pending/)).toBeInTheDocument();
+    // Checking: 250 out, nothing in.
+    expect(
+      screen.getByText(/^Pending expenses and transfers out -€250\.00$/),
+    ).toBeInTheDocument();
+    // Savings: 100 in, nothing out.
+    expect(
+      screen.getByText(/^Pending income and transfers in \+€100\.00$/),
+    ).toBeInTheDocument();
+    // The netted "Includes ±€X pending" note is gone (TBD-944).
+    expect(screen.queryByText(/Includes/)).toBeNull();
   });
 
   it("renders one expected-balance row per currency without combining unlike currencies", () => {
@@ -237,12 +258,18 @@ describe("AccountMonthEndForecast — empty states", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("does not show a zero-pending subtext on rows whose pending delta is exactly 0", () => {
+  it("does not show a pending line on a side whose amount is exactly 0", () => {
     render(
       <AccountMonthEndForecast {...defaults({ forecast: TWO_CURRENCIES })} />,
     );
-    expect(screen.queryByText(/Includes \+?€0\.00 pending/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Includes \+?\$0\.00 pending/)).not.toBeInTheDocument();
+    // EUR row has both sides at 0.00: neither line renders. The only pending
+    // line on the card is USD's 50 out.
+    expect(
+      screen.queryByText(/Pending income and transfers in/),
+    ).not.toBeInTheDocument();
+    const outLines = screen.getAllByText(/Pending expenses and transfers out/);
+    expect(outLines).toHaveLength(1);
+    expect(outLines[0]).toHaveTextContent(/-\$50\.00/);
   });
 });
 
@@ -266,6 +293,8 @@ const CC_WITH_PAYMENT: AccountMonthEndForecastResponse = {
       account_type_slug: "credit_card",
       balance: "-500.00",
       pending_delta: "0.00",
+      pending_in: "0.00",
+      pending_out: "0.00",
       expected_month_end_balance: "0.00",
       cc_payments: [{ amount: "500.00", date: "2026-05-01" }],
     },
@@ -321,6 +350,8 @@ const LOAN_WITH_PAYMENT: AccountMonthEndForecastResponse = {
       account_type_slug: "loan",
       balance: "-10000.00",
       pending_delta: "0.00",
+      pending_in: "0.00",
+      pending_out: "0.00",
       expected_month_end_balance: "-9768.00",
       loan_payments: [{ amount: "232.00", date: "2026-05-15" }],
     },
@@ -407,6 +438,8 @@ const POPULATED_WITH_RISK: AccountMonthEndForecastResponse = {
       account_type_slug: "checking",
       balance: "500.00",
       pending_delta: "-600.00",
+      pending_in: "0.00",
+      pending_out: "600.00",
       expected_month_end_balance: "-100.00",
       daily_balances: [
         { date: "2026-05-12", balance: "-100.00" },
@@ -429,6 +462,8 @@ const POPULATED_WITH_RISK: AccountMonthEndForecastResponse = {
       account_type_slug: "credit_card",
       balance: "-500.00",
       pending_delta: "0.00",
+      pending_in: "0.00",
+      pending_out: "0.00",
       expected_month_end_balance: "0.00",
       cc_payments: [{ amount: "500.00", date: "2026-05-01" }],
       risk_days: [],
@@ -505,9 +540,9 @@ describe("AccountMonthEndForecast — low balance warning (TBD-198)", () => {
       <AccountMonthEndForecast {...defaults({ forecast: POPULATED_WITH_RISK })} />,
     );
     // `-€100.00`, NOT `€-100.00`: `{sign}{symbol}{magnitude}` is the
-    // convention the pending sub-line four lines above it already uses
-    // ("Includes -€600.00 pending"), and the first draft of this line put the
-    // sign inside the amount.
+    // convention the pending sub-lines four lines above it already use
+    // ("Pending expenses and transfers out -€600.00"), and the first draft
+    // of this line put the sign inside the amount.
     expect(
       screen.getByText(
         /Below zero 2026-05-12 to 2026-05-31, lowest -€100\.00 on 2026-05-12/,
@@ -568,7 +603,7 @@ describe("AccountMonthEndForecast — low balance warning (TBD-198)", () => {
 
     // Proof the card really did render its content.
     expect(screen.getByText(/^Payment €500\.00 on 2026-05-01/)).toBeInTheDocument();
-    expect(screen.getByText(/Includes -€600\.00 pending/)).toBeInTheDocument();
+    expect(screen.getByText(/Pending expenses and transfers out -€600\.00/)).toBeInTheDocument();
 
     expect(screen.queryByTestId("low-balance-badge-1")).toBeNull();
     expect(screen.queryByTestId("low-balance-badge-2")).toBeNull();
@@ -624,6 +659,8 @@ const RECONCILES_ONLY_WITH_RECURRING: AccountMonthEndForecastResponse = {
       account_type_slug: "checking",
       balance: "1000.00",
       pending_delta: "-200.00",
+      pending_in: "0.00",
+      pending_out: "200.00",
       expected_month_end_balance: "450.00",
       recurring_lines: [
         { amount: "-350.00", date: "2026-05-10" },
@@ -657,7 +694,7 @@ describe("AccountMonthEndForecast — the row reconciles (TBD-198 review)", () =
   it("F12: an un-materialised recurring occurrence gets its own dated sub-line", () => {
     // Mutant killed: no `recurring_lines` block in the row at all — which is
     // what this branch shipped. The row then renders `Balance 1000.00`,
-    // `Includes -€200.00 pending` and `450.00`, and 350.00 of the difference
+    // `Pending expenses and transfers out -€200.00` and `450.00`, and 350.00 of the difference
     // is nowhere on screen. Every other assertion in this file is green
     // against that mutant.
     render(
@@ -668,7 +705,7 @@ describe("AccountMonthEndForecast — the row reconciles (TBD-198 review)", () =
 
     // The three numbers the user is asked to reconcile are all present...
     expect(screen.getByText(/^€1,000\.00$/)).toBeInTheDocument();
-    expect(screen.getByText(/Includes -€200\.00 pending/)).toBeInTheDocument();
+    expect(screen.getByText(/Pending expenses and transfers out -€200\.00/)).toBeInTheDocument();
     // Twice: the hero (Σ of one row) and the row itself. A single-account
     // fixture makes the two literally the same number, which is the whole
     // claim — the caption sits over the hero and the sub-lines under the row.
@@ -715,7 +752,7 @@ describe("AccountMonthEndForecast — the row reconciles (TBD-198 review)", () =
       <AccountMonthEndForecast {...defaults({ forecast: emptyList })} />,
     );
     // Proof the card really rendered its content.
-    expect(screen.getByText(/Includes -€200\.00 pending/)).toBeInTheDocument();
+    expect(screen.getByText(/Pending expenses and transfers out -€200\.00/)).toBeInTheDocument();
     expect(screen.queryByTestId("recurring-line-1")).toBeNull();
     expect(screen.queryByText(/Recurring /)).toBeNull();
     unmount();
@@ -728,5 +765,132 @@ describe("AccountMonthEndForecast — the row reconciles (TBD-198 review)", () =
     expect(screen.getByText(/^Payment €500\.00 on 2026-05-01/)).toBeInTheDocument();
     expect(screen.queryByTestId("recurring-line-1")).toBeNull();
     expect(screen.queryByText(/Recurring /)).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TBD-944 — the row adds up: pending split + payments the account funds
+//
+// The owner's row read "Includes +€3,437.77 pending" — one netted note that
+// hid a 5,000.00 pending income behind 1,562.23 of pending expenses, and the
+// 435.66 checking pays toward its card was printed only on the card's row, so
+// checking never reconciled: 7,478.95 + 3,437.77 - 435.66 = 10,481.06.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const OWNER_CASE: AccountMonthEndForecastResponse = {
+  period_start: "2026-05-01",
+  series_start: "2026-05-01",
+  period_end: "2026-05-31",
+  totals: [
+    {
+      currency: "EUR",
+      balance: "12043.29",
+      pending_delta: "3437.77",
+      expected_month_end_balance: "15481.06",
+    },
+  ],
+  accounts: [
+    {
+      account_id: 1,
+      account_name: "Checking",
+      currency: "EUR",
+      is_default: true,
+      account_type_slug: "checking",
+      balance: "7478.95",
+      pending_delta: "3437.77",
+      pending_in: "5000.00",
+      pending_out: "1562.23",
+      expected_month_end_balance: "10481.06",
+      payments_out: [
+        {
+          amount: "435.66",
+          date: "2026-05-20",
+          account_id: 2,
+          account_name: "ING Mastercard",
+        },
+      ],
+    },
+    {
+      account_id: 2,
+      account_name: "ING Mastercard",
+      currency: "EUR",
+      is_default: false,
+      account_type_slug: "credit_card",
+      balance: "-435.66",
+      pending_delta: "0.00",
+      pending_in: "0.00",
+      pending_out: "0.00",
+      expected_month_end_balance: "0.00",
+      cc_payments: [{ amount: "435.66", date: "2026-05-20" }],
+    },
+  ],
+};
+
+describe("AccountMonthEndForecast — the row adds up (TBD-944)", () => {
+  it("the owner's row prints both pending sides and the card payment it funds", () => {
+    render(<AccountMonthEndForecast {...defaults({ forecast: OWNER_CASE })} />);
+    expect(
+      screen.getByText(/^Pending income and transfers in \+€5,000\.00$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Pending expenses and transfers out -€1,562\.23$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Payment to ING Mastercard -€435\.66 on 2026-05-20$/),
+    ).toBeInTheDocument();
+    // The netted note that hid all three figures is gone.
+    expect(screen.queryByText(/Includes/)).toBeNull();
+  });
+
+  it("a zero net with both sides non-zero still prints both lines", () => {
+    const zeroNet: AccountMonthEndForecastResponse = {
+      ...OWNER_CASE,
+      accounts: [
+        {
+          ...OWNER_CASE.accounts[0],
+          pending_delta: "0.00",
+          pending_in: "100.00",
+          pending_out: "100.00",
+          payments_out: [],
+        },
+      ],
+    };
+    render(<AccountMonthEndForecast {...defaults({ forecast: zeroNet })} />);
+    // "Includes +€0.00 pending" rendered NOTHING here; the split prints both.
+    expect(
+      screen.getByText(/^Pending income and transfers in \+€100\.00$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Pending expenses and transfers out -€100\.00$/),
+    ).toBeInTheDocument();
+  });
+
+  it("an overdue funded payment reads 'was due' once its date is behind series_start", () => {
+    render(
+      <AccountMonthEndForecast
+        {...defaults({ forecast: { ...OWNER_CASE, series_start: "2026-05-21" } })}
+      />,
+    );
+    expect(
+      screen.getByText(/^Payment to ING Mastercard -€435\.66 was due 2026-05-20$/),
+    ).toBeInTheDocument();
+  });
+
+  it("Hide balances masks the pending and payment amounts too", () => {
+    render(<AccountMonthEndForecast {...defaults({ forecast: OWNER_CASE })} />);
+    act(() => setBalancesHidden(true));
+    // signedMoney goes through formatAmount, so the same mask the recurring
+    // lines get applies here: fixed length, no sign, no magnitude.
+    expect(
+      screen.getByText(/^Pending income and transfers in \+€•••••$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Pending expenses and transfers out -€•••••$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Payment to ING Mastercard -€••••• on 2026-05-20$/),
+    ).toBeInTheDocument();
+    const card = screen.getByTestId("account-month-end-forecast");
+    expect(card.textContent).not.toMatch(/5,000\.00|1,562\.23|435\.66/);
   });
 });
