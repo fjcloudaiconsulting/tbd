@@ -1099,7 +1099,7 @@ def _parse_github_output(text: str) -> dict[str, str]:
     """Parse `$GITHUB_OUTPUT` the way Actions does, honouring `key<<DELIM` blocks.
 
     ⚠⚠ A NAIVE LINE SCAN READS THE WRONG VALUE, AND IT COST THIS FENCE ITS
-    TEETH. The step writes `detail<<DETAIL_EOF` whose body is the probe's own
+    TEETH. The step writes `detail<<DELIMITER` whose body is the probe's own
     stdout -- which itself contains a line `verdict=drifted`. So a scan for the
     last `verdict=` line picks that one out of the LOG BLOB, not the step output.
     Measured: with the auth-override guard deliberately removed, the step
@@ -1467,6 +1467,82 @@ def test_c4_a_probe_that_dies_entirely_still_alarms(tmp_path):
     parsed = _parse_github_output(out.read_text())
     assert parsed.get("verdict") == "could-not-run", (
         f"a dead probe must still alarm; outputs were {parsed}")
+
+
+def _run_check_step_with_probe(tmp_path, probe_script, *, extra_path=None):
+    """Drive the check step's own `run:` block against a substituted probe."""
+    step = _check_step()
+    script = str(step["run"]).replace("${{ steps.auth.outcome }}", "success")
+    probe = tmp_path / "injected-probe.sh"
+    probe.write_text(probe_script)
+    probe.chmod(0o755)
+    script = script.replace("bash scripts/ci/probe-branch-protection.sh",
+                            f"bash {probe}")
+    assert "${{" not in script and str(probe) in script
+    out = tmp_path / "ghout"
+    out.write_text("")
+    path = tmp_path / "step.sh"
+    path.write_text(script)
+    env = {**os.environ, "GITHUB_OUTPUT": str(out)}
+    if extra_path is not None:
+        env["PATH"] = f"{extra_path}:{os.environ['PATH']}"
+    r = subprocess.run(["bash", str(path)], cwd=str(REPO_ROOT),
+                       capture_output=True, text=True, env=env)
+    return _parse_github_output(out.read_text()), r
+
+
+def test_a_payload_carrying_a_fixed_delimiter_cannot_forge_a_step_output(tmp_path):
+    """⚠⚠ The heredoc delimiter must be unique per run. With the fixed
+    `DETAIL_EOF`, a payload line exactly equal to it terminates the `detail`
+    value early and every later `key=value` line in the captured log is parsed
+    as a step output -- captured text could add or overwrite an output (the
+    ticket's exact shape: a `verdict=in-posture` line downgrading real drift).
+
+    Driven through the real check step: the probe prints the old literal
+    delimiter followed by a forged output line, and only the last `verdict=`
+    line is the genuine one."""
+    probe = (
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' 'drifted: enforce_admins'\n"
+        "printf '%s\\n' 'DETAIL_EOF'\n"
+        "printf '%s\\n' 'injected_output=1'\n"
+        "printf '%s\\n' 'verdict=drifted'\n"
+    )
+    parsed, r = _run_check_step_with_probe(tmp_path, probe)
+    assert "injected_output" not in parsed, (
+        "a payload line equal to a heredoc delimiter forged an extra step "
+        f"output: {parsed}\n{r.stdout}{r.stderr}")
+    assert parsed.get("verdict") == "drifted", parsed
+    assert "injected_output=1" in parsed.get("detail", ""), (
+        "the forged line was dropped instead of staying inside the detail "
+        f"value: {parsed}")
+
+
+def test_a_payload_containing_the_generated_delimiter_is_refused_but_still_alarms(tmp_path):
+    """The delimiter is generated per run, and the step refuses to emit a
+    `detail` block whose payload contains it. The verdict output is written
+    BEFORE the detail block, so the refusal must never drop the verdict and
+    turn a non-in-posture run into a silent, skipped alarm."""
+    fixed = "EOF_0123456789abcdef0123456789abcdef"
+    bindir = tmp_path / "fake-bin"
+    bindir.mkdir()
+    openssl = bindir / "openssl"
+    openssl.write_text("#!/usr/bin/env bash\necho 0123456789abcdef0123456789abcdef\n")
+    openssl.chmod(0o755)
+    probe = (
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' 'drifted: enforce_admins'\n"
+        f"printf '%s\\n' '{fixed}'\n"
+        "printf '%s\\n' 'verdict=drifted'\n"
+    )
+    parsed, r = _run_check_step_with_probe(tmp_path, probe, extra_path=bindir)
+    assert parsed.get("verdict") == "drifted", (
+        f"the refusal lost the verdict, so the alarm would be skipped: {parsed}\n"
+        f"{r.stdout}{r.stderr}")
+    assert "detail" not in parsed, (
+        f"the step emitted a detail value containing its own delimiter: "
+        f"{parsed}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}")
+    assert r.returncode == 0, f"{r.stdout}{r.stderr}"
 
 
 # ---------------------------------------------------------------------------

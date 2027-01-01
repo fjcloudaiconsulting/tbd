@@ -123,11 +123,22 @@ jobs:
             detail="could not mint an installation token for the probe App. If the App has not been created and installed yet, that is expected and this alarm is correct."$'\n'"$detail"
           fi
           echo "verdict=${verdict:-could-not-run}" >> "$GITHUB_OUTPUT"
-          {
-            echo "detail<<DETAIL_EOF"
-            printf '%s\n' "$detail"
-            echo "DETAIL_EOF"
-          } >> "$GITHUB_OUTPUT"
+          # ⚠⚠ RANDOM DELIMITER PER RUN. A fixed `DETAIL_EOF` ends the value
+          # early when the captured log contains a line exactly equal to it,
+          # and every later key=value line in the log is then parsed as a step
+          # output (TBD-480). If the payload somehow contains the generated
+          # delimiter, refuse to emit `detail`; `verdict` is already written
+          # above, so the alarm and fail steps still gate on it and run.
+          detail_delimiter="EOF_$(openssl rand -hex 16)"
+          if printf '%s\n' "$detail" | grep -qxF -- "$detail_delimiter"; then
+            echo "::warning::probe detail contains the output delimiter; refusing to emit detail"
+          else
+            {
+              echo "detail<<${detail_delimiter}"
+              printf '%s\n' "$detail"
+              echo "${detail_delimiter}"
+            } >> "$GITHUB_OUTPUT"
+          fi
           printf '%s\n' "$detail"
           exit 0
 
