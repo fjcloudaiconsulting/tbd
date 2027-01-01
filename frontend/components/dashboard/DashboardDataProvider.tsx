@@ -25,8 +25,8 @@
  * independent requests against two independent endpoints, one gated and one
  * not, means a forecast outage blanks a working donut and vice versa.
  *
- * The fetch logic is a faithful extraction of LegacyDashboard in
- * app/dashboard/page.tsx — same endpoints, same non-blocking projection
+ * The fetch logic is a faithful extraction of the pre-canvas dashboard page
+ * (deleted in TBD-341) — same endpoints, same non-blocking projection
  * semantics, same stale-request guards, same pfv:transaction-added listener.
  *
  * SWR Phase 2 (final slice): accounts + billing periods now come from the
@@ -83,7 +83,7 @@ import type {
 } from "@/components/dashboard/OnTrackTile";
 import type { AccountMonthEndForecastResponse } from "@/components/dashboard/AccountMonthEndForecast";
 
-// Recent-transactions tile page size (mirrors LegacyDashboard's PAGE_SIZE).
+// Recent-transactions tile page size (mirrors the pre-canvas dashboard's PAGE_SIZE).
 const PAGE_SIZE = 10;
 
 // Guard for the persisted recent-tx page size: only accept one of the
@@ -104,11 +104,11 @@ const EMPTY_ACCOUNTS: Account[] = [];
 const EMPTY_PERIODS: BillingPeriod[] = [];
 const EMPTY_CATEGORIES: Category[] = [];
 
-// ── Chart row types (mirror LegacyDashboard verbatim) ────────────────────────
+// ── Chart row types (mirror the pre-canvas dashboard verbatim) ──────────────
 
 export type SpendingSort = "name" | "percent" | "amount";
 
-// Dashboard recent-transactions sort fields (mirror LegacyDashboard verbatim).
+// Dashboard recent-transactions sort fields (mirror the pre-canvas dashboard verbatim).
 export type DashTxSort = "date" | "description" | "status" | "amount";
 
 export interface DonutDatum {
@@ -190,7 +190,7 @@ export interface BudgetChartRow {
 }
 
 // ForecastPlanItem as returned by the API (amounts are strings at the wire
-// level — mirrors the local interface in LegacyDashboard).
+// level — mirrors the local interface in the pre-canvas dashboard).
 export interface ForecastPlanItem {
   id: number;
   plan_id: number;
@@ -375,7 +375,7 @@ export function DashboardDataProvider({
 }: {
   children: React.ReactNode;
 }) {
-  // FIX 5: seed billingCycleDay from the authed user (same as LegacyDashboard)
+  // FIX 5: seed billingCycleDay from the authed user (same as the pre-canvas dashboard)
   // so the initial monthTo calculation is correct before the settings load
   // resolves. `loading` feeds the SWR auth gate below.
   const { user, loading: authLoading, features } = useAuth();
@@ -563,7 +563,7 @@ export function DashboardDataProvider({
   // periodIdx is derived from the identity-based selection: the selected
   // period is looked up by start_date in the (SWR-owned) periods list; if it
   // vanished — or the user never navigated — fall back to the current period
-  // per `selectCurrentPeriod` (TBD-242), matching the legacy default.
+  // per `selectCurrentPeriod` (TBD-242), matching the pre-canvas default.
   //
   // ⚠ The `-1` fallback to index 0 is the `no_open` roster: no row is open, so
   // there is no current period and the list's first row is shown. That is the
@@ -668,7 +668,7 @@ export function DashboardDataProvider({
       const clamped = Math.max(0, Math.min(i, periods.length - 1));
       setSelectedStart(periods[clamped]?.start_date ?? null);
       // The raw setter, not `setChartFilter`: period nav deliberately does NOT
-      // reset the recent-tx page (mirrors LegacyDashboard, fenced).
+      // reset the recent-tx page (mirrors the pre-canvas dashboard, fenced).
       setChartFilterId(null);
     },
     [periods],
@@ -762,7 +762,7 @@ export function DashboardDataProvider({
 
   // ── loadBudgets ─────────────────────────────────────────────────────────────
   // Per-period budgets. When realPeriodStart is known, request that specific
-  // period. Mirrors the budgetUrl fetch in LegacyDashboard.loadTransactions.
+  // period. Mirrors the budgetUrl fetch in the pre-canvas loadTransactions.
   // On a transient failure, keep the last good budgets (don't blank them).
   // Stale-request guard matches sibling loaders.
   const loadBudgets = useCallback(async () => {
@@ -976,7 +976,7 @@ export function DashboardDataProvider({
 
   // ── loadForecastPlan ────────────────────────────────────────────────────────
   // Fetch the current forecast plan for the selected period (equivalent to
-  // the page-0 loadTransactions call in LegacyDashboard). Done separately
+  // the page-0 loadTransactions call in the pre-canvas page). Done separately
   // so the provider doesn't need to load transactions.
   // FIX 3: monotonic stale-request guard + try/catch matching sibling loaders.
   const loadForecastPlan = useCallback(async () => {
@@ -1076,7 +1076,7 @@ export function DashboardDataProvider({
   // pre-SWR shape issued the request twice on every cold mount (once without
   // period_start, then again with it). loadBudgets already falls back to the
   // bare URL (current-period default) when realPeriodStart is still null, so
-  // an errored periods request degrades to the legacy behavior instead of
+  // an errored periods request degrades to the pre-canvas behavior instead of
   // never loading budgets at all.
   useEffect(() => {
     if (periodsResolved) {
@@ -1086,7 +1086,7 @@ export function DashboardDataProvider({
   }, [periodsResolved, loadBudgets]);
 
   // Phase 2c: the paginated recent-tx page re-fetches when the period OR the
-  // page changes. Period nav does NOT reset the page (mirrors LegacyDashboard).
+  // page changes. Period nav does NOT reset the page (mirrors the pre-canvas page).
   useEffect(() => {
     if (realPeriodStart) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- triggers the paginated recent-transactions fetch that loads its result into state
@@ -1095,9 +1095,9 @@ export function DashboardDataProvider({
   }, [realPeriodStart, page, loadPageTransactions]);
 
   // ── refresh (post-write) ────────────────────────────────────────────────────
-  // Mirrors LegacyDashboard.refreshAllPostWrite: the paginated page resets to
+  // Mirrors the pre-canvas refreshAllPostWrite: the paginated page resets to
   // page 0 data (loadPageTransactions(0)) without mutating the `page` state,
-  // matching legacy's loadTransactions(0) call there.
+  // matching the old loadTransactions(0) call there.
   //
   // SWR refs revalidate via their bound mutate(). Note a bare mutate()
   // revalidation SWALLOWS fetch errors (verified against SWR 2.4.1) — that is
@@ -1149,7 +1149,7 @@ export function DashboardDataProvider({
     [pendingTransactions, periods, billingCycleDay, accounts],
   );
 
-  // ── Chart memos (copied verbatim from LegacyDashboard) ──────────────────────
+  // ── Chart memos (copied verbatim from the pre-canvas dashboard) ──────────────
 
   // ── Spending by category: the SERVER rollup (TBD-221) ───────────────────────
   //
@@ -1280,7 +1280,7 @@ export function DashboardDataProvider({
     [chartFilter, donutDataRaw, dashBudgets, forecastExpenseItems, categories],
   );
 
-  // ── toggleSpendingSort (mirrors LegacyDashboard verbatim) ────────────────────
+  // ── toggleSpendingSort (mirrors the pre-canvas dashboard verbatim) ────────────
   const { field: spendingSortField, dir: spendingSortDir, setSort: setSpendingSort } = spendingSort;
   const toggleSpendingSort = useCallback(
     (field: SpendingSort) => {
@@ -1296,7 +1296,7 @@ export function DashboardDataProvider({
     [spendingSortField, spendingSortDir, setSpendingSort],
   );
 
-  // ── Recent-transactions memos (copied verbatim from LegacyDashboard) ────────
+  // ── Recent-transactions memos (copied verbatim from the pre-canvas dashboard) ──
 
   const { field: dashSortField, dir: dashSortDir, setSort: setDashSort } = dashSort;
 
@@ -1345,20 +1345,18 @@ export function DashboardDataProvider({
     [dashSortField, dashSortDir, setDashSort],
   );
 
-  // canAdd gates the empty-state copy. LegacyDashboard required both accounts
+  // canAdd gates the empty-state copy. The pre-canvas dashboard required both accounts
   // and categories; active accounts alone is kept as a sufficient proxy for the
   // "setup incomplete" vs "no data" copy. Categories are loaded here only for
   // the filter badge and forecast bar labels (TBD-326).
   const canAdd = activeAccounts.length > 0;
 
-  // ── onToggleTransactionStatus (close reproduction of legacy ordering) ──────
-  // PUT the flipped status, then refresh in LegacyDashboard's order: page data
-  // + refs awaited; on page 0 the budgets/forecast plan refresh too
-  // (so the donut/budget/forecast charts reflect the change), matching legacy
-  // loadTransactions(0)'s internal p===0 cascade. One deliberate relaxation vs
-  // legacy: legacy AWAITED that cascade (it lived inside loadTransactions's
-  // Promise.all); here it's fire-and-forget (void) since the three GETs are
-  // independent and each loader owns its stale-guard + try/catch — the end
+  // ── onToggleTransactionStatus ─────────────────────────────────────────────
+  // PUT the flipped status, then refresh: page data + refs awaited; the
+  // budgets and forecast-plan loads fire on every page (so the
+  // donut/budget/forecast tiles reflect the change). The chart loads are
+  // fire-and-forget (void) rather than awaited — the three GETs are
+  // independent and each loader owns its stale-guard + try/catch, so the end
   // state converges identically, only intermediate render order differs.
   // The pending/projection/account-forecast reloads also stay fire-and-forget.
   // Rethrows on PUT failure so the calling tile can surface it; a failure of
@@ -1378,22 +1376,19 @@ export function DashboardDataProvider({
         }),
       });
       await loadPageTransactions(page);
-      // Chart cascade fires BEFORE the refs step (matching legacy, where it
-      // ran inside loadTransactions(0) ahead of loadRefs). loadAux has no
+      // Chart cascade fires BEFORE the refs step (the pre-canvas page ran it
+      // inside loadTransactions(0) ahead of loadRefs). loadAux has no
       // internal try/catch and can reject; keeping the cascade ahead of it
       // means a transient refs blip after a committed PUT can't skip the
       // donut/budget/forecast refresh.
       //
-      // ⚠ `loadBudgets` is NOT page-gated (PR 630 review, N6). The rollup
-      // below refreshes on every page, so leaving Budget Progress behind
-      // `page === 0` made the two tiles disagree after a toggle from page 2 —
-      // the donut moved, the budget bar kept the old figure. In LegacyDashboard
-      // budgets ride `loadRefs()`, which the toggle calls unconditionally, so
-      // gating them here was also a parity break.
+      // ⚠ `loadBudgets` and `loadForecastPlan` are NOT page-gated (PR 630
+      // review N6; TBD-341 lifted the forecast plan out of the gate too). The
+      // rollup below refreshes on every page, so gating either made its tile
+      // disagree after a toggle from page 2 — the donut moved while Budget
+      // Progress or Forecast by Category kept the old figure.
       void loadBudgets();
-      if (page === 0) {
-        void loadForecastPlan();
-      }
+      void loadForecastPlan();
       await Promise.all([mutateAccounts(), mutateBillingPeriods(), loadAux()]);
       void loadForecastProjection();
       // A settled/pending toggle moves the row in and out of the donut (or its

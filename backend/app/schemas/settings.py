@@ -70,7 +70,7 @@ class ManualBalanceAdjustmentResponse(BaseModel):
 
 # TBD-197 — the planning-tool allow-list. A closed Literal, deliberately:
 # typed as ``str`` this path parameter would hand an org admin an opt-out for
-# ``reports`` / ``plans`` / ``custom_dashboard``, which are platform rollout
+# ``reports`` / ``plans``, which are platform rollout
 # flags rather than tenant preferences. Anything outside the list 422s at the
 # framework boundary, before the handler body runs.
 #

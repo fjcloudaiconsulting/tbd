@@ -74,7 +74,6 @@ function setupAuth(budgets: boolean, role: "owner" | "member" = "owner") {
     features: {
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast: true,
       budgets,
     },

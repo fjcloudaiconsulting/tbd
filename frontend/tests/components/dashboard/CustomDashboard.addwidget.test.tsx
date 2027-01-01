@@ -15,6 +15,13 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
  * Stub AppShell to a plain wrapper so we don't need to mock the entire
  * sidebar/auth chrome. Same pattern used by reports-page.test.tsx.
  */
+// Stub next/navigation — the ?reset=1 banner effect calls router.replace;
+// jsdom mounts no app-router context.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/dashboard",
+}));
+
 vi.mock("@/components/AppShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="app-shell">{children}</div>

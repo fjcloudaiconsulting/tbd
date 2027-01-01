@@ -1521,7 +1521,7 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
     );
   });
 
-  it("onToggleTransactionStatus on page>0 refreshes budgets alongside the donut, but not the page-0 forecast plan", async () => {
+  it("onToggleTransactionStatus on page>0 refreshes budgets AND the forecast plan alongside the donut", async () => {
     vi.mocked(apiFetch).mockImplementation(
       makeApiFetchHandler({
         transactions: { items: [TX_EXPENSE], total: 25 },
@@ -1545,15 +1545,13 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
     const countCalls = (pred: (u: string) => boolean) =>
       vi.mocked(apiFetch).mock.calls.filter((c) => pred(c[0] as string)).length;
 
-    // ⚠ REPOINTED TWICE. TBD-221 moved the page-0 cascade from
+    // ⚠ REPOINTED THREE TIMES. TBD-221 moved the page-0 cascade from
     // snapshot+budgets+forecast-plan to budgets+forecast-plan; PR 630's review
-    // (N6) then lifted BUDGETS out of the gate. The rollup behind the Spending
-    // donut has always refreshed on every page, so a page-gated budgets load
-    // let a status toggle from page 2 move the donut while Budget Progress kept
-    // the old figure — two tiles, one write, two different answers. (Legacy
-    // refreshes budgets through `loadRefs()`, which its toggle calls
-    // unconditionally, so the gate was a parity break too.) What is still
-    // page-0-gated, and still fenced below, is the forecast plan.
+    // (N6) then lifted BUDGETS out of the gate, and TBD-341 lifted the
+    // forecast plan out of it too. The rollup behind the Spending donut has
+    // always refreshed on every page, so page-gating either load let a status
+    // toggle from page 2 move the donut while its tile kept the old figure —
+    // two tiles, one write, two different answers.
     const budgetsBefore = countCalls((u) => u.startsWith("/api/v1/budgets"));
     const planBefore = countCalls((u) =>
       u.startsWith("/api/v1/forecast-plans/current"),
@@ -1589,11 +1587,52 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
         budgetsBefore,
       ),
     );
-    // The forecast plan stays behind the page-0 gate, matching legacy, where it
-    // is loaded inside `loadTransactions(0)`.
+    // … and the forecast plan refreshes with them (TBD-341): a toggle from
+    // page 2 must not leave Forecast by Category stale.
     expect(
       countCalls((u) => u.startsWith("/api/v1/forecast-plans/current")),
-    ).toBe(planBefore);
+    ).toBeGreaterThan(planBefore);
+  });
+
+  it("onToggleTransactionStatus on page>0 re-fetches the forecast plan too (TBD-341)", async () => {
+    // The stale Forecast by Category bug: a status toggle from page 2
+    // refreshed the donut and Budget Progress but left the forecast plan
+    // behind the page-0 gate. A page-0 fixture pins nothing — both versions
+    // agree there — so this test toggles from page index 1.
+    vi.mocked(apiFetch).mockImplementation(
+      makeApiFetchHandler({
+        transactions: { items: [TX_EXPENSE], total: 25 },
+      }) as never,
+    );
+
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading").textContent).toBe("false"),
+    );
+
+    act(() => {
+      screen.getByTestId("set-page-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("page").textContent).toBe("1"),
+    );
+
+    const countCalls = (pred: (u: string) => boolean) =>
+      vi.mocked(apiFetch).mock.calls.filter((c) => pred(c[0] as string)).length;
+    const planBefore = countCalls((u) =>
+      u.startsWith("/api/v1/forecast-plans/current"),
+    );
+
+    act(() => {
+      screen.getByTestId("toggle-status").click();
+    });
+
+    await waitFor(() =>
+      expect(
+        countCalls((u) => u.startsWith("/api/v1/forecast-plans/current")),
+      ).toBeGreaterThan(planBefore),
+    );
   });
 
   it("period navigation does NOT reset the page (re-fetches the same offset for the new period)", async () => {

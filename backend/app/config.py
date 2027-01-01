@@ -400,14 +400,6 @@ class Settings(BaseSettings):
     # once the frontend lands.
     feature_plans: bool = False
 
-    # Custom Dashboard (W4 customizable dashboard — gridstack.js canvas)
-    # Ships ON by default (global flip). The ``/api/v1/dashboard/*`` router
-    # and the frontend nav resolve through the feature gate, so a per-org
-    # OrgSetting of ``"off"`` (or a global SystemSetting of ``"off"``) is the
-    # supported rollback: it flips the flag off for that org and the frontend
-    # falls back to LegacyDashboard, which is kept for exactly this reason.
-    feature_custom_dashboard: bool = True
-
     # Planning tools — Forecast and Budgets (TBD-197)
     # Ship ON for every existing and new org. Unlike reports/plans these are
     # table stakes, not opt-in surfaces: turning one off is a deliberate

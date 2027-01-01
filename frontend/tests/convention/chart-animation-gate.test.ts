@@ -343,7 +343,6 @@ const RECHARTS_MARKS = new Set(["Bar", "Line", "Area", "Pie"]);
  * fails, and so does fixing one without lowering its count here.
  */
 const NO_DURATION_BASELINE: Record<string, number> = {
-  "app/dashboard/page.tsx": 1,
   "components/dashboard/widgets/CreditUtilizationBar.tsx": 2,
   "components/dashboard/widgets/SpendingDonutWidget.tsx": 1,
 };
@@ -355,7 +354,6 @@ const NO_DURATION_BASELINE: Record<string, number> = {
  */
 const RECHARTS_MARK_COUNTS: Record<string, number> = {
   "app/budgets/BudgetOverviewChart.tsx": 3,
-  "app/dashboard/page.tsx": 5,
   "app/forecast-plans/ForecastPlanChart.tsx": 2,
   "components/dashboard/widgets/BudgetBarsWidget.tsx": 2,
   "components/dashboard/widgets/CreditUtilizationBar.tsx": 2,
@@ -510,7 +508,6 @@ describe("TBD-428: no chart forces animation on past prefers-reduced-motion", ()
     for (const required of [
       "components/dashboard/widgets/BudgetBarsWidget.tsx",
       "components/dashboard/widgets/ForecastBarsWidget.tsx",
-      "app/dashboard/page.tsx",
       "app/budgets/BudgetOverviewChart.tsx",
       "app/forecast-plans/ForecastPlanChart.tsx",
       "components/reports/widgets/LineWidgetChart.tsx",

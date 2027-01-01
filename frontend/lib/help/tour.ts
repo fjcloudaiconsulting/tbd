@@ -32,14 +32,12 @@ export const TOUR_FLAG_VALUE_EXTENDED = "extended";
 /** Value written for the original first-run dashboard tour. */
 export const TOUR_FLAG_VALUE_DASHBOARD = "1";
 
-// The first-run dashboard tour over the CustomDashboard (now the default).
-// header + period-nav are chrome shared with LegacyDashboard; the finance-tile
-// steps are anchored per tile TYPE in CustomDashboard (not by position), so
-// they stay stable as the user rearranges the canvas. The customize step
-// points at the Customize button that opens drag/resize/add/remove. A tile the
-// user has removed simply has no anchor in the DOM and the overlay auto-skips
-// it, so the tour degrades gracefully on any layout (including LegacyDashboard,
-// which only carries header / period-nav / on-track-tile / account-forecast).
+// The first-run dashboard tour over the CustomDashboard. The finance-tile
+// steps are anchored per tile TYPE (not by position), so they stay stable as
+// the user rearranges the canvas. The customize step points at the Customize
+// button that opens drag/resize/add/remove. A tile the user has removed
+// simply has no anchor in the DOM and the overlay auto-skips it, so the tour
+// degrades gracefully on any layout.
 export const DASHBOARD_TOUR_STEPS = [
   "dashboard.header",
   "dashboard.period-nav",
@@ -81,10 +79,6 @@ export const STEP_COPY: Record<string, TourStepCopy> = {
   "dashboard.header": {
     title: "Welcome to your dashboard",
     body: "This is where you will see how the month is going at a glance. Net cashflow, balances, and what is coming up.",
-  },
-  "dashboard.import-cta": {
-    title: "Bring in your transactions",
-    body: "Import a bank export here, or add transactions one by one. The Better Decision works with whatever you have.",
   },
   "dashboard.period-nav": {
     title: "Move through periods",
