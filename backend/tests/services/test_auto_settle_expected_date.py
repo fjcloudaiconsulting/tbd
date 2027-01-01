@@ -88,6 +88,22 @@ async def test_an_unmoved_row_settles_on_its_date_as_before(db, seed):
 
 
 @pytest.mark.asyncio
+async def test_a_paused_series_settles_its_row_but_writes_no_new_one(db, seed):
+    """Generation holds every auto-settle template, paused ones included, for
+    the sweep: only the active ones may generate."""
+    await _expense(db, seed)
+    (await db.scalars(select(RecurringTransaction))).one().is_active = False
+    await db.commit()
+
+    day = datetime.date(2026, 8, 20)  # the next occurrence is due too
+    out = await recurring_service.generate_due_transactions(db, seed["org_id"], today=day)
+
+    assert (out["settled"], out["generated"]) == (1, 0)
+    [row] = await _rows(db, seed["org_id"])
+    assert (row.status, row.date) == (TransactionStatus.SETTLED, DUE)
+
+
+@pytest.mark.asyncio
 async def test_a_moved_transfer_settles_both_legs_on_the_expected_date(db, seed):
     exp, _inc = await _generated(db, seed)
     await transaction_service.update_transaction(
