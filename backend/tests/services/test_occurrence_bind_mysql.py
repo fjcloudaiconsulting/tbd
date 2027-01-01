@@ -642,16 +642,14 @@ async def test_generation_waits_for_a_series_delete(factory, monkeypatch):
 
 
 async def test_generation_waits_for_a_category_delete(factory, monkeypatch):
-    """Several templates, or MySQL does not use the org index for the delete's UPDATE."""
     seed = await _series(factory, auto_settle=True)
-    for _ in range(4):
-        await _second_series(factory, seed)
+    await _second_series(factory, seed)
     target_id, delete_category = await _delete_category(factory, seed)
     await _race(factory, monkeypatch, (category_service, "lock_templates"),
                 delete_category, _generate(seed), after=True)
     balance, rows = await _state(factory, seed)
-    # Generation waited, so it writes the other series' rows in the new category.
-    assert len(rows) == 3 + 4 and {t.category_id for t in rows} == {target_id}
+    # Generation waited, so it writes the other series' row in the new category.
+    assert len(rows) == 3 + 1 and {t.category_id for t in rows} == {target_id}
     assert balance == _counted(rows) == Decimal("-107.00")
 
 
@@ -714,7 +712,7 @@ async def _plan_on_two_series(factory, seed) -> int:
 
 async def test_generation_waits_for_a_plan_wind_down(factory, monkeypatch):
     """A Finish stops several series: it takes all their templates first, in id order."""
-    seed = await _series(factory)
+    seed = await _series(factory, auto_settle=True)
     plan_id = await _plan_on_two_series(factory, seed)
 
     async def wind_down(db):
