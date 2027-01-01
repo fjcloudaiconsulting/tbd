@@ -473,7 +473,7 @@ function EditModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-modal-scrim-strong px-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="recon-edit-title"
@@ -591,7 +591,7 @@ function MatchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-modal-scrim-strong px-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="recon-match-title"

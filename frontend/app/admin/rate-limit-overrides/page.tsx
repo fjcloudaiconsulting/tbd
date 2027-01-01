@@ -627,7 +627,7 @@ function AdminRateLimitOverridesPageContent() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="rate-limit-modal-title"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-modal-scrim p-4"
         >
           <form
             onSubmit={submit}
@@ -820,7 +820,7 @@ function AdminRateLimitOverridesPageContent() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="rate-limit-delete-title"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-modal-scrim p-4"
         >
           <div className={`${card} w-full max-w-md space-y-4 p-6`}>
             <h2 id="rate-limit-delete-title" className={cardTitle}>
