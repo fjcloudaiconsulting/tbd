@@ -3,6 +3,16 @@ import { render, screen } from "@testing-library/react";
 
 import LandingFooter from "@/components/landing/LandingFooter";
 
+// The footer renders the current year and the snapshots hold 2026 (TBD-943).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("<LandingFooter />", () => {
   it("renders the muted brand lockup with a copyright line", () => {
     const { container } = render(<LandingFooter />);
