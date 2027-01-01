@@ -17,6 +17,7 @@ Scoped figures and ``find_match_candidates`` are fenced in
 ``test_currency_scope_aggregates.py``.
 """
 from __future__ import annotations
+import uuid
 
 import datetime
 from decimal import Decimal
@@ -134,7 +135,7 @@ async def test_import_preview_offers_the_lowercase_partner_and_confirm_pairs_it(
     )
     assert preview.rows[0].pair_with_transaction_id == partner.id
 
-    result = await import_service.execute_import(db, org_id=books["org_id"], body=ImportConfirmRequest(
+    result = await import_service.execute_import(db, org_id=books["org_id"], body=ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=books["acct"]["EUR"], default_category_id=books["cat"]["transfer"],
         file_name="t.csv", source_format="csv",
         rows=[ImportConfirmRow(
@@ -148,7 +149,7 @@ async def test_import_preview_offers_the_lowercase_partner_and_confirm_pairs_it(
 
 async def test_import_create_transfer_pair_onto_a_lowercase_account(db, books):
     """Kills the raw ``!=`` in the ``create_transfer_pair`` partner check."""
-    result = await import_service.execute_import(db, org_id=books["org_id"], body=ImportConfirmRequest(
+    result = await import_service.execute_import(db, org_id=books["org_id"], body=ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=books["acct"]["EUR"], default_category_id=books["cat"]["transfer"],
         file_name="t.csv", source_format="csv",
         rows=[ImportConfirmRow(

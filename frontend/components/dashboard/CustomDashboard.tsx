@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * CustomDashboard — the Canvas-based dashboard shell, shown only when the
- * ``customDashboard`` feature flag is ON.
+ * CustomDashboard — the Canvas-based dashboard shell (the only shell since
+ * TBD-341 deleted the legacy page and the flag that chose between them).
  *
  * Mirrors the load / Customize-mode / Save pattern from
  * ``app/reports/[id]/page.tsx`` using the same Canvas + WidgetShell kit.
@@ -27,6 +27,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+
+import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -105,6 +107,24 @@ export default function CustomDashboard() {
   // `user` object) so the effect dep is reference-stable.
   const { user } = useAuth();
   const authReady = !!user;
+
+  const router = useRouter();
+  const [resetBanner, setResetBanner] = useState(false);
+
+  // L3.1: read ?reset=1 left by the data-reset flow, show a one-time
+  // success banner, then strip the param so a refresh doesn't replay it.
+  // Reads window.location instead of useSearchParams() so /dashboard
+  // can stay statically prerenderable in Next 15 — useSearchParams
+  // would force a Suspense boundary or a deopt warning at build time,
+  // and this banner is purely a client-only artifact.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reset") === "1") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only mount read of the ?reset=1 URL param to show the reset banner
+      setResetBanner(true);
+      router.replace("/dashboard");
+    }
+  }, [router]);
 
   const [layout, setLayout] = useState<LayoutJson>(DEFAULT_LAYOUT);
   const [canvasFilters, setCanvasFilters] = useState<CanvasFilters>({});
@@ -386,6 +406,25 @@ export default function CustomDashboard() {
               )}
             </div>
           </div>
+
+          {resetBanner && (
+            <div
+              data-testid="reset-banner"
+              className="mb-4 flex items-start justify-between gap-3 rounded-md border border-success/40 bg-success-dim p-4"
+            >
+              <div className="text-sm text-text-primary">
+                <strong>Your data has been reset.</strong> Welcome back to a clean slate.
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetBanner(false)}
+                aria-label="Dismiss"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-lg leading-none text-text-secondary hover:text-text-primary"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           {/* Period navigation chrome */}
           <DashboardPeriodNav />

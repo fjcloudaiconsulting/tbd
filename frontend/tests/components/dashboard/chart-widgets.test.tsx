@@ -76,8 +76,11 @@ vi.mock("recharts", async () => {
       </button>
     ),
     // Each <Cell> becomes a countable span so tests can assert the rendered
-    // category count reflects the full (un-capped) dataset.
-    Cell: () => <span data-testid="cell" />,
+    // category count reflects the full (un-capped) dataset. `data-fill`
+    // carries the fill so the over/under-plan color pins can read it.
+    Cell: ({ fill }: { fill?: string }) => (
+      <span data-testid="cell" data-fill={fill} />
+    ),
   };
 });
 
@@ -587,6 +590,47 @@ describe("ForecastBarsWidget", () => {
     // Cells live in the actual Bar (the planned Bar has no Cell children).
     const actualBar = screen.getByTestId("bar-actual");
     expect(actualBar.querySelectorAll('[data-testid="cell"]')).toHaveLength(10);
+  });
+
+  // ── Ported from the deleted legacy dashboard-forecast-by-category-colors
+  // test (TBD-341 review): the canvas tile renders the same chart, so the
+  // fill classification and legend pins live here.
+  it("paints actual-bar Cells red when actual > planned and green otherwise", () => {
+    // Housing: actual 39.50 > planned 20 → over (danger). Groceries:
+    // actual 200 < planned 500 → under (success). Mirrors the legacy
+    // page-level repro of 2026-05-10.
+    const items = [
+      { ...MOCK_FORECAST_EXPENSE_ITEM, id: 1, category_id: 100, category_name: "Housing" },
+      { ...MOCK_FORECAST_EXPENSE_ITEM, id: 2, category_id: 101, category_name: "Groceries" },
+    ];
+    mockWith({
+      forecast: MOCK_FORECAST,
+      forecastExpenseItems: items,
+      forecastChartRows: [
+        { categoryId: 100, name: "Housing", planned: 20, actual: 39.5 },
+        { categoryId: 101, name: "Groceries", planned: 500, actual: 200 },
+      ],
+    });
+    render(<>{renderDashboardWidget(emptyDashboardWidget("dash_forecast_category", "w3"))}</>);
+
+    const actualBar = screen.getByTestId("bar-actual");
+    const cells = actualBar.querySelectorAll('[data-testid="cell"]');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].getAttribute("data-fill")).toBe("var(--color-danger)");
+    expect(cells[1].getAttribute("data-fill")).toBe("var(--color-success)");
+  });
+
+  it("legend lists Planned, Under plan, and Over plan", () => {
+    mockWith({
+      forecast: MOCK_FORECAST,
+      forecastExpenseItems: [MOCK_FORECAST_EXPENSE_ITEM],
+      forecastChartRows: [{ categoryId: 5, name: "Transport", planned: 200, actual: 150 }],
+    });
+    render(<>{renderDashboardWidget(emptyDashboardWidget("dash_forecast_category", "w3"))}</>);
+
+    expect(screen.getByText("Planned")).toBeInTheDocument();
+    expect(screen.getByText("Under plan")).toBeInTheDocument();
+    expect(screen.getByText("Over plan")).toBeInTheDocument();
   });
 });
 

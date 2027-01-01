@@ -1401,11 +1401,18 @@ async def _fplan_active(f, a):
 
 async def _active_plan(f, a):
     """A started plan on ``c1`` whose goal is funded by ``rec`` (``_series_matched``),
-    with the world's Budget in the open period (kept) and one in the next (deleted)."""
+    with the world's Budget in the open period (kept) and one in the next (deleted).
+    Before that goal, one that is off and linked to the household's own ``bill``
+    with a pending payment: both stay (TBD-921)."""
     await _series_matched(f, a)
+    [a["bill"]] = await _ids(f, _template(a, category_id=a["c2"], description="Internet"))
+    await _ids(f, _occurrence(a, a["bill"], TODAY + 10 * DAY, category_id=a["c2"], description="Internet"))
     [a["scn"]] = await _ids(f, Scenario(
         org_id=a["org"], user_id=a["member"], name="Trip", scenario_type=ScenarioType.TRIP, params_json={},
         horizon_months=24, status=ScenarioStatus.ACTIVE, currency="EUR", category_id=a["c1"]))
+    await _add(f, PlanGoal(org_id=a["org"], scenario_id=a["scn"], name="Internet", tier=PlanGoalTier.WANT,
+                           kind=PlanGoalKind.MONTHLY_SPEND, monthly_amount=Decimal("9.99"),
+                           funding_recurring_id=a["bill"], enabled=False))
     await _add(f, PlanGoal(org_id=a["org"], scenario_id=a["scn"], name="Fund", tier=PlanGoalTier.WANT,
                            kind=PlanGoalKind.MONTHLY_SPEND, monthly_amount=Decimal("10.00"),
                            funding_recurring_id=a["rec"]),
@@ -2002,6 +2009,8 @@ async def test_ta9_every_write_tool_tells_the_truth(factory, w, windows, monkeyp
         assert named[("budgets", "amount")] == "875.50"  # Rent's own item plus its subcategory's
     if sid == "budget-draft-writes-nothing":
         assert changes == []
+    if setup is _active_plan:  # Finish and Delete stop the plan's own series, not the bill (TBD-921)
+        assert {c["id"] for c in changes if c["entity"] == "recurring_transactions"} == {a["rec"]}
     if sid.startswith("plan-start-"):  # Start's steps were disclosed (TBD-604)
         groups = collections.Counter((c["entity"], c["id"]) for c in changes)
         kinds = collections.Counter(e for e, i in groups if isinstance(i, str))

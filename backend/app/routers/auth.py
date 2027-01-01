@@ -323,7 +323,6 @@ async def auth_status(
         [
             Feature.REPORTS,
             Feature.PLANS,
-            Feature.CUSTOM_DASHBOARD,
             Feature.FORECAST,
             Feature.BUDGETS,
         ],
@@ -340,7 +339,8 @@ async def auth_status(
         "features": {
             "reports": resolved[Feature.REPORTS],
             "plans": resolved[Feature.PLANS],
-            "custom_dashboard": resolved[Feature.CUSTOM_DASHBOARD],
+            # TBD-341: the flag is gone; old bundles still read it. Drop this key next release.
+            "custom_dashboard": True,
             "forecast": resolved[Feature.FORECAST],
             "budgets": resolved[Feature.BUDGETS],
         },

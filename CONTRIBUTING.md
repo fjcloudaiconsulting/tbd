@@ -608,7 +608,7 @@ It runs in CI only (`.github/workflows/e2e.yml` holds the steps), has no retries
 
 ### Manual smoke testing
 
-Swagger UI at http://localhost/api/docs is the fastest way to poke a single endpoint. The browser covers UI flows; `curl` or `httpie` cover scripted checks. The production smoke test is `scripts/smoke-test.sh`, post-deploy smoke runs from cloud-infra `post-deploy-smoke.yml` (INFRA-114); credentials per infra private ops notes (owner-held).
+Swagger UI at http://localhost/api/docs is the fastest way to poke a single endpoint. The browser covers UI flows; `curl` or `httpie` cover scripted checks. The production smoke test is `backend/scripts/smoke-test.sh`, post-deploy smoke runs from cloud-infra `post-deploy-smoke.yml` (INFRA-114); credentials per infra private ops notes (owner-held).
 
 ## Branching and pull requests
 

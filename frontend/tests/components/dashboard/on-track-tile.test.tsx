@@ -61,7 +61,7 @@ describe("OnTrackTile — verdict thresholds (current period, anchored on actual
 describe("OnTrackTile — verdict ignores projection (the user-reported bug)", () => {
   // Bug history: a month with nothing spent yet (executed=0) used to read as
   // OVER BUDGET because projected expense exceeded the plan. Verdict anchors
-  // on actual spending only (settled, plus pending card purchases) —
+  // on actual spending only (settled) —
   // projection is supporting info.
 
   it("ON TRACK when nothing has actually been spent yet, even with projected > plan", () => {

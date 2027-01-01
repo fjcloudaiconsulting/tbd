@@ -164,9 +164,9 @@ The bump PR changes the image tags of the backend, frontend, scheduler and migra
 
 ### Smoke tests
 
-`scripts/smoke-test.sh` runs from cloud-infra after a production rollout, against `SMOKE_BASE_URL=https://app.thebetterdecision.com` with a dedicated smoke account. The account's credentials, its required state and its controls are in infra private ops notes (owner-held), not in this repo.
+`backend/scripts/smoke-test.sh` runs from cloud-infra after a production rollout, against `SMOKE_BASE_URL=https://app.thebetterdecision.com` with a dedicated smoke account. The account's credentials, its required state and its controls are in infra private ops notes (owner-held), not in this repo.
 
-cloud-infra fetches the script at the deployed tag. It checks `GET /health`, logs in as the smoke account and makes one authenticated read. The public hosts route only `/api` and `/health` to the backend, so the database probes `/ready` and `/health/dependencies` are checked only with `SMOKE_INTERNAL_PROBES=1`, against a `SMOKE_BASE_URL` that reaches the backend directly (a port-forward, or the local stack); a value other than `0` or `1` exits 2.
+cloud-infra copies the script out of the deployed backend image (`/app/scripts/smoke-test.sh`). It checks `GET /health`, logs in as the smoke account and makes one authenticated read. The public hosts route only `/api` and `/health` to the backend, so the database probes `/ready` and `/health/dependencies` are checked only with `SMOKE_INTERNAL_PROBES=1`, against a `SMOKE_BASE_URL` that reaches the backend directly (a port-forward, or the local stack); a value other than `0` or `1` exits 2.
 
 ### How to verify a rollout
 
@@ -376,7 +376,7 @@ Triage shortcuts:
 | Release created but `promote` or `release-smoke` failed | Re-run the failed jobs of that Release run; the release already exists, so a new push to `main` will not redo them |
 | Release published, no bump PR in cloud-infra | Renovate, then the `release-drift-probe` issue |
 | `release` job red after release-please already published the GitHub Release | `promote` never ran and a re-run cannot recover it (release-please finds the release and reports no `release_created`). Retag that commit's `sha-<7>` images as `vX.Y.Z` by hand, as `promote-release.yml` does; otherwise `release-drift-probe` flags it after its grace days |
-| Rollout done, app still broken | Check the cloud-infra `post-deploy-smoke.yml` run (INFRA-114) or run `scripts/smoke-test.sh` (runbook above), then the backend/frontend pod logs |
+| Rollout done, app still broken | Check the cloud-infra `post-deploy-smoke.yml` run (INFRA-114) or run `backend/scripts/smoke-test.sh` (runbook above), then the backend/frontend pod logs |
 | `migrate` init container hung or failed | `kubectl -n tbd-prod logs deploy/backend -c migrate`. Grep for `migrate.start`, `migrate.failed`, `migrate.step.start`. Multi-head? Driver error? |
 | Apex site shows stale content | Confirm the `deploy-worker` job of `apex-deploy.yml` ran for the SHA (it skips green while `CLOUDFLARE_API_TOKEN` is unset in the `landing` environment); `curl https://thebetterdecision.com/_meta.json` |
 | App can't reach MySQL | Check the `data` namespace pods and the `DATABASE_URL` key in the `tbd-prod` secret (cloud-infra) |

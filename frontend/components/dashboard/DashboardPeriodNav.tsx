@@ -3,7 +3,7 @@
 /**
  * DashboardPeriodNav — fixed period-navigation chrome for the CustomDashboard.
  *
- * Reproduces the LegacyDashboard period bar (◀ / month label / ▶ / CURRENT
+ * Reproduces the pre-canvas period bar (◀ / month label / ▶ / CURRENT
  * badge or "Today" button / "View All Transactions" link), reading
  * period state from the nearest DashboardDataProvider via useDashboard().
  *
@@ -35,10 +35,8 @@ export default function DashboardPeriodNav() {
   return (
     // Tour anchor: `as="child"` keeps the DOM shape (the flex row is a direct
     // child of CustomDashboard's flex-column, so a wrapper <span> would break
-    // the layout). Only CustomDashboard renders this component — LegacyDashboard
-    // has its own inline period nav carrying the same id — so the two
-    // `dashboard.period-nav` anchors never coexist in the DOM (one dashboard
-    // renders at a time), keeping the id unique whenever the tour looks it up.
+    // the layout). Only CustomDashboard renders this component, so the
+    // `dashboard.period-nav` anchor id is unique whenever the tour looks it up.
     <TourAnchor id="dashboard.period-nav" as="child">
     <div
       data-testid="dashboard-period-nav"

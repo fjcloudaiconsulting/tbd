@@ -455,7 +455,7 @@ export interface ImportConfirmRequest {
   source_format: "csv" | "ofx" | "tab";
   // TBD-737: one key per preview; a repeated confirm with it resumes or
   // replays instead of importing twice.
-  idempotency_key?: string;
+  idempotency_key: string;
 }
 
 export interface ImportRowError {

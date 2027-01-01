@@ -1,8 +1,8 @@
 """Tests for forecast_plan_service._compute_actuals_batch — pins the rules
 that align ForecastPlan actuals with budget_service spent computation:
 settled_date for period assignment, transfer halves excluded, subcategories
-rolled into master, settled-status only (but for pending card purchases, which
-``test_pending_card_spent`` covers).
+rolled into master, settled-status only (the pending half is in
+``test_pending_card_spent``).
 """
 from __future__ import annotations
 
@@ -63,6 +63,11 @@ async def _seed(factory: async_sessionmaker[AsyncSession]) -> dict:
 
         acc = Account(org_id=org_id, account_type_id=at.id, name="Wallet", balance=Decimal("0"))
         db.add(acc)
+        card_type = AccountType(org_id=org_id, name="Card", slug="credit_card", is_system=True)
+        db.add(card_type)
+        await db.flush()
+        card = Account(org_id=org_id, account_type_id=card_type.id, name="Visa", balance=Decimal("0"))
+        db.add(card)
         await db.commit()
 
         master = Category(org_id=org_id, name="Groceries", slug="groceries", type=CategoryType.EXPENSE)
@@ -94,6 +99,7 @@ async def _seed(factory: async_sessionmaker[AsyncSession]) -> dict:
         return {
             "org_id": org_id,
             "account_id": acc.id,
+            "card_id": card.id,
             "master_id": master.id,
             "sub_id": sub.id,
             "april_start": april_start,
@@ -118,7 +124,7 @@ async def test_actuals_apply_budget_rules(session_factory):
 
     Master is "Groceries"; sub is "Supermarket". Plan is for April.
     Transactions seeded:
-      T1  expense $100  date=Apr 28, settled_date=May 2  — CC swipe; belongs to MAY
+      T1  expense $100  date=Apr 28, settled_date=May 2  — card swipe; belongs to MAY
       T2  expense  $50  date=Apr 5,  settled_date=Apr 5  — cash; belongs to APRIL
       T3  expense $200  date=Apr 10, settled_date=Apr 10, on SUB — rolls to MASTER in April
       T4a expense $300  settled in Apr, transfer source                        — excluded
@@ -145,9 +151,9 @@ async def test_actuals_apply_budget_rules(session_factory):
             date=datetime.date(2026, 4, 10), settled_date=datetime.date(2026, 4, 10),
             status=TransactionStatus.SETTLED, type_=TransactionType.EXPENSE,
         ))
-        # CC swipe on Apr 28, settles May 2 — must NOT count for April
+        # Card swipe on Apr 28, settles May 2 — must NOT count for April
         db.add(_tx(
-            org_id=seed["org_id"], account_id=seed["account_id"],
+            org_id=seed["org_id"], account_id=seed["card_id"],
             category_id=seed["master_id"], amount=100,
             date=datetime.date(2026, 4, 28), settled_date=datetime.date(2026, 5, 2),
             status=TransactionStatus.SETTLED, type_=TransactionType.EXPENSE,
@@ -197,7 +203,7 @@ async def test_actuals_apply_budget_rules(session_factory):
     # Transfer income half must not surface as an income actual either
     assert (seed["master_id"], "income") not in actuals
 
-    # May actuals — only the CC swipe that settled May 2
+    # May actuals — only the card swipe that settled May 2
     async with session_factory() as db:
         item = ForecastPlanItem(
             id=seed["item_id"], plan_id=1, org_id=seed["org_id"],

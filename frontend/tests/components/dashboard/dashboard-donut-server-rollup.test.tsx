@@ -2,7 +2,7 @@
  * TBD-221 PR B — the Spending donut reads the UNGATED server rollup.
  *
  * Both shells are covered: the CustomDashboard provider
- * (`DashboardDataProvider`, the live default) and LegacyDashboard
+ * (`DashboardDataProvider`)
  * (`app/dashboard/page.tsx`, the rollback path).
  *
  * What is being replaced: the donut used to aggregate client-side over a
@@ -42,7 +42,7 @@
  * slice.
  */
 import React from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import {
@@ -52,7 +52,6 @@ import {
 import SpendingDonutWidget from "@/components/dashboard/widgets/SpendingDonutWidget";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
-import DashboardPage from "@/app/dashboard/page";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -499,7 +498,7 @@ describe("TBD-221 — CustomDashboard shell (DashboardDataProvider)", () => {
     expect(drill).toContain("category_match=subtree");
     expect(drill).toContain("reportable=true");
     expect(drill).toContain("type=expense");
-    // Settled rows plus pending card purchases, as the slice counts them.
+    // Settled rows, as the slice counts them.
     expect(drill).toContain("spent=true");
     expect(drill).not.toContain("status=");
     // ⚠ The window is the ROLLUP's, not the client `monthTo`.
@@ -957,272 +956,5 @@ describe("TBD-221 — CustomDashboard shell (DashboardDataProvider)", () => {
       gate.resolve();
       await gate.promise;
     });
-  });
-});
-
-// ── LegacyDashboard shell ────────────────────────────────────────────────────
-
-// Recharts measures its parent and jsdom reports 0x0, so the pie renders
-// nothing. The legend list is plain DOM and renders regardless, which is what
-// these fences read.
-describe("TBD-221 — LegacyDashboard shell (app/dashboard/page.tsx)", () => {
-  let urls: string[];
-
-  beforeEach(() => {
-    urls = [];
-    vi.mocked(apiFetch).mockReset();
-    window.history.pushState({}, "", "/dashboard");
-    window.localStorage.clear();
-    setAuth(undefined);
-  });
-
-  it("F-A: the legend renders real spend with Forecast switched OFF", async () => {
-    setAuth({ forecast: false, budgets: true });
-    vi.mocked(apiFetch).mockImplementation(makeHandler({ urls }) as never);
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    await waitFor(() =>
-      expect(within(tile).getByText("Home")).toBeInTheDocument(),
-    );
-    expect(within(tile).getByText("Bulk")).toBeInTheDocument();
-    // TBD-339: Utilities is counted in Home. 250/455 = 55%, 205/455 = 45%.
-    expect(within(tile).queryByText("Utilities")).toBeNull();
-    expect(within(tile).getByText("55%")).toBeInTheDocument();
-    expect(within(tile).getByText("45%")).toBeInTheDocument();
-    expect(
-      within(tile).getByText("Subcategories are counted in their main category."),
-    ).toBeInTheDocument();
-    // Not the "unavailable" state, and not the empty state.
-    expect(within(tile).queryByText(/No expense data yet/i)).toBeNull();
-    expect(
-      within(tile).queryByText(/Spending by category unavailable/i),
-    ).toBeNull();
-    // Non-vacuity: the forecast was never fetched, so it cannot be the source.
-    expect(forecastUrls(urls)).toEqual([]);
-  });
-
-  it("F-B: clicking the rolled-up Home row issues the subtree drilldown and the list agrees with the 250.00 slice", async () => {
-    vi.mocked(apiFetch).mockImplementation(makeHandler({ urls }) as never);
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    const row = await within(tile).findByText("Home");
-    act(() => {
-      row.closest("button")!.click();
-    });
-
-    await waitFor(() =>
-      expect(screen.getByText(/Filtering: Home/)).toBeInTheDocument(),
-    );
-
-    const drill = await waitFor(() => {
-      const found = txUrls(urls).find((u) =>
-        u.includes(`category_id=${HOME_ID}`),
-      );
-      expect(found).toBeTruthy();
-      return found!;
-    });
-    expect(drill).toContain("category_match=subtree");
-    expect(drill).toContain("reportable=true");
-    expect(drill).toContain("type=expense");
-    // Settled rows plus pending card purchases, as the slice counts them.
-    expect(drill).toContain("spent=true");
-    expect(drill).not.toContain("status=");
-    expect(drill).toContain(`date_to=${ROLLUP_END}`);
-    expect(drill).not.toContain("collapse_transfers");
-
-    // Both rows behind the 250.00 slice: the master's direct one AND the sub's.
-    await waitFor(() =>
-      expect(screen.getAllByTestId(/^dash-settled-\d+$/)).toHaveLength(2),
-    );
-    expect(screen.getByText("Home direct")).toBeInTheDocument();
-    expect(screen.getByText("Utilities sub")).toBeInTheDocument();
-    expect(sumAmounts(HOME_SUBTREE_ROWS)).toBe(HOME_SLICE);
-  });
-
-  it("F-C1: a forecast failure leaves the donut rendering", async () => {
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({ urls, projectionRejects: true }) as never,
-    );
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    await waitFor(() =>
-      expect(within(tile).getByText("Home")).toBeInTheDocument(),
-    );
-    expect(
-      within(tile).queryByText(/Spending by category unavailable/i),
-    ).toBeNull();
-    expect(within(tile).getByText("45%")).toBeInTheDocument();
-  });
-
-  it("F-C2: a rollup failure renders the donut error state, announced, with a named Retry", async () => {
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({ urls, rollupRejects: true }) as never,
-    );
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    await waitFor(() =>
-      expect(
-        within(tile).getByText(/Spending by category unavailable/i),
-      ).toBeInTheDocument(),
-    );
-    // The error appears asynchronously, after the page has settled, so it has
-    // to be in a live region or a screen-reader user is told nothing (WCAG 2.2
-    // AA 4.1.3), and its Retry needs a name that says WHICH retry it is — the
-    // dashboard renders up to three buttons otherwise all labelled "Retry".
-    expect(within(tile).getByRole("alert")).toHaveTextContent(
-      /Spending by category unavailable/i,
-    );
-    expect(
-      within(tile).getByRole("button", {
-        name: "Retry loading spending by category",
-      }),
-    ).toBeInTheDocument();
-    // ⚠ THIS TEST DOES NOT PIN THE ABSENCE OF A CLIENT FALLBACK. The ladder
-    // short-circuits on `rollupFailed` regardless of `donutData`, so any
-    // "nothing is rendered here" assertion in this state passes on the JSX's
-    // SHAPE — a mutant with client aggregation live and 200 rows in memory
-    // still passes it. F-C3 below fences the data path instead.
-  });
-
-  it("F-C3: no client fallback — an EMPTY rollup renders the empty state while rows sit in memory", async () => {
-    // The state that forces the ladder past `rollupFailed` and onto the data:
-    // the rollup answered 200 with no categories, and the recent-tx list is
-    // simultaneously serving settled expense rows the deleted client
-    // aggregation would have happily turned into a slice.
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({
-        urls,
-        rollupResponse: rollup({ categories: [], executed_expense: "0.00" }),
-      }) as never,
-    );
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    await waitFor(() =>
-      expect(within(tile).getByText(/No expense data yet/i)).toBeInTheDocument(),
-    );
-    // The tile is NOT in its error state, so nothing is short-circuiting: this
-    // is the data path answering.
-    expect(
-      within(tile).queryByText(/Spending by category unavailable/i),
-    ).toBeNull();
-    expect(within(tile).queryByTestId("donut-loading")).toBeNull();
-    // Not one slice, not one percentage.
-    expect(within(tile).queryByText("Bogus")).toBeNull();
-    expect(within(tile).queryByText(/100%/)).toBeNull();
-    expect(within(tile).queryByText(/%$/)).toBeNull();
-
-    // ⚠ NON-VACUITY: the rows a fallback would have aggregated really are on
-    // the client — the recent-tx list rendered them.
-    expect(
-      screen.getAllByTestId(/^dash-settled-\d+$/).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Bogus/).length).toBeGreaterThan(0);
-  });
-
-  it("F-G2 (legacy): an open drilldown survives a post-write refresh", async () => {
-    const gate = deferred();
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({ urls, rollupHold: { fromCall: 2, gate: gate.promise } }) as never,
-    );
-
-    render(<DashboardPage />);
-
-    const row = await within(
-      await screen.findByTestId("spending-donut"),
-    ).findByText("Home");
-    act(() => {
-      row.closest("button")!.click();
-    });
-    await waitFor(() =>
-      expect(screen.getByText(/Filtering: Home/)).toBeInTheDocument(),
-    );
-
-    const listUrls = () =>
-      urls.filter((u) => u.startsWith("/api/v1/transactions?limit="));
-    const before = listUrls().length;
-
-    act(() => {
-      window.dispatchEvent(new Event("pfv:transaction-added"));
-    });
-
-    // The rollup refetch is held open. Through all of it the badge stays, the
-    // legend keeps its slices (no blink to a loading state on a refetch), and
-    // every list GET is still the drilldown.
-    //
-    // ⚠ Re-query the tile: in this shell a filter change alters
-    // `txQueryTail`, which re-identifies `loadTransactions`, which re-raises
-    // `fetching` — so the page swaps through its skeleton and the earlier DOM
-    // node is detached. (Pre-existing legacy behaviour, unrelated to this PR.)
-    await waitFor(() => expect(listUrls().length).toBeGreaterThan(before));
-    const tile = screen.getByTestId("spending-donut");
-    expect(screen.getByText(/Filtering: Home/)).toBeInTheDocument();
-    expect(within(tile).getByText("Home")).toBeInTheDocument();
-    expect(within(tile).queryByTestId("donut-loading")).toBeNull();
-    expect(
-      listUrls()
-        .slice(before)
-        .every((u) => u.includes(`category_id=${HOME_ID}`)),
-    ).toBe(true);
-    // Still the subtree drilldown: the sub's row is in the list.
-    await waitFor(() =>
-      expect(screen.getByText("Utilities sub")).toBeInTheDocument(),
-    );
-
-    await act(async () => {
-      gate.resolve();
-      await gate.promise;
-    });
-    expect(screen.getByText(/Filtering: Home/)).toBeInTheDocument();
-  });
-
-  it("F-H (legacy): the tile shows a loading state, not 'No expense data yet', on a cold load", async () => {
-    const gate = deferred();
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({ urls, rollupHold: { fromCall: 1, gate: gate.promise } }) as never,
-    );
-
-    render(<DashboardPage />);
-
-    const tile = await screen.findByTestId("spending-donut");
-    await waitFor(() =>
-      expect(within(tile).getByTestId("donut-loading")).toBeInTheDocument(),
-    );
-    expect(within(tile).queryByText(/No expense data yet/i)).toBeNull();
-
-    await act(async () => {
-      gate.resolve();
-      await gate.promise;
-    });
-
-    await waitFor(() =>
-      expect(within(tile).getByText("Home")).toBeInTheDocument(),
-    );
-    expect(within(tile).queryByTestId("donut-loading")).toBeNull();
-  });
-
-  it("F-E: the legacy shell never issues the limit=200 period snapshot either", async () => {
-    vi.mocked(apiFetch).mockImplementation(makeHandler({ urls }) as never);
-
-    render(<DashboardPage />);
-    await screen.findByTestId("spending-donut");
-
-    await waitFor(() =>
-      expect(
-        txUrls(urls).some((u) => u.startsWith("/api/v1/transactions?limit=10")),
-      ).toBe(true),
-    );
-    expect(
-      txUrls(urls).filter((u) => u.startsWith("/api/v1/transactions?limit=200")),
-    ).toEqual([]);
   });
 });
