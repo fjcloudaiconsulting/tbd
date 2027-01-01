@@ -13,7 +13,9 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
+from app.models.recurring import RecurringTransaction
 from app.models.transaction import Transaction, TransactionStatus
 from app.schemas.transaction import TransactionUpdate
 from app.services import recurring_service, transaction_service
@@ -37,7 +39,8 @@ async def _generated(db, seed, **overrides) -> list[Transaction]:
 
 
 async def _sweep(db, seed, day) -> int:
-    n = await recurring_service._settle_due_auto(db, seed["org_id"], day)
+    held = (await db.scalars(select(RecurringTransaction))).all()
+    n = await recurring_service._settle_due_auto(db, seed["org_id"], day, held)
     await db.commit()
     return n
 

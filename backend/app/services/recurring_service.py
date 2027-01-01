@@ -6,10 +6,11 @@ next_due_date has passed. Advances next_due_date based on frequency.
 
 import dataclasses
 import datetime
+from collections.abc import Iterable
 
 import logging
 from types import SimpleNamespace
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import and_, delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -40,6 +41,7 @@ from app.services.transaction_service import (
     apply_balance,
     apply_batch_settlement,
     get_account_for_update,
+    lock_templates,
     plan_batch_settlement,
     validate_account,
     validate_category_for_type,
@@ -398,7 +400,7 @@ async def update_recurring(
     # REPEATABLE READ a plain SELECT reads the snapshot taken by this request's
     # first statement, from before it waited here, so the guard's read is a
     # locking read of its own. Resume alone stays a plain read, as it always
-    # was. Lock order stays template -> rows.
+    # was. Lock order: template -> rows (``lock_templates``).
     q = (
         select(RecurringTransaction)
         .options(*_load_opts())
@@ -876,7 +878,7 @@ async def plan_pending_removal(
     db: AsyncSession, org_id: int, recurring_id: int,
 ) -> PendingRemovalPlan:
     """The decision half of :func:`_remove_pending_transactions`: the reads and
-    the locks, no write."""
+    the locks, no write. The caller holds the template (``lock_templates``)."""
     today = datetime.date.today()
     candidate_ids = set(
         (
@@ -1022,17 +1024,13 @@ async def stop_recurring_no_commit(
     db: AsyncSession, org_id: int, recurring_id: int
 ) -> PendingRemovalResult:
     """:func:`stop_recurring` without its commit, for a caller that owns the
-    transaction (a plan's Finish and Delete, TBD-602)."""
-    result = await db.execute(
-        select(RecurringTransaction).where(
-            RecurringTransaction.id == recurring_id, RecurringTransaction.org_id == org_id
-        )
-    )
-    r = result.scalar_one_or_none()
-    if r is None:
+    transaction (a plan's Finish and Delete, TBD-602). A caller that stops
+    several series locks all their templates first (``lock_templates``)."""
+    templates = await lock_templates(db, org_id, [recurring_id])
+    if not templates:
         raise NotFoundError("Recurring transaction")
 
-    r.is_active = False
+    templates[0].is_active = False
     outcome = await _remove_pending_transactions(db, org_id, recurring_id)
 
     # Clear the now-defunct recurring link on all surviving rows (settled, plus
@@ -1057,18 +1055,13 @@ async def delete_recurring(
     Also removes any remaining pending future transactions. Returns the count
     removed AND any ids demoted to REJECTED.
     """
-    result = await db.execute(
-        select(RecurringTransaction).where(
-            RecurringTransaction.id == recurring_id, RecurringTransaction.org_id == org_id
-        )
-    )
-    r = result.scalar_one_or_none()
-    if r is None:
+    templates = await lock_templates(db, org_id, [recurring_id])
+    if not templates:
         raise NotFoundError("Recurring transaction")
 
     outcome = await _remove_pending_transactions(db, org_id, recurring_id)
 
-    await db.delete(r)
+    await db.delete(templates[0])
     await db.commit()
     return outcome
 
@@ -1320,7 +1313,8 @@ async def skip_occurrence(db: AsyncSession, org_id: int, transaction_id: int) ->
 
 
 async def due_auto_settle_units(
-    db: AsyncSession, org_id: int, today: datetime.date, *, lock: bool,
+    db: AsyncSession, org_id: int, today: datetime.date, *,
+    held: Iterable[RecurringTransaction] | None = None,
 ) -> list[list[Transaction]]:
     """The PENDING rows of auto_settle templates that settle today, grouped
     into units: one row, or both legs of a transfer pair (TBD-600).
@@ -1329,35 +1323,54 @@ async def due_auto_settle_units(
     date)``, so a user who pushed it out is not settled (nor the balance moved)
     early. A pair settles both legs together, once both are due. Generation
     writes pending occurrences with ``settled_date`` NULL, so an unmoved row is
-    due on its date, as before. ``lock`` takes the sweep's row locks; the agent
-    preview reads the same set unlocked.
+    due on its date, as before.
 
     TBD-512: a unit due before its template's ``auto_settle_from`` is left
     pending. Checked per unit, not in the query: a pair is due with its later
     leg, and dropping only the earlier one would leave the other waiting for it
-    forever. The legs can belong to two series; the later bound then holds."""
+    forever. The legs can belong to two series; the later bound then holds.
+
+    ``held`` is the sweep's: the org's auto_settle templates, already locked
+    (``lock_templates``' order), whose due rows this then locks. The agent
+    preview and the scheduler's ``is_due`` leave it out and read the same set
+    unlocked.
+
+    TBD-926: the templates come from ``held``, not from a join. The caller may
+    have waited for them, and a join would read them from the older snapshot:
+    a series whose auto-settle was just turned off would still be settled."""
+    if held is None:
+        templates = (await db.execute(
+            select(RecurringTransaction.id, RecurringTransaction.auto_settle_from).where(
+                RecurringTransaction.org_id == org_id,
+                RecurringTransaction.auto_settle == True,  # noqa: E712
+            )
+        )).all()
+    else:
+        templates = [r for r in held if r.auto_settle]
+    bounds = {r.id: r.auto_settle_from for r in templates}
+    if not bounds:
+        return []
+    due = [
+        Transaction.org_id == org_id,
+        Transaction.status == TransactionStatus.PENDING,
+        Transaction.recurring_id.in_(bounds),
+        settlement_date_expr() <= today,
+        # TBD-272: a skipped occurrence is PENDING forever and was never
+        # paid. Settling it would put a cancelled charge into the balance.
+        non_reverted_transaction_filter(),
+    ]
     q = (
-        select(Transaction, RecurringTransaction.auto_settle_from)
-        .join(RecurringTransaction, Transaction.recurring_id == RecurringTransaction.id)
-        .where(
-            Transaction.org_id == org_id,
-            Transaction.status == TransactionStatus.PENDING,
-            Transaction.recurring_id.is_not(None),
-            settlement_date_expr() <= today,
-            RecurringTransaction.auto_settle == True,  # noqa: E712
-            # TBD-272: a skipped occurrence is PENDING forever and was never
-            # paid. Settling it would put a cancelled charge into the balance.
-            non_reverted_transaction_filter(),
-        )
-        .order_by(Transaction.id)
+        select(Transaction).where(*due).order_by(Transaction.id)
+        .execution_options(populate_existing=True)
     )
-    q = (
-        q.with_for_update(of=Transaction) if lock
-        else q.execution_options(populate_existing=True)
-    )
-    rows = (await db.execute(q)).all()
-    by_id = {tx.id: tx for tx, _ in rows}
-    bounds = {tx.id: bound for tx, bound in rows}
+    if held is not None:
+        # Found first, then locked by id with the conditions checked again. A
+        # locking search would also lock the rows it scans past, and a promote
+        # holding one of those waits for these templates' gap lock. A row this
+        # snapshot is too old to show is settled by the next run.
+        ids = (await db.scalars(select(Transaction.id).where(*due))).all()
+        q = q.where(Transaction.id.in_(ids)).with_for_update()
+    by_id = {tx.id: tx for tx in (await db.scalars(q)).all()}
     units = []
     for tx in by_id.values():
         partner = by_id.get(tx.linked_transaction_id)
@@ -1383,24 +1396,26 @@ async def due_auto_settle_units(
         unit for unit in units
         if auto_settles(
             max(tx.settled_date or tx.date for tx in unit), today,
-            max((bounds[tx.id] for tx in unit if bounds[tx.id]), default=None),
+            max((bounds[tx.recurring_id] for tx in unit if bounds[tx.recurring_id]), default=None),
         )
     ]
 
 
-async def _settle_due_auto(db: AsyncSession, org_id: int, today: datetime.date) -> int:
-    """Promote the due PENDING transactions of auto_settle templates
-    (``due_auto_settle_units``) to SETTLED on their expected settlement,
-    adjusting balance. Non-auto_settle pending items are never touched."""
-    units = await due_auto_settle_units(db, org_id, today, lock=True)
-    # Lock order: transaction rows first (the SELECT ... FOR UPDATE above),
-    # then every account the sweep touches, ONCE, up front, in ascending id
-    # order (TBD-600), so two sweeps never take account locks in opposite
-    # orders. /generate is user-triggered and the generation loop's FOR UPDATE
-    # on templates effectively serializes concurrent runs per org. Both
-    # legs of a due transfer pair then settle in ONE savepoint, so a failure
-    # can never settle one side only. The count is occurrences, not rows (a
-    # pair counts once), as generation's ``created_settled`` is.
+async def _settle_due_auto(
+    db: AsyncSession, org_id: int, today: datetime.date, held: Iterable[RecurringTransaction],
+) -> int:
+    """Promote the due PENDING transactions of the auto_settle templates in
+    ``held`` (``due_auto_settle_units``) to SETTLED on their expected
+    settlement, adjusting balance. Non-auto_settle pending items are never
+    touched."""
+    units = await due_auto_settle_units(db, org_id, today, held=held)
+    # Lock order: the templates (the caller holds them), the due transaction
+    # rows (above), then every account the sweep touches, ONCE, up front, in
+    # ascending id order (TBD-600), so two sweeps never take account locks in
+    # opposite orders. Both legs of a due transfer pair then settle in ONE
+    # savepoint, so a failure can never settle one side only. The count is
+    # occurrences, not rows (a pair counts once), as generation's
+    # ``created_settled`` is.
     accounts = {
         aid: await get_account_for_update(db, aid, org_id)
         for aid in sorted({tx.account_id for unit in units for tx in unit})
@@ -1451,19 +1466,29 @@ async def generate_due_transactions(
     _, period_end = current_cycle_window(cycle_day, today)
     p_start = await frontier_lower_bound(db, org_id, today=today)
 
-    settled_now = await _settle_due_auto(db, org_id, today)
-
-    result = await db.execute(
+    # Every template this run settles for or generates from, locked before any
+    # transaction row (``lock_templates``' order, TBD-926). One query, because
+    # a template locked after the sweep would be row -> template again. In id
+    # order, as every path that takes several.
+    held = list((await db.scalars(
         select(RecurringTransaction)
         .where(
             RecurringTransaction.org_id == org_id,
-            active_series_filter(),
-            RecurringTransaction.next_due_date <= period_end,
+            or_(
+                RecurringTransaction.auto_settle == True,  # noqa: E712
+                and_(active_series_filter(), RecurringTransaction.next_due_date <= period_end),
+            ),
         )
+        .order_by(RecurringTransaction.id)
         .with_for_update()
         .execution_options(populate_existing=True)
-    )
-    due_items = list(result.scalars().all())
+    )).all())
+    settled_now = await _settle_due_auto(db, org_id, today, held)
+    # The second half of that filter again: the rest are held for the sweep.
+    due_items = [
+        r for r in held
+        if r.is_active and has_remaining_occurrences(r) and r.next_due_date <= period_end
+    ]
     created = 0
     created_settled = 0
     backfilled: list[datetime.date] = []

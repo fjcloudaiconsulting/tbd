@@ -755,9 +755,13 @@ async def delete_plan(db: AsyncSession, *, plan: Scenario) -> None:
 
 
 async def _wind_down(db: AsyncSession, plan: Scenario) -> None:
-    for goal in await plan_draft_service.list_goals(db, plan=plan):
-        series = goal.funding_recurring_id and await db.get(RecurringTransaction, goal.funding_recurring_id)
-        if series and series.org_id == plan.org_id and series.is_active:
+    goals = await plan_draft_service.list_goals(db, plan=plan)
+    # All of them before the first stop, which locks transaction rows.
+    templates = {t.id: t for t in await transaction_service.lock_templates(
+        db, plan.org_id, (g.funding_recurring_id for g in goals))}
+    for goal in goals:
+        series = templates.get(goal.funding_recurring_id)
+        if series and series.is_active:
             await recurring_service.stop_recurring_no_commit(db, plan.org_id, series.id)
     # Read-only: a Finish must not create a period. Every started plan's org has one.
     period = await billing_service.find_open_period(db, plan.org_id)

@@ -54,6 +54,7 @@ from app.services import billing_service, plan_draft_service, plan_lifecycle_ser
 from app.services.exceptions import ConflictError, ValidationError
 from app.services.feature_gate import Feature
 from app.services.scenario_engine import SimulationRequest, build_world_state, get_engine, simulate_off_loop
+from app.services.transaction_service import lock_templates
 
 ROUTER = scenarios_router.router
 PLANS = Feature.PLANS
@@ -465,9 +466,13 @@ register(route_tool(
 async def _wind_down(ctx: ToolContext, plan: Scenario) -> list[Change]:
     out: list[Change] = []
     seen: set[int] = set()
-    for goal in await plan_draft_service.list_goals(ctx.db, plan=plan):
-        series = goal.funding_recurring_id and await ctx.db.get(RecurringTransaction, goal.funding_recurring_id)
-        if series and series.org_id == plan.org_id and series.is_active and series.id not in seen:
+    goals = await plan_draft_service.list_goals(ctx.db, plan=plan)
+    # Before ``_removal`` locks rows, as the service's own ``_wind_down``.
+    templates = {t.id: t for t in await lock_templates(
+        ctx.db, plan.org_id, (g.funding_recurring_id for g in goals))}
+    for goal in goals:
+        series = templates.get(goal.funding_recurring_id)
+        if series and series.is_active and series.id not in seen:
             seen.add(series.id)
             out.append(Change(TEMPLATE, series.id, "is_active", True, False))
             out += await _removal(ctx, series)

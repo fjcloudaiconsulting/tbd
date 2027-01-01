@@ -55,7 +55,7 @@ from app.services.transaction_filters import (
     REVERTED_RECONCILIATION_STATES, is_reciprocal_pair, non_reverted_transaction_filter,
 )
 from app.services.transaction_service import (
-    _series_sync_targets, validate_account, validate_category_for_type,
+    _series_sync_targets, lock_templates, validate_account, validate_category_for_type,
 )
 
 ROUTER = recurring_router.router
@@ -69,14 +69,13 @@ def _accounts(r) -> set[int]:
     return {r.account_id, r.to_account_id} - {None}
 
 
-async def _template(ctx: ToolContext, recurring_id: int, *, lock: bool) -> RecurringTransaction:
-    q = select(RecurringTransaction).where(
-        RecurringTransaction.id == recurring_id, RecurringTransaction.org_id == ctx.org_id
-    ).execution_options(populate_existing=True)
-    r = await ctx.db.scalar(q.with_for_update() if lock else q)
-    if r is None:
+async def _template(ctx: ToolContext, recurring_id: int) -> RecurringTransaction:
+    """The template, locked: a confirm runs the change in this transaction, and
+    a series' template is locked before its rows (``lock_templates``)."""
+    templates = await lock_templates(ctx.db, ctx.org_id, [recurring_id])
+    if not templates:
         raise NotFoundError("Recurring transaction")
-    return r
+    return templates[0]
 
 
 def _conflict(detail: str) -> ToolError:
@@ -474,7 +473,7 @@ async def _removal_preview(
 
 
 async def _stop_preview(ctx: ToolContext, args) -> Preview:
-    r = await _template(ctx, args.recurring_id, lock=False)
+    r = await _template(ctx, args.recurring_id)
     changes = [Change(TEMPLATE, r.id, "is_active", True, False)] if r.is_active else []
     changes += await _removal(ctx, r)
     if not changes:
@@ -574,7 +573,7 @@ def _occurrence(
 
 def _next_preview(skipped: bool):
     async def _preview(ctx: ToolContext, args) -> Preview:
-        r = await _template(ctx, args.recurring_id, lock=True)
+        r = await _template(ctx, args.recurring_id)
         due = r.next_due_date
         if due != args.occurrence_date:
             raise _conflict(f"The next occurrence is {due.isoformat()}, not {args.occurrence_date.isoformat()}.")
@@ -644,7 +643,7 @@ async def _generate_preview(ctx: ToolContext, args) -> Preview:
     _, period_end = current_cycle_window(cycle_day or 1, today)
     changes: list[Change] = []
     deltas: dict[int, Decimal] = {}
-    units = await recurring_service.due_auto_settle_units(db, org_id, today, lock=False)
+    units = await recurring_service.due_auto_settle_units(db, org_id, today)
     settling = len(units)  # occurrences: both legs of a due transfer pair count once
     for tx in (tx for unit in units for tx in unit):
         changes.append(Change("transactions", tx.id, "status", PENDING, "settled"))

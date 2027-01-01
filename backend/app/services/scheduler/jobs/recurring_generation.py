@@ -47,7 +47,7 @@ class RecurringGenerationJob:
         # is the only thing that wakes the job on the due date (TBD-927). Asks
         # the sweep's own selection, for the reason above. Do not keep the rows:
         # ``run`` shares this session and must settle them as they are by then.
-        return bool(await due_auto_settle_units(db, org.id, today, lock=False))
+        return bool(await due_auto_settle_units(db, org.id, today))
 
     async def run(self, db: AsyncSession, org: Organization, today: datetime.date) -> JobResult:
         # ONE TICK, ONE CLOCK (TBD-284). ``today`` is resolved once per tick by
