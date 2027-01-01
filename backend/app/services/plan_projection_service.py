@@ -42,8 +42,8 @@ goal's ``target_date``),
 ``annualised = under_over x 12``. Month 0's net runs from the walk's opening
 seed, so it covers the rest of the current month only: what the month has
 already paid towards a budget or goal comes off month 0's target (TBD-886).
-Pending card purchases count towards the budget because the card bill already
-includes them (TBD-913).
+A pending card purchase does not count towards a budget until it settles; the
+card bill still charges it on the payment date.
 """
 
 import datetime
@@ -68,10 +68,8 @@ from app.services.projection_kernel import _CENTS, Point, _recurring_legs
 from app.services.recurring_filters import active_series_filter, has_remaining_occurrences, remaining_occurrences
 from app.services.transaction_filters import (
     balance_contribution_filter,
-    card_pending_purchase_filter,
     effective_period_date_expr,
     non_reverted_transaction_filter,
-    not_pending_of_series_filter,
     reportable_transaction_filter,
     settlement_date_expr,
     signed_amount_expr,
@@ -160,14 +158,6 @@ def _sum_points(series: Iterable[Sequence[Point]], dates: Sequence[datetime.date
     return list(zip(dates, totals))
 
 
-def _pending_card_spend_this_month(org_id: int, walk_start: datetime.date):
-    """The same purchases must reduce the budget and help identify its funding card."""
-    return and_(
-        card_pending_purchase_filter(org_id),
-        Transaction.date.between(_month_of(walk_start), walk_start),
-    )
-
-
 async def _already_paid(
     db: AsyncSession, org_id: int, plans: Sequence[Scenario], goals: Sequence[PlanGoal],
     to_buy: Sequence[PlanGoal], walk_start: datetime.date, in_currency: set[int],
@@ -212,13 +202,7 @@ async def _already_paid(
     ).where(
         Transaction.org_id == org_id, Transaction.account_id.in_(in_currency),
         or_(eff >= start, Transaction.date >= start),
-        # A claimed series already funds its allocation. Only unclaimed card
-        # purchases count towards a category budget before settlement.
-        or_(Transaction.status == TransactionStatus.SETTLED, and_(
-            _pending_card_spend_this_month(org_id, walk_start),
-            Transaction.category_id.in_(budget_of.keys() - goal_categories),
-            not_pending_of_series_filter(owner),
-        )),
+        Transaction.status == TransactionStatus.SETTLED,
         or_(and_(Transaction.recurring_id.in_(owner), balance_contribution_filter()),
             and_(Transaction.category_id.in_(categories), reportable_transaction_filter())),
     ))
@@ -449,8 +433,8 @@ async def project(
 
     # The funding card of a plan's category budget (TBD-852): the pool-paid
     # card that carried more than half of the category's reportable expense
-    # in the 92 days before the walk (settled plus this month's pending card
-    # purchases), across all accounts in this currency and direct subcategories.
+    # in the 92 days before the walk, across all accounts in this currency
+    # and direct subcategories.
     # Without a majority the budget keeps the 1st.
     funding_card: dict[int, projection_kernel.AccountBaseline] = {}
     plan_cat_ids = {p.category_id for p in plans
@@ -471,8 +455,7 @@ async def project(
             Transaction.category_id.in_(set().union(*cats_of.values())),
             Transaction.account_id.in_(in_currency),
             Transaction.type == TransactionType.EXPENSE,
-            or_(Transaction.status == TransactionStatus.SETTLED,
-                _pending_card_spend_this_month(org_id, base.walk_start)),
+            Transaction.status == TransactionStatus.SETTLED,
             reportable_transaction_filter(),
             # Claimed series fund the plan separately, so they do not
             # identify the account that pays the remaining amount.

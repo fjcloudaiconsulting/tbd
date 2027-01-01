@@ -96,7 +96,7 @@ export const STEP_COPY: Record<string, TourStepCopy> = {
   },
   "dashboard.account-forecast": {
     title: "Account forecast",
-    body: "We project each account out to the end of the period using what is already booked: transactions, pending charges and recurring items. Card purchases count on the purchase date. The settlement date determines the statement, and paying the bill moves money from your bank.",
+    body: "We project each account out to the end of the period using what is already booked: transactions, pending charges and recurring items. A card purchase counts as spent once it settles, on the settlement date. Paying the bill moves money from your bank.",
   },
   "dashboard.accounts-tile": {
     title: "Your accounts",

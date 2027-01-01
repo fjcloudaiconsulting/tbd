@@ -313,9 +313,9 @@ export default async function DashboardDocsPage() {
               </li>
               <li>
                 <strong>Settlement date.</strong> Card purchases count as spent
-                on the purchase date, even while pending. Edit the settlement
-                date to put a purchase on the right statement. Other transactions
-                use the settlement date or expected date when available.
+                once they settle, on the settlement date. Edit it to move a
+                purchase to another period or onto the right statement. Other
+                transactions count on the transaction date.
               </li>
               <li>
                 <strong>Sort.</strong> Click a column header (Date,

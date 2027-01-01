@@ -91,6 +91,47 @@ async def test_pending_window_buckets_by_effective_settled_date(db_session):
 
 
 @pytest.mark.asyncio
+async def test_pending_card_purchases_are_not_spent_on_day_one(db_session):
+    """The reported bug: on the first day of a period, a dashboard holding
+    only pending card purchases dated in it must read Spent so far == 0 —
+    the same empty answer the Transactions list gives for status=settled.
+    A purchase dated later in the month is not spent either."""
+    org, acct, cat = await _seed_org(db_session)
+    card_type = AccountType(org_id=org.id, name="Card", slug="credit_card", is_system=True)
+    db_session.add(card_type)
+    await db_session.flush()
+    card = Account(org_id=org.id, name="Visa", account_type_id=card_type.id,
+                   balance=Decimal("0"), currency="EUR")
+    db_session.add(card)
+    await db_session.flush()
+    db_session.add(BillingPeriod(
+        org_id=org.id, start_date=date(2026, 7, 1), end_date=date(2026, 7, 31),
+    ))
+    db_session.add_all([
+        Transaction(
+            org_id=org.id, account_id=card.id, category_id=cat.id,
+            description="day one", amount=Decimal("302.46"),
+            type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+            date=date(2026, 7, 1),
+        ),
+        Transaction(
+            org_id=org.id, account_id=card.id, category_id=cat.id,
+            description="later in the month", amount=Decimal("50.00"),
+            type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+            date=date(2026, 7, 18),
+        ),
+    ])
+    await db_session.commit()
+
+    fc = await forecast_service.compute_forecast(
+        db_session, org.id, period_start=date(2026, 7, 1), today=date(2026, 7, 1),
+    )
+    assert Decimal(fc["executed_expense"]) == Decimal("0")
+    # Both purchases stay visible in the period's pending half, once.
+    assert Decimal(fc["pending_expense"]) == Decimal("352.46")
+
+
+@pytest.mark.asyncio
 async def test_response_model_validates_and_preserves_wire_shape(db_session):
     """ForecastResponse validates the real compute_forecast payload and, once
     serialised as JSON, reproduces the exact same wire shape the service emits

@@ -149,8 +149,8 @@ class CurrencyScope(BaseModel):
 
 class ForecastResponse(BaseModel):
     """Full period forecast: settled + pending + upcoming recurring.
-    ``executed_expense`` holds the pending card purchases too, and
-    ``pending_expense`` only the other pending rows (TBD-860).
+    ``executed_expense`` holds settled expenses only; a pending card purchase
+    shows in ``pending_expense`` on its expected settlement date.
 
     Money fields are strings to preserve the exact wire shape produced by
     ``forecast_service.compute_forecast``. The period bounds are dates

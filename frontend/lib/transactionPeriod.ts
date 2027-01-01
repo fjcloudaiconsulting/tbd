@@ -4,8 +4,9 @@ type AccountType = Pick<Account, "id" | "account_type_slug">;
 
 // Match effective_period_date_expr for links and totals computed in the browser.
 export function transactionPeriodDate(tx: Transaction, accounts: readonly AccountType[]) {
-  if (tx.type === "expense" && tx.linked_transaction_id == null && !tx.is_manual_adjustment &&
-      accounts.find((a) => a.id === tx.account_id)?.account_type_slug === "credit_card") {
+  const onCard =
+    accounts.find((a) => a.id === tx.account_id)?.account_type_slug === "credit_card";
+  if (tx.status === "settled" && !onCard) {
     return tx.date;
   }
   return tx.settled_date ?? tx.date;

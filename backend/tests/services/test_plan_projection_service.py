@@ -664,12 +664,14 @@ def _spent_by_day(result):
             in zip(result.actual, result.with_plans)}
 
 
-async def test_pending_card_purchase_uses_the_budget_once_before_and_after_settlement(db_session):
+async def test_a_card_purchase_reduces_the_budget_only_once_settled(db_session):
+    """A pending card purchase is not spent yet: the budget stays whole until
+    the row settles, and the June 5 payment bills it either way. Settling
+    spends it on the settlement date, once."""
     books = await _books(db_session)
     await _paid_card(db_session, books, close=25)
     plan = _plan(books["org_id"], budget=D("500"), category_id=books["trip"])
     plan.started_at = datetime.datetime(2026, 5, 1)
-    # This purchase is also the only evidence of which card pays for Trip.
     row = _hist(books, books["card"], books["trip"], "100", datetime.date(2026, 5, 5))
     row.status, row.settled_date = TransactionStatus.PENDING, None
     db_session.add(row)
@@ -682,14 +684,14 @@ async def test_pending_card_purchase_uses_the_budget_once_before_and_after_settl
     await db_session.commit()
     settled = await _project(db_session, books, [plan], [])
 
-    # June 5 pays May's 100 card bill and the remaining 400, exactly once.
+    # June 5 pays May's 100 card bill in both worlds.
     payment = datetime.date(2026, 6, 5)
     assert dict(pending.actual)[payment] == D("900")
-    assert dict(settled.with_plans)[payment] == D("500")
-    assert _month(pending, MAY).allocated == D("400")
-    assert dict(pending.with_plans)[payment] == D("500")
-    assert pending.with_plans == settled.with_plans
-    assert pending.months == settled.months
+    assert dict(settled.actual)[payment] == D("900")
+    # Only the settled world spent the 100.
+    assert _month(pending, MAY).allocated == D("500")
+    assert _month(settled, MAY).allocated == D("400")
+    assert dict(settled.with_plans)[payment] - dict(pending.with_plans)[payment] == D("100")
 
 
 async def test_pending_cash_and_claimed_card_rows_do_not_reduce_the_budget_twice(db_session):

@@ -4,8 +4,7 @@
 reverse.** ⚠⚠
 
 Spending-by-Category is a **historical actuals** rollup: reportable ``EXPENSE``
-rows inside a billing period's spend window that are SETTLED, or are pending
-card purchases (TBD-860: made, and not yet on the card). A forecast is that
+rows inside a billing period's spend window that are SETTLED. A forecast is that
 same figure plus projections — but the actuals half does not become a Forecast
 feature by being one of a forecast's addends, and TBD-197 gives every org a
 Forecast opt-out that 404s ``GET /api/v1/forecast``. While these queries lived
@@ -254,8 +253,7 @@ async def executed_expense_by_category(
     """Reportable EXPENSE spent in ``[p_start, window_end]``, grouped by the
     row's **own** ``category_id``.
 
-    Card purchases count on purchase day, even while pending. Other rows
-    count on settlement.
+    Card rows count on settlement day; other rows count on transaction day.
 
     ``reportable_transaction_filter()`` — not a hand-rolled
     ``linked_transaction_id IS NULL`` — is load-bearing and is the whole of D1

@@ -378,8 +378,7 @@ async def _gather_facts(
             .where(
                 *base_filter,
                 # History is SETTLED only: a purchase that never settled is
-                # not a trend. The current period also counts pending card
-                # purchases, as the budget beside it does (TBD-860).
+                # not a trend.
                 Transaction.status == TransactionStatus.SETTLED,
                 effective_period_date_expr() >= lookback_lower,
                 effective_period_date_expr() < lookback_upper,
