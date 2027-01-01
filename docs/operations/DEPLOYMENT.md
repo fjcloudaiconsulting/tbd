@@ -37,7 +37,7 @@ The apex Worker is deployed by GitHub Actions through the Cloudflare API. The ap
 
 Source: `.github/workflows/ci.yml`.
 
-`ci.yml` is the only CI workflow that runs on PRs. It does **not** deploy anything. Its job is to fail loud before code reaches `main`.
+`ci.yml` is the CI workflow that gates PRs. `e2e.yml` (`Browser Smoke`) also runs on every PR, but is advisory. `ci.yml` does **not** deploy anything on a PR. Its job is to fail loud before code reaches `main`.
 
 Triggers:
 - `pull_request` with path filter on `backend/**`, `frontend/**`, or `.github/workflows/ci.yml`

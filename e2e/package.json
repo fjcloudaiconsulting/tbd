@@ -1,0 +1,11 @@
+{
+  "name": "tbd-e2e",
+  "private": true,
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

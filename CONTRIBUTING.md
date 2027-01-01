@@ -98,6 +98,7 @@ Full pipeline detail (path filters, gating logic, smoke tests, apex deploy) live
 PR push (any branch):
 
 - `.github/workflows/ci.yml` runs on **every** push, deliberately with no `paths:` filter (TBD-347) — an in-workflow `changes` job diffs the PR instead and skips the backend/frontend shards for an unrelated change, so a docs-only PR still always produces a `Test` run. Backend: `pytest` + compileall syntax smoke. Frontend: lint, design-token check, `vitest`/`jest`, production build.
+- `.github/workflows/e2e.yml` (`Browser Smoke`) builds the production images and opens the app in a real browser. Advisory: a red run does not block the merge, but find out why.
 - Nothing deploys. Nothing reaches production.
 
 Merge to `main`:
@@ -598,6 +599,12 @@ cd frontend && pnpm exec tsc --noEmit
 CI runs the same check in the `Frontend Build` job on every PR that touches
 the frontend area. It covers test files, which `next build` does not, so a type error
 in a test can no longer merge green.
+
+### Browser smoke test (Playwright)
+
+`e2e/smoke.spec.ts` signs in to the production build in Chromium and fails on any console or hydration error, which
+neither Vitest nor `next build` can see. It is one spec on purpose: test user journeys in the backend and Vitest suites.
+It runs in CI only (`.github/workflows/e2e.yml` holds the steps), has no retries, and is advisory for now.
 
 ### Manual smoke testing
 
