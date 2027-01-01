@@ -1,7 +1,7 @@
 """Schemas for the admin user-management endpoints."""
 from __future__ import annotations
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.email_address import reject_non_ascii_email
 
@@ -88,3 +88,29 @@ class AdminPendingEmailCancelResponse(BaseModel):
     """
 
     cleared: bool
+
+
+class AdminPasswordResetRequest(BaseModel):
+    """Body for ``POST /api/v1/admin/users/{user_id}/password-reset`` (TBD-191).
+
+    ``reason`` is REQUIRED because there is no user consent anywhere in this
+    request, so the forensic note is the only contemporaneous account of why
+    it happened.
+    """
+
+    # An unknown wire key is an operator typo, not data to drop silently:
+    # refuse it rather than let a misspelled ``reason`` sail through.
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=4, max_length=200)
+
+
+class AdminPasswordResetResponse(BaseModel):
+    """Result of ``POST /api/v1/admin/users/{user_id}/password-reset``.
+
+    Carries the destination address only -- NEVER a token or a link. The
+    link is a credential and reaches only the mailbox itself.
+    """
+
+    user_id: int
+    email: str

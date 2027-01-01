@@ -81,6 +81,9 @@ OVERRIDABLE_ENDPOINT_PATTERNS: frozenset[str] = frozenset({
     # That part remains a deliberate subtraction, and it fails CLOSED when two
     # operators share an IP.
     "admin_users.email_change",
+    # TBD-191 admin password-reset trigger: same {user_id} shared-bucket
+    # reasoning as the two routes above.
+    "admin_users.password_reset",
     "admin_users.pending_email_cancel",
     # agent router (TBD-577). ``shared_limit`` because both routes carry
     # ``{action_id}``: a plain ``limit`` would bucket per concrete path.

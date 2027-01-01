@@ -319,6 +319,11 @@ PLATFORM_GATED_ROUTES: tuple[tuple[str, str, frozenset[str]], ...] = (
         frozenset({"perm:users.reset_credentials"}),
     ),
     (
+        "POST",
+        "/api/v1/admin/users/{user_id}/password-reset",
+        frozenset({"perm:users.reset_credentials"}),
+    ),
+    (
         "DELETE",
         "/api/v1/admin/users/{user_id}/pending-email",
         frozenset({"perm:users.reset_credentials"}),
@@ -346,7 +351,7 @@ PLATFORM_GATED_ROUTES: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("DELETE", "/api/v1/system/api-tokens/{token_id}", frozenset({"superadmin:api_tokens"})),
 )
 
-EXPECTED_ROUTE_COUNT = 66
+EXPECTED_ROUTE_COUNT = 67
 
 # Routes under /api/v1/admin/ deliberately exempt from carrying a platform gate.
 # EMPTY, and it must stay that way without an explicit security review. An entry
