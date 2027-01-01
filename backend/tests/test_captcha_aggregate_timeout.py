@@ -10,8 +10,8 @@ against a real drip-feed server on the Google OAuth exchange and TBD-266
 closed on the Mailgun sends.
 
 This site is worse than either: the call is inline on the synchronous,
-public, pre-auth ``POST /api/v1/auth/register`` path, so an unbounded
-verify parks a worker per registration attempt on an unauthenticated
+public, pre-auth ``POST /api/v1/auth/signup/start`` path, so an unbounded
+verify parks a worker per sign-up attempt on an unauthenticated
 endpoint. Availability, not latency.
 
 These fences pin the aggregate ceiling that closes the gap, following
@@ -27,7 +27,7 @@ are ``httpx.TimeoutException`` and ``httpx.HTTPError``, and builtin
 ``TimeoutError`` is an ``OSError`` subclass descending from neither. A
 bound added without widening the timeout clause therefore lets a bare
 ``TimeoutError`` escape ``verify_captcha`` and surface as an unhandled
-500 on ``/register`` — reintroducing exactly the failure TBD-179 existed
+500 on ``/signup/start`` — reintroducing exactly the failure TBD-179 existed
 to fix, on a worse endpoint. ``test_bare_builtin_timeouterror_is_caught``
 and ``test_aggregate_timeout_returns_rather_than_raises`` below are the
 fences that must go RED against that half-fix; both are timing-free where
@@ -347,10 +347,10 @@ async def test_verify_control_returns_ok_inside_the_budget(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_aggregate_timeout_returns_rather_than_raises(monkeypatch) -> None:
-    """The bound must not turn a slow provider into a 500 on ``/register``.
+    """The bound must not turn a slow provider into a 500 on ``/signup/start``.
 
     ``verify_captcha``'s contract (module docstring: "never raises") is what
-    the register handler depends on — ``routers/auth.py`` calls it with no
+    the ``signup_start`` handler depends on — ``routers/auth.py`` calls it with no
     ``try``, and ``main.py`` registers no generic ``Exception`` handler, so
     anything escaping here is an unhandled 500 on a public, pre-auth,
     rate-limited-to-5/hour endpoint.

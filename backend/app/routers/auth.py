@@ -540,7 +540,8 @@ async def register(
 
     # TBD-291: registration SUCCESS was unaudited from the day this endpoint
     # shipped, while its two neighbours were not — `auth.register.captcha_failed`
-    # above records every refusal, and `user.login.success` records every login.
+    # (written by `signup_start` since TBD-654) records every refusal, and
+    # `user.login.success` records every login.
     # That asymmetry makes the refusal RATE uncomputable from `audit_events`: you
     # can count rejections exactly and successes not at all, so the denominator
     # has to be reconstructed from the `users` table by a separate query.
@@ -650,13 +651,17 @@ async def signup_start(
     nothing is stored. Which email goes out depends on the account state
     (``signup_service.plan_start``); it is queued, never awaited here, so the
     response time does not show the state either.
+
+    The captcha comes before every query this handler runs, the empty-install
+    check included (TBD-355): a refused request never reads ``users``, and no
+    pooled connection is held during the provider call. What still touches the
+    database first is the rate limiter, which counts the request in MySQL, and
+    a refusal writes its audit row.
     """
-    if await _is_first_user_setup(db):
-        raise _setup_required()
     email_norm = normalize_email(body.email)
     captcha_result = await verify_captcha(body.captcha_token, get_client_ip(request))
     if not captcha_result.ok:
-        # Same event as register's, so the TBD-291 funnel stays whole.
+        # The event keeps its pre-TBD-654 name, so the TBD-291 funnel stays whole.
         await audit_service.record_audit_event(
             session_factory,
             event_type="auth.register.captcha_failed",
@@ -679,6 +684,8 @@ async def signup_start(
             },
         )
 
+    if await _is_first_user_setup(db):
+        raise _setup_required()
     try:
         path, send = await signup_service.plan_start(db, email_norm)
     except SQLAlchemyError as exc:
