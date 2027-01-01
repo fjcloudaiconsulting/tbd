@@ -437,21 +437,26 @@ async def _series(factory, *, auto_settle: bool = False) -> dict:
     return seed
 
 
-async def _race(factory, monkeypatch, hold, first, second, *, nth: int = 1, waits: bool = True) -> None:
-    """Stop ``first`` as it enters ``hold`` (owner, name) for the ``nth`` time, with the locks it
-    has by then. Run ``second`` until it waits on one of them, then let ``first`` go on. Opposite
-    lock orders make InnoDB abort one side (1213), and that raises here: no retry."""
+async def _race(factory, monkeypatch, hold, first, second, *, nth: int = 1, after: bool = False,
+                waits: bool = True) -> None:
+    """Stop ``first`` as it enters ``hold`` (owner, name) for the ``nth`` time, or as it leaves it
+    with ``after``, with the locks it has by then. Run ``second`` until it waits on one of them
+    (or, not ``waits``, to its end), then let ``first`` go on. Opposite lock orders make InnoDB
+    abort one side (1213), and that raises here: no retry."""
     held, go = asyncio.Event(), asyncio.Event()
     owner, name = hold
     original, calls = getattr(owner, name), []
 
     async def paused(*args, **kwargs):
-        if asyncio.current_task().get_name() == "first":
+        mine = asyncio.current_task().get_name() == "first"
+        if mine:
             calls.append(name)
-            if len(calls) == nth:
-                held.set()
-                await go.wait()
-        return await original(*args, **kwargs)
+        stop = mine and len(calls) == nth
+        result = await original(*args, **kwargs) if after else None
+        if stop:
+            held.set()
+            await go.wait()
+        return result if after else await original(*args, **kwargs)
 
     monkeypatch.setattr(owner, name, paused)
 
@@ -598,6 +603,15 @@ async def test_an_agent_stop_waits_for_a_series_edit(factory, monkeypatch):
 
 async def test_deleting_a_category_waits_for_a_series_edit(factory, monkeypatch):
     seed = await _series(factory)
+    target_id, delete_category = await _delete_category(factory, seed)
+    await _race(factory, monkeypatch, IN_SERIES_EDIT,
+                _update_series(seed, amount=Decimal("120.00")), delete_category)
+    _, rows = await _state(factory, seed)
+    assert {(t.amount, t.category_id) for t in rows} == {(Decimal("120.00"), target_id)}
+
+
+async def _delete_category(factory, seed):
+    """The category the series' category moves to, and the side that deletes the old one."""
     async with factory() as db:
         target = Category(org_id=seed["org_id"], name="Home", slug="home", type=CategoryType.BOTH)
         db.add(target)
@@ -610,10 +624,52 @@ async def test_deleting_a_category_waits_for_a_series_edit(factory, monkeypatch)
             actor_user_id=seed["user_id"], actor_email="a@example.com", actor_org_name="Org",
             ip_address=None)
 
-    await _race(factory, monkeypatch, IN_SERIES_EDIT,
-                _update_series(seed, amount=Decimal("120.00")), delete_category)
-    _, rows = await _state(factory, seed)
-    assert {(t.amount, t.category_id) for t in rows} == {(Decimal("120.00"), target_id)}
+    return target_id, delete_category
+
+
+# Generation finds its templates with a plain read and locks them by id. A locking search also
+# locks index entries and the gaps between them, ahead of the template another request holds.
+
+
+async def test_generation_waits_for_a_series_delete(factory, monkeypatch):
+    seed = await _series(factory, auto_settle=True)
+    await _race(factory, monkeypatch, (recurring_service, "_remove_pending_transactions"),
+                lambda db: recurring_service.delete_recurring(db, seed["org_id"], seed["recurring_id"]),
+                _generate(seed))
+    balance, rows = await _state(factory, seed)
+    assert {(t.recurring_id, t.status) for t in rows} == {(None, TransactionStatus.PENDING)}
+    assert balance == Decimal("0.00")
+
+
+async def test_generation_waits_for_a_category_delete(factory, monkeypatch):
+    """Several templates, or MySQL does not use the org index for the delete's UPDATE."""
+    seed = await _series(factory, auto_settle=True)
+    for _ in range(4):
+        await _second_series(factory, seed)
+    target_id, delete_category = await _delete_category(factory, seed)
+    await _race(factory, monkeypatch, (category_service, "lock_templates"),
+                delete_category, _generate(seed), after=True)
+    balance, rows = await _state(factory, seed)
+    # Generation waited, so it writes the other series' rows in the new category.
+    assert len(rows) == 3 + 4 and {t.category_id for t in rows} == {target_id}
+    assert balance == _counted(rows) == Decimal("-107.00")
+
+
+async def test_generation_waits_for_an_org_wipe(factory, monkeypatch):
+    seed = await _series(factory, auto_settle=True)
+    await _race(factory, monkeypatch, (org_data_service, "lock_templates"),
+                lambda db: org_data_service.wipe_org_data(db, org_id=seed["org_id"]),
+                _generate(seed), after=True)
+    assert await _state(factory, seed) == (None, [])
+
+
+async def test_a_new_series_does_not_wait_for_generation(factory, monkeypatch):
+    """Its insert locks the account (foreign key), which the sweep still needs."""
+    seed = await _series(factory, auto_settle=True)
+    await _race(factory, monkeypatch, (recurring_service, "_settle_due_auto"), _generate(seed),
+                lambda db: _create_second(db, seed), waits=False)
+    balance, rows = await _state(factory, seed)
+    assert balance == _counted(rows) == Decimal("-107.00")
 
 
 async def test_wiping_an_org_waits_for_a_series_edit(factory, monkeypatch):
@@ -623,15 +679,25 @@ async def test_wiping_an_org_waits_for_a_series_edit(factory, monkeypatch):
     assert await _state(factory, seed) == (None, [])
 
 
+def _create_second(db, seed):
+    return recurring_service.create_recurring(
+        db, seed["org_id"],
+        RecurringCreate(account_id=seed["account_id"], category_id=seed["category_id"],
+                        description="Rent", amount=Decimal("50.00"), type="expense",
+                        frequency="monthly", next_due_date=JUL_1 + datetime.timedelta(days=27)),
+        today=JUL_1)
+
+
+async def _second_series(factory, seed) -> int:
+    async with factory() as db:
+        return (await _create_second(db, seed)).id
+
+
 async def _plan_on_two_series(factory, seed) -> int:
     """An active plan whose first goal is funded by the series with the higher id."""
+    other_id = await _second_series(factory, seed)
+    assert other_id > seed["recurring_id"]
     async with factory() as db:
-        other = await recurring_service.create_recurring(
-            db, seed["org_id"],
-            RecurringCreate(account_id=seed["account_id"], category_id=seed["category_id"],
-                            description="Rent", amount=Decimal("50.00"), type="expense",
-                            frequency="monthly", next_due_date=JUL_1),
-            today=JUL_1)
         plan = Scenario(org_id=seed["org_id"], user_id=seed["user_id"], name=f"Trip {uuid.uuid4().hex[:6]}",
                         scenario_type=ScenarioType.CUSTOM, status=ScenarioStatus.ACTIVE, currency="EUR",
                         params_json={"scenario_type": "custom", "label": "x", "events": []})
@@ -641,9 +707,8 @@ async def _plan_on_two_series(factory, seed) -> int:
             PlanGoal(org_id=seed["org_id"], scenario_id=plan.id, name=f"Goal {n}", tier="want",
                      kind="monthly_spend", monthly_amount=Decimal("50.00"), sort_order=n,
                      funding_recurring_id=series_id)
-            for n, series_id in enumerate([other.id, seed["recurring_id"]])])
+            for n, series_id in enumerate([other_id, seed["recurring_id"]])])
         await db.commit()
-        assert other.id > seed["recurring_id"]
         return plan.id
 
 
@@ -693,10 +758,10 @@ async def test_generation_waits_for_a_bind_that_creates_the_occurrence(factory, 
     assert balance == _counted(rows) == Decimal("-472.00")
 
 
-async def test_generation_does_not_wait_for_a_row_being_promoted(factory, monkeypatch):
-    """A promote holds its row and then inserts a template, which waits for generation's gap lock
-    on the org's templates. So the sweep must lock only the rows it settles. The series has a
-    settled history, so MySQL finds its pending rows by status, past the promoted one."""
+async def test_generation_waits_for_a_row_being_promoted(factory, monkeypatch):
+    """A promote holds its row and then inserts a template: generation, which holds templates and
+    waits for that row, must not hold the gap the insert goes into. The series has a settled
+    history, so MySQL finds its pending rows by status, past the promoted one."""
     seed = await _series(factory, auto_settle=True)
     async with factory() as db:
         common = dict(org_id=seed["org_id"], account_id=seed["account_id"],
@@ -717,7 +782,7 @@ async def test_generation_does_not_wait_for_a_row_being_promoted(factory, monkey
                     db, seed["org_id"], tx_id,
                     PromoteToRecurringRequest(frequency="monthly", next_due_date=datetime.date(2026, 7, 29)),
                     today=JUL_1),
-                _generate(seed), waits=False)
+                _generate(seed))
     balance, rows = await _state(factory, seed)
     assert next(t for t in rows if t.id == tx_id).recurring_id not in (None, seed["recurring_id"])
     assert balance == Decimal("-107.00")

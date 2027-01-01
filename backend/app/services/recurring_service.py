@@ -1350,26 +1350,22 @@ async def due_auto_settle_units(
     bounds = {r.id: r.auto_settle_from for r in templates}
     if not bounds:
         return []
-    due = [
-        Transaction.org_id == org_id,
-        Transaction.status == TransactionStatus.PENDING,
-        Transaction.recurring_id.in_(bounds),
-        settlement_date_expr() <= today,
-        # TBD-272: a skipped occurrence is PENDING forever and was never
-        # paid. Settling it would put a cancelled charge into the balance.
-        non_reverted_transaction_filter(),
-    ]
     q = (
-        select(Transaction).where(*due).order_by(Transaction.id)
+        select(Transaction)
+        .where(
+            Transaction.org_id == org_id,
+            Transaction.status == TransactionStatus.PENDING,
+            Transaction.recurring_id.in_(bounds),
+            settlement_date_expr() <= today,
+            # TBD-272: a skipped occurrence is PENDING forever and was never
+            # paid. Settling it would put a cancelled charge into the balance.
+            non_reverted_transaction_filter(),
+        )
+        .order_by(Transaction.id)
         .execution_options(populate_existing=True)
     )
     if held is not None:
-        # Found first, then locked by id with the conditions checked again. A
-        # locking search would also lock the rows it scans past, and a promote
-        # holding one of those waits for these templates' gap lock. A row this
-        # snapshot is too old to show is settled by the next run.
-        ids = (await db.scalars(select(Transaction.id).where(*due))).all()
-        q = q.where(Transaction.id.in_(ids)).with_for_update()
+        q = q.with_for_update()
     by_id = {tx.id: tx for tx in (await db.scalars(q)).all()}
     units = []
     for tx in by_id.values():
@@ -1467,24 +1463,24 @@ async def generate_due_transactions(
     p_start = await frontier_lower_bound(db, org_id, today=today)
 
     # Every template this run settles for or generates from, locked before any
-    # transaction row (``lock_templates``' order, TBD-926). One query, because
-    # a template locked after the sweep would be row -> template again. In id
-    # order, as every path that takes several.
-    held = list((await db.scalars(
-        select(RecurringTransaction)
-        .where(
+    # transaction row (``lock_templates``, TBD-926); one locked after the sweep
+    # would be row -> template again. Found with a plain read: a locking search
+    # also locks the org's index entries and the gaps between them, ahead of a
+    # template another request holds, and that deadlocks with a series delete
+    # or insert. A template that qualifies only since this snapshot waits for
+    # the next run.
+    held = await lock_templates(db, org_id, await db.scalars(
+        select(RecurringTransaction.id).where(
             RecurringTransaction.org_id == org_id,
             or_(
                 RecurringTransaction.auto_settle == True,  # noqa: E712
                 and_(active_series_filter(), RecurringTransaction.next_due_date <= period_end),
             ),
         )
-        .order_by(RecurringTransaction.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )).all())
+    ))
     settled_now = await _settle_due_auto(db, org_id, today, held)
-    # The second half of that filter again: the rest are held for the sweep.
+    # The filter again, on the locked state: the rest are held for the sweep,
+    # or changed while this run waited for them.
     due_items = [
         r for r in held
         if r.is_active and has_remaining_occurrences(r) and r.next_due_date <= period_end
@@ -1496,8 +1492,8 @@ async def generate_due_transactions(
     for r in due_items:
         iterations = 0
         while r.next_due_date <= period_end:
-            # Series budget (TBD-275). ``active_series_filter`` above dropped
-            # the templates already exhausted at query time; this stops the
+            # Series budget (TBD-275). The ``due_items`` filter above dropped
+            # the templates already exhausted; this stops the
             # ones that exhaust DURING the catch-up walk. Neither subsumes the
             # other, and this is the arm ``forecast_service`` must agree with —
             # it spends the same budget over the same grid via
