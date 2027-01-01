@@ -1493,8 +1493,8 @@ async def generate_due_transactions(
         iterations = 0
         while r.next_due_date <= period_end:
             # Series budget (TBD-275). The ``due_items`` filter above dropped
-            # the templates already exhausted; this stops the
-            # ones that exhaust DURING the catch-up walk. Neither subsumes the
+            # the templates already exhausted; this stops the ones that
+            # exhaust DURING the catch-up walk. Neither subsumes the
             # other, and this is the arm ``forecast_service`` must agree with —
             # it spends the same budget over the same grid via
             # ``occurrences_in_window(budget=...)``.
