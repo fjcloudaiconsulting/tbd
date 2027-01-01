@@ -52,6 +52,7 @@ from app.schemas.category import (
 )
 from app.services import audit_service
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.plan_lifecycle_service import lock_plans
 from app.services.transaction_service import lock_templates
 
 logger = logging.getLogger(__name__)
@@ -1391,7 +1392,9 @@ async def delete_category_with_migration(
     # because the caller's session is already inside the request-scoped
     # transactional context; nesting would over-restrict.
 
-    # Templates before their rows, as every series write (``lock_templates``).
+    # Plans, then templates, then their rows, as every series write
+    # (``lock_templates``): the updates below touch all three.
+    await lock_plans(db, org_id)
     await lock_templates(db, org_id, await db.scalars(
         select(RecurringTransaction.id).where(
             RecurringTransaction.org_id == org_id,

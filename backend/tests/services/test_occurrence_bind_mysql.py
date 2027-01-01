@@ -724,6 +724,26 @@ async def test_generation_waits_for_a_plan_wind_down(factory, monkeypatch):
     assert {t.recurring_id for t in rows} == {None}
 
 
+async def test_a_category_delete_waits_for_a_plan_finish(factory, monkeypatch):
+    """The delete moves the plan to the new category as well, so it takes the plans first."""
+    seed = await _series(factory)
+    plan_id = await _plan_on_two_series(factory, seed)
+    async with factory() as db:
+        (await db.get(Scenario, plan_id)).category_id = seed["category_id"]
+        await db.commit()
+    target_id, delete_category = await _delete_category(factory, seed)
+
+    async def finish(db):
+        await plan_lifecycle_service.lock_plans(db, seed["org_id"])
+        await plan_lifecycle_service._wind_down(db, await db.get(Scenario, plan_id))
+
+    await _race(factory, monkeypatch, (plan_lifecycle_service, "_wind_down"), finish, delete_category)
+    _, rows = await _state(factory, seed)
+    assert {(t.recurring_id, t.category_id) for t in rows} == {(None, target_id)}
+    async with factory() as db:
+        assert (await db.get(Scenario, plan_id)).category_id == target_id
+
+
 async def test_an_agent_finish_waits_for_a_series_edit(factory, monkeypatch):
     """The preview of a Finish takes the same locks as the Finish it runs before."""
     seed = await _series(factory)
