@@ -175,9 +175,15 @@ async def merge_users(
         raise MergeUserNotFoundError("target", target_user_id)
 
     if source.is_superadmin and not target.is_superadmin:
-        # Refusing rather than silently promoting target. If the operator
-        # really wants this, flip target.is_superadmin via the admin API
-        # first, then re-run the merge.
+        # Refusing rather than silently promoting target. Nothing in the app
+        # writes is_superadmin after account creation: the only grant path is
+        # the operator CLI backend/scripts/promote_superadmin.py, run inside
+        # the backend container (runbook:
+        # docs/operations/SUPERADMIN_RECOVERY.md). Promote target with it,
+        # then re-run the merge. Pass --additional when another active
+        # superadmin already exists (the case when source is active); the
+        # CLI also requires target to be active, email-verified and have MFA
+        # enrolled.
         raise ConflictError(
             "source user is a superadmin; promote target first or pick a "
             "different target",

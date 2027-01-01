@@ -29,7 +29,6 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-from app.config import settings as app_settings
 from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models import Base
@@ -127,15 +126,6 @@ def _resolver(username: str):
                 await db.execute(_s(User).where(User.username == username))
             ).scalar_one()
     return resolve
-
-
-@pytest.fixture(autouse=True)
-def _enable_flag(monkeypatch):
-    """Default every test in this file to feature_custom_dashboard ON.
-
-    The gate-OFF test flips it back to False explicitly.
-    """
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", True)
 
 
 # ─── (a) GET auto-creates default layout ──────────────────────────────────────
@@ -261,29 +251,6 @@ async def test_get_is_isolated_per_user(session_factory):
     widgets = body_b["layout_json"].get("widgets", [])
     widget_ids = [w.get("id") for w in widgets]
     assert "only-for-a" not in widget_ids
-
-
-# ─── (e) Feature gate OFF → 404 ───────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_feature_gate_off_returns_404_on_get(session_factory, monkeypatch):
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", False)
-    await _seed(session_factory)
-    app = _make_app(session_factory, _resolver("user_a"))
-    with TestClient(app) as client:
-        res = client.get("/api/v1/dashboard")
-    assert res.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_feature_gate_off_returns_404_on_patch(session_factory, monkeypatch):
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", False)
-    await _seed(session_factory)
-    app = _make_app(session_factory, _resolver("user_a"))
-    with TestClient(app) as client:
-        res = client.patch("/api/v1/dashboard", json={"layout_json": {}})
-    assert res.status_code == 404
 
 
 # ─── (f) Unknown body key → 422 ───────────────────────────────────────────────

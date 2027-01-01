@@ -5,9 +5,8 @@
  * dashboard canvas.
  *
  * Reads all data from DashboardDataProvider; the widget carries no data
- * itself. JSX is ported verbatim from LegacyDashboard (app/dashboard/page.tsx
- * lines 1185–1335) — do NOT sync the two manually; keep the legacy page as
- * the authoritative copy until the canvas fully replaces it.
+ * itself. JSX is ported verbatim from the pre-canvas dashboard page
+ * (app/dashboard/page.tsx before TBD-341 deleted it).
  *
  * This is the only MUTATION surface on the custom dashboard (the status-pill
  * toggle PUTs /transactions/{id}). The toggle's refresh ordering lives in the

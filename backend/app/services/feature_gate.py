@@ -58,7 +58,6 @@ PLANS_ENTITLEMENT_KEY = "plans"
 class Feature(str, Enum):
     REPORTS = "reports"
     PLANS = "plans"
-    CUSTOM_DASHBOARD = "custom_dashboard"
     FORECAST = "forecast"
     BUDGETS = "budgets"
 
@@ -66,7 +65,6 @@ class Feature(str, Enum):
 _ENV_FLOOR = {
     Feature.REPORTS: lambda: app_settings.feature_reports_v2,
     Feature.PLANS: lambda: app_settings.feature_plans,
-    Feature.CUSTOM_DASHBOARD: lambda: app_settings.feature_custom_dashboard,
     Feature.FORECAST: lambda: app_settings.feature_forecast,
     Feature.BUDGETS: lambda: app_settings.feature_budgets,
 }
@@ -211,7 +209,7 @@ async def resolve_features(
 ) -> dict[Feature, bool]:
     """Resolve several features at once — one query per level, not per feature.
 
-    ``/auth/status`` resolves five features, each of which now reads two keys;
+    ``/auth/status`` resolves the remaining four features, each of which now reads two keys;
     done naively that is fifteen round trips on an endpoint hit by every cold
     load.
 

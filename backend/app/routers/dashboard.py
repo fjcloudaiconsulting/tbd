@@ -1,8 +1,7 @@
 """Dashboard layout router — GET/PATCH /api/v1/dashboard.
 
-Per-user customisable dashboard layout, gated behind
-``Feature.CUSTOM_DASHBOARD`` (default OFF in env-floor; operator enables
-per org via ``/system/features`` or the org Feature Access card).
+Per-user customisable dashboard layout. Ungated since TBD-341 deleted the
+legacy shell and the feature flag that selected between the two.
 
 Design decisions:
 
@@ -42,7 +41,6 @@ from app.deps import get_current_user
 from app.models.dashboard import DashboardLayout
 from app.models.user import User
 from app.schemas.dashboard import DashboardLayoutOut, DashboardUpdate
-from app.services.feature_gate import Feature, require_feature
 
 
 logger = logging.getLogger(__name__)
@@ -131,7 +129,6 @@ DEFAULT_CANVAS_FILTERS: dict = {}
 router = APIRouter(
     prefix="/api/v1/dashboard",
     tags=["dashboard"],
-    dependencies=[Depends(require_feature(Feature.CUSTOM_DASHBOARD))],
 )
 
 

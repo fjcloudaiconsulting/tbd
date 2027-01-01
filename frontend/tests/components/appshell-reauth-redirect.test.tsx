@@ -191,7 +191,7 @@ describe("AppShell — graceful re-auth redirect", () => {
       loading: false,
       needsSetup: false,
       billingUiEnabled: false,
-      features: { reports: false, plans: false, customDashboard: false },
+      features: { reports: false, plans: false },
       authExitReason: reason,
       clearAuthExitReason: () => {
         clearCalls += 1;

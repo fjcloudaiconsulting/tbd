@@ -573,14 +573,15 @@ async def test_history_is_bucketed_by_settled_date_not_purchase_date(
     categories,
     budgets,
 ):
-    """GBLT regression: ``_gather_facts`` must bucket settled history by
-    the EFFECTIVE (settled) date, not the raw purchase ``date``.
+    """GBLT regression: ``_gather_facts`` must bucket settled card history by
+    the settlement date, not the raw purchase ``date``.
 
-    Seeds a SETTLED expense whose purchase ``date`` falls in the month
+    Seeds a SETTLED card expense whose purchase ``date`` falls in the month
     BEFORE the 3-month rollup's lower bound (so a raw
     ``Transaction.date >= three_mo_lower`` filter would EXCLUDE it), but
     whose ``settled_date`` lands squarely INSIDE the rollup window. The
-    spend MUST be summed in by its settled month.
+    spend MUST be summed in by its settled month. (A non-card row buckets on
+    its own ``date``, so only a card exercises this path.)
 
     Reverting ``_gather_facts`` to ``Transaction.date >= three_mo_lower``
     drops this row entirely → the trailing-spend aggregate falls to 0
@@ -610,15 +611,28 @@ async def test_history_is_bucketed_by_settled_date_not_purchase_date(
         settled=purchase_before,
     )
 
-    await _seed_history(
-        db,
-        org=org,
-        user=user,
-        category=categories["groceries"],
+    # The GBLT is a card purchase: only a card row buckets by settled date.
+    from app.models.account import Account, AccountType
+
+    card_type = AccountType(org_id=org.id, name="Card", slug="credit_card", is_system=True)
+    db.add(card_type)
+    await db.flush()
+    card = Account(org_id=org.id, account_type_id=card_type.id, name="card",
+                   balance=Decimal("0"), currency="USD")
+    db.add(card)
+    await db.flush()
+    db.add(Transaction(
+        org_id=org.id,
+        account_id=card.id,
+        category_id=categories["groceries"].id,
+        description="x",
         amount=Decimal("300.00"),
-        settled=settled_inside,
+        type=TransactionType.EXPENSE,
+        status=TransactionStatus.SETTLED,
+        settled_date=settled_inside,
         date=purchase_before,
-    )
+    ))
+    await db.commit()
 
     captured_payloads: list[dict] = []
 
@@ -644,7 +658,7 @@ async def test_history_is_bucketed_by_settled_date_not_purchase_date(
     # If history bucketed by raw purchase date, the row would be excluded
     # entirely and the service would short-circuit to empty_no_history.
     assert out.status == "ok", (
-        "settled expense must register as history when bucketed by its "
+        "settled card expense must register as history when bucketed by its "
         f"settled date; got status={out.status}"
     )
     assert captured_payloads, "expected the prompt to carry an aggregates payload"
