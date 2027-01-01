@@ -93,8 +93,16 @@ even before the emitting code arrives.
   their is_superadmin=True user. actor=new user (self-target),
   target_org_id=new org's id.
 * ``admin.user.password_reset.triggered`` — admin-triggered
-  out-of-band password reset email. actor=superadmin,
-  target_org_id=target.org_id.
+  out-of-band password reset email (TBD-191). actor=superadmin,
+  target_org_id=target.org_id. ``detail`` carries
+  ``target_user_id``, ``target_email`` (always the verified
+  ``users.email``, never ``pending_email``) and ``reason``.
+* ``admin.user.password_reset.failed`` — every refusal of
+  ``POST /api/v1/admin/users/{id}/password-reset`` (TBD-191), written
+  on the independent session AFTER the rollback,
+  ``outcome="failure"`` always. Includes the **404**, matching the
+  email-change sibling. ``detail`` carries ``target_user_id``,
+  ``target_email`` (None on the 404), ``code`` and ``reason``.
 * ``admin.user.email_change.triggered`` — admin-triggered email
   change with two-key typed confirmation. actor=superadmin,
   target_org_id=target.org_id. Note: when the target user later

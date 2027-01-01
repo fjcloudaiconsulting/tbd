@@ -92,11 +92,13 @@ from app.rate_limit_overrides import dynamic_limit, load_rate_limit_overrides
 from app.schemas.admin_users import (
     AdminEmailChangeRequest,
     AdminEmailChangeResponse,
+    AdminPasswordResetRequest,
+    AdminPasswordResetResponse,
     AdminPendingEmailCancelResponse,
     UserMergeRequest,
     UserMergeResponse,
 )
-from app.security import create_email_verification_token
+from app.security import create_email_verification_token, create_password_reset_token
 from app.services import (
     admin_users_search_service,
     admin_users_service,
@@ -105,7 +107,7 @@ from app.services import (
     notification_service,
     user_merge_service,
 )
-from app.services.email_service import send_verification_email
+from app.services.email_service import send_password_reset_email, send_verification_email
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.notification_templates import (
     admin_initiated_email_change_requested as _tpl_admin_email_change,
@@ -1085,3 +1087,170 @@ async def cancel_admin_pending_email(
     )
 
     return AdminPendingEmailCancelResponse(cleared=True)
+
+
+_PASSWORD_RESET_FAILED = "admin.user.password_reset.failed"
+
+
+async def _record_password_reset_failure(
+    session_factory: async_sessionmaker[AsyncSession],
+    request: Request,
+    *,
+    actor_id: int,
+    actor_email: str,
+    target_org_id: Optional[int],
+    target_org_name: Optional[str],
+    detail: dict,
+) -> None:
+    """Write the refusal row on the independent session -- including the
+    404, because a bare status cannot distinguish probing from a miss."""
+    await audit_service.record_audit_event(
+        session_factory,
+        event_type=_PASSWORD_RESET_FAILED,
+        actor_user_id=actor_id,
+        actor_email=actor_email,
+        target_org_id=target_org_id,
+        target_org_name=target_org_name,
+        ip_address=get_client_ip(request),
+        outcome="failure",
+        detail=detail,
+    )
+
+
+@router.post(
+    "/{user_id}/password-reset",
+    response_model=AdminPasswordResetResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_interactive_session), Depends(load_rate_limit_overrides)],
+)
+@limiter.shared_limit(dynamic_limit("admin_users.password_reset", "10/hour"), scope="admin_users.password_reset")
+async def trigger_password_reset(
+    user_id: int,
+    request: Request,
+    body: AdminPasswordResetRequest,
+    background_tasks: BackgroundTasks,
+    actor: User = Depends(require_permission("users.reset_credentials")),
+    db: AsyncSession = Depends(get_db),
+    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+):
+    """Mail a self-serve password reset link to the target's own address
+    (TBD-191).
+
+    Same token and mail as ``auth.forgot_password``, dispatched only to
+    ``users.email`` -- never ``pending_email``, which is an unproven claim
+    and mailing a credential there is account takeover. Writes NO user
+    column: sessions stay valid and ``/auth/reset-password`` completes the
+    reset once the user clicks.
+
+    Preconditions, in order, each audited::
+
+        target missing            404 user_not_found
+        target.is_superadmin      409 target_is_superadmin
+        not target.is_active      409 user_inactive
+        not target.email_verified 409 email_not_verified
+    """
+    # Snapshot actor identity BEFORE any commit/rollback: both expire ORM
+    # attributes, and a later `actor.id` would lazy-load and raise
+    # MissingGreenlet inside the audit write's greenlet context.
+    actor_id = actor.id
+    actor_email = actor.email
+
+    target = await db.scalar(select(User).where(User.id == user_id))
+
+    # Snapshot every target field the refusal rows and the dispatch need,
+    # BEFORE any rollback/commit expires the instance.
+    if target is None:
+        target_email: Optional[str] = None
+        target_is_superadmin: Optional[bool] = None
+        target_is_active: Optional[bool] = None
+        target_email_verified: Optional[bool] = None
+        target_org_id: Optional[int] = None
+    else:
+        target_email = target.email
+        target_is_superadmin = target.is_superadmin
+        target_is_active = target.is_active
+        target_email_verified = target.email_verified
+        target_org_id = target.org_id
+
+    # Explicit SELECT, never `target.organization`: the relationship is
+    # unloaded on a plain `select(User)` and touching it lazy-loads, which
+    # raises MissingGreenlet under asyncio.
+    target_org_name: Optional[str] = None
+    if target_org_id is not None:
+        org_row = await db.scalar(
+            select(Organization).where(Organization.id == target_org_id)
+        )
+        target_org_name = org_row.name if org_row is not None else None
+
+    async def _refuse(code: str, message: str, http_status: int):
+        await db.rollback()
+        await _record_password_reset_failure(
+            session_factory,
+            request,
+            actor_id=actor_id,
+            actor_email=actor_email,
+            target_org_id=target_org_id,
+            target_org_name=target_org_name,
+            detail={
+                "target_user_id": user_id,
+                "target_email": target_email,
+                "code": code,
+                "reason": body.reason,
+            },
+        )
+        return HTTPException(
+            status_code=http_status, detail={"code": code, "message": message}
+        )
+
+    if target is None:
+        raise await _refuse(
+            "user_not_found", "User not found", status.HTTP_404_NOT_FOUND
+        )
+
+    if target_is_superadmin:
+        raise await _refuse(
+            "target_is_superadmin",
+            "A platform superadmin's password cannot be reset here",
+            status.HTTP_409_CONFLICT,
+        )
+
+    if not target_is_active:
+        raise await _refuse(
+            "user_inactive",
+            "This account is deactivated",
+            status.HTTP_409_CONFLICT,
+        )
+
+    if not target_email_verified:
+        raise await _refuse(
+            "email_not_verified",
+            "This account's email is not verified",
+            status.HTTP_409_CONFLICT,
+        )
+
+    # The same mint + dispatch as `auth.forgot_password`. `target_email` is
+    # the snapshot read before the audit write, never `target.email` --
+    # `target` may be expired by then.
+    token = create_password_reset_token(user_id, target_email)
+    background_tasks.add_task(send_password_reset_email, target_email, token)
+
+    # `target_org_id` is read off the TARGET and MUST be set: `/admin/audit`'s
+    # only org filter is that column, so a NULL row is invisible to every
+    # org-scoped audit query.
+    await audit_service.record_audit_event(
+        session_factory,
+        event_type="admin.user.password_reset.triggered",
+        actor_user_id=actor_id,
+        actor_email=actor_email,
+        target_org_id=target_org_id,
+        target_org_name=target_org_name,
+        ip_address=get_client_ip(request),
+        outcome="success",
+        detail={
+            "target_user_id": user_id,
+            "target_email": target_email,
+            "reason": body.reason,
+        },
+    )
+
+    return AdminPasswordResetResponse(user_id=user_id, email=target_email)
