@@ -234,6 +234,17 @@ jobs:
       - name: Build the prod target
         run: docker build --target prod -t "tbd-backend:${GITHUB_SHA}" backend
 
+      # The post-deploy smoke copies this file out of the prod image and runs it with bash.
+      - name: The prod image carries the smoke script
+        run: |
+          cid="$(docker create "tbd-backend:${GITHUB_SHA}")"
+          docker cp "$cid:/app/scripts/smoke-test.sh" "$RUNNER_TEMP/smoke-from-image.sh"
+          docker rm "$cid"
+          f="$RUNNER_TEMP/smoke-from-image.sh"
+          test -f "$f" && test ! -L "$f" && test -s "$f" && test -r "$f"
+          cmp "$f" backend/scripts/smoke-test.sh
+          bash -n "$f"
+
       - name: Build the migrations target
         run: docker build --target migrations -t "tbd-migrations:${GITHUB_SHA}" backend
 
