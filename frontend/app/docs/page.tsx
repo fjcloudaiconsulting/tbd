@@ -671,10 +671,14 @@ export default async function DocsPage() {
                 On 1 Jan you have bought nothing, but two recurring
                 card charges were already created as pending: €12.99
                 due on the 18th and €289.47 due on the 25th. Spent so
-                far is €0.00, the card shows €302.46 pending, and its
-                expected month-end balance is already €302.46 lower.
-                The charges are owed and join the statement your bank
-                account pays next.
+                far is €0.00. The card&#39;s balance has not changed,
+                because nothing has settled yet. The card shows
+                €302.46 pending, and its expected month-end balance for
+                January is €302.46 lower: that money is committed, not
+                owed yet. Say the card&#39;s statement closes on the 25th
+                and is paid on the 1st. If both charges settle on their
+                due days, they go on the statement that closes on 25
+                Jan, and your bank account pays them on 1 Feb.
               </li>
               <li>
                 A €25.00 expense from checking dated 31 Dec that
@@ -716,10 +720,12 @@ export default async function DocsPage() {
           <section>
             <h2 id="credit-cards-forecast">Credit cards in your forecast</h2>
             <p>
-              A credit card moves money on two dates: the day you buy
-              something and the day the statement gets paid. The forecast
-              keeps them separate so nothing counts twice. Take a card
-              whose statement closes on the 25th and is paid on the 1st.
+              A card purchase has three dates: the day you buy, the day
+              it settles on the card, and the day the statement that
+              includes it is paid. Until it settles, its expected
+              settlement date stands in for the real one. The forecast
+              keeps these apart so nothing counts twice. Take a card whose
+              statement closes on the 25th and is paid on the 1st.
             </p>
             <ul>
               <li>
@@ -745,9 +751,11 @@ export default async function DocsPage() {
                 Projected balances move on the day money actually moves.
                 A pending charge sits on its expected settlement date and
                 drops the card balance when it settles; your bank
-                account drops on the payment date (Feb 1 for the Dec 26
-                purchase, because Dec 26 starts the statement that closes
-                Jan 25). The bank drop is booked only when the card has a
+                account drops on the payment date. A Dec 26 purchase that
+                settles between Dec 26 and Jan 25 goes on the statement
+                that closes Jan 25, so it is paid on Feb 1. If it only
+                settles on Jan 26, it misses that close and is paid on
+                Mar 1. The bank drop is booked only when the card has a
                 payment source account set in the same currency, and its
                 amount follows the card&#39;s payment strategy: the full
                 balance, or a fixed or per-cycle amount.
