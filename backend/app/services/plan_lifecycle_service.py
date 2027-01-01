@@ -756,6 +756,10 @@ async def delete_plan(db: AsyncSession, *, plan: Scenario) -> None:
 
 async def _wind_down(db: AsyncSession, plan: Scenario) -> None:
     for goal in await plan_draft_service.list_goals(db, plan=plan):
+        if not goal.enabled:
+            # Start made it no series, and a started plan cannot switch a goal
+            # off: what an off goal links to is the household's own.
+            continue
         series = goal.funding_recurring_id and await db.get(RecurringTransaction, goal.funding_recurring_id)
         if series and series.org_id == plan.org_id and series.is_active:
             await recurring_service.stop_recurring_no_commit(db, plan.org_id, series.id)

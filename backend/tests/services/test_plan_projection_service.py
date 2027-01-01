@@ -1,8 +1,9 @@
 """Fences for ``plan_projection_service`` (TBD-562): goal overlays composed over
 the shared baseline, per-currency reconciliation, and goal toggles.
 
-Plans and goals are transient rows: the service reads their fields, never their
-tables, so only the books (accounts, series, rows) are persisted.
+Plans and goals are transient rows: the service reads their fields, so only the
+books (accounts, series, rows) are persisted. The exception is a goal that is
+off and linked to a series: the service reads whether Start made that series.
 """
 import datetime
 from decimal import Decimal
@@ -19,8 +20,9 @@ from app.models.base import Base
 from app.models.billing import BillingPeriod
 from app.models.category import CategoryType
 from app.models.recurring import RecurringTransaction
-from app.models.scenario import PlanGoal, Scenario
+from app.models.scenario import PlanGoal, Scenario, ScenarioStatus
 from app.models.transaction import TransactionStatus, TransactionType
+from app.models.user import User
 from app.schemas.recurring import RecurringCreate
 from app.services import plan_projection_service as pps
 from app.services import recurring_service
@@ -156,6 +158,13 @@ async def test_toggle_off_excludes_the_funding_series_and_its_pending_rows(db_se
     await recurring_service.generate_due_transactions(
         db_session, books["org_id"], today=datetime.date(2026, 5, 20))
     plan = _plan(books["org_id"])
+    # Stored as on in a started plan, so the series is Start's.
+    plan.status = ScenarioStatus.ACTIVE
+    for row in (User(id=1, org_id=books["org_id"], username="a", email="a@x.test", password_hash="x"), plan,
+                _goal(books["org_id"], monthly=D("100.00"), account_id=books["savings"], funding=rid)):
+        db_session.add(row)
+        await db_session.flush()
+    await db_session.commit()
     on = await _project(db_session, books, [plan], [_goal(
         books["org_id"], monthly=D("100.00"), account_id=books["savings"], funding=rid)])
     off = await _project(db_session, books, [plan], [_goal(

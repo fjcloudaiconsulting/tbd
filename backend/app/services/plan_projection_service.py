@@ -2,9 +2,11 @@
 reconciliation, and goal toggles that re-project.
 
 * **Actual** is ``projection_kernel.baseline`` over the books, no overlays.
-* **With plans** is the baseline less the funding series of every goal toggled
-  OFF (their frontier AND their generated pending rows, via
-  ``exclude_recurring_ids``), plus the overlays of the plans passed in.
+* **With plans** is the baseline less the funding series Start made for every
+  goal toggled OFF (their frontier AND their generated pending rows, via
+  ``exclude_recurring_ids``), plus the overlays of the plans passed in. Any
+  other series an off goal links to is the household's own, and stays
+  (``_unlink_household_series``).
 * The curves are the **free pool**: active non-liability accounts in the plan
   currency that are no goal's account. Goal accounts are projected beside it.
 
@@ -57,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.category import Category
 from app.models.recurring import RecurringTransaction
-from app.models.scenario import PlanGoal, PlanGoalKind, Scenario
+from app.models.scenario import PlanGoal, PlanGoalKind, Scenario, ScenarioStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import cc_forecast_service, projection_kernel
 from app.services.cc_cycle_service import resolve_cycle_for_account
@@ -272,6 +274,28 @@ async def _paid_series(db: AsyncSession, org_id: int, recurring_ids: Iterable[in
     ))).all())
 
 
+async def _unlink_household_series(
+    db: AsyncSession, org_id: int, goals: Iterable[PlanGoal],
+) -> list[PlanGoal]:
+    """``goals``, each one that is off without its link unless Start made that
+    series (TBD-921): a bill the household already had is still paid. Start
+    makes none for a goal that is off, and a started plan cannot switch one
+    off, so Start made it only where the goal is stored as on in an active
+    plan, and is off for this projection only."""
+    goals = list(goals)
+    linked = [g.id for g in goals if not g.enabled and g.funding_recurring_id is not None]
+    if not linked:
+        return goals
+    made = set((await db.scalars(select(PlanGoal.id).join(
+        Scenario, Scenario.id == PlanGoal.scenario_id).where(
+        PlanGoal.org_id == org_id, PlanGoal.id.in_(linked), PlanGoal.enabled.is_(True),
+        Scenario.status == ScenarioStatus.ACTIVE))).all())
+    # Copies: a caller's goals can be rows of its session.
+    return [g if g.id not in linked or g.id in made else PlanGoal(**{
+        c.key: getattr(g, c.key) for c in PlanGoal.__mapper__.column_attrs} | {"funding_recurring_id": None})
+        for g in goals]
+
+
 async def project(
     db: AsyncSession,
     org_id: int,
@@ -289,7 +313,7 @@ async def project(
         raise ValueError("plans must share one currency")
     (currency,) = currencies
     plan_ids = {p.id for p in plans}
-    goals = [g for g in goals if g.scenario_id in plan_ids]
+    goals = await _unlink_household_series(db, org_id, (g for g in goals if g.scenario_id in plan_ids))
     enabled = [g for g in goals if g.enabled]
     excluded = sorted({g.funding_recurring_id for g in goals
                        if not g.enabled and g.funding_recurring_id is not None})
@@ -738,7 +762,7 @@ async def lifetime(
     months = [_month_of(base.walk_start) + relativedelta(months=m) for m in range(n)]
     index = {month: m for m, month in enumerate(months)}
     plan_ids = {p.id for p in plans}
-    goals = [g for g in goals if g.scenario_id in plan_ids]
+    goals = await _unlink_household_series(db, org_id, (g for g in goals if g.scenario_id in plan_ids))
     enabled = [g for g in goals if g.enabled]
     by_id = {a.account.id: a for a in base.accounts}
     buckets = {None: proj.with_plans, **proj.goal_accounts}  # None: the free pool
