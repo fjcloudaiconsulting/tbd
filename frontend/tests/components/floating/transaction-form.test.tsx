@@ -498,6 +498,10 @@ describe("TransactionForm", () => {
       fireEvent.change(screen.getByLabelText("Status"), {
         target: { value: "pending" },
       });
+      // Pin the date too: its default is today, and a settlement date before it is refused (TBD-943).
+      fireEvent.change(screen.getByLabelText("Date"), {
+        target: { value: "2026-12-20" },
+      });
       fireEvent.change(screen.getByLabelText(/expected settlement date/i), {
         target: { value: "2026-12-31" },
       });

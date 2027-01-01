@@ -159,6 +159,9 @@ async def compute_account_balance_forecast(
 
     accounts_payload: list[dict] = []
     totals_by_currency: dict[str, dict[str, Decimal]] = {}
+    # TBD-944: account id -> name, so a payment line can name the card or loan
+    # the source account pays.
+    names = {r.account.id: r.account.name for r in projection.accounts}
 
     sorted_rows = sorted(
         projection.accounts,
@@ -193,6 +196,20 @@ async def compute_account_balance_forecast(
                 "account_type_slug": row.type_slug,
                 "balance": _q(balance),
                 "pending_delta": _q(delta),
+                "pending_in": _q(row.pending_in),
+                "pending_out": _q(row.pending_out),
+                "payments_out": sorted(
+                    (
+                        {
+                            "date": d.isoformat(),
+                            "amount": _q(amt),
+                            "account_id": aid,
+                            "account_name": names[aid],
+                        }
+                        for d, amt, aid in row.payments_out
+                    ),
+                    key=lambda line: line["date"],
+                ),
                 "expected_month_end_balance": _q(expected),
                 "cc_payments": _lines(row.cc_payments),
                 "loan_payments": _lines(row.loan_payments),

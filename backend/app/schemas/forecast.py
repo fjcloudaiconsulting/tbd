@@ -30,6 +30,16 @@ class CcPaymentLine(BaseModel):
     date: datetime.date
 
 
+class PaymentOutLine(BaseModel):
+    """A projected card or loan payment this account funds, with the amount as
+    a positive outflow (TBD-944)."""
+
+    amount: Decimal
+    date: datetime.date
+    account_id: int
+    account_name: str
+
+
 class LoanPaymentLine(BaseModel):
     """A synthesized loan payment on the per-account forecast line (Loan V1
     Slice 2). ``amount`` is the projected outflow (capped at the outstanding
@@ -93,7 +103,12 @@ class AccountBalanceForecastRow(BaseModel):
     account_type_slug: Optional[str] = None
     balance: Decimal
     pending_delta: Decimal
+    # TBD-944: the two sides of ``pending_delta``, both positive.
+    pending_in: Decimal
+    pending_out: Decimal
     expected_month_end_balance: Decimal
+    # TBD-944: the card/loan payments this account funds (positive outflows).
+    payments_out: list[PaymentOutLine] = []
     cc_payments: list[CcPaymentLine] = []
     loan_payments: list[LoanPaymentLine] = []
     recurring_lines: list[RecurringLine] = []
