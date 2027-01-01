@@ -77,6 +77,7 @@ const sections = [
   { id: "dashboard", label: "Dashboard" },
   { id: "transactions", label: "Transactions" },
   { id: "transfers", label: "Transfers and paying a credit card" },
+  { id: "card-spending", label: "When a card purchase counts as spent" },
   { id: "credit-cards-forecast", label: "Credit cards in your forecast" },
   { id: "recurring", label: "Recurring transactions" },
   { id: "accounts", label: "Accounts" },
@@ -284,7 +285,8 @@ export default async function DocsPage() {
               verdict that anchors on what you have actually spent, not
               just what is projected. Spent means settled transactions:
               a pending card purchase is not spent yet, it shows in the
-              forecast&#39;s pending part. Below the verdict, a Forecast
+              forecast&#39;s pending part on its expected settlement date.
+              Below the verdict, a Forecast
               card shows your expected month-end balance per account
               (current balance plus everything still expected in the
               period: pending items, projected card and loan payments,
@@ -573,7 +575,8 @@ export default async function DocsPage() {
             <h3>Paying a credit card bill</h3>
             <p>
               A credit card payment is a transfer, not an expense. The
-              spending already happened when you swiped the card. Paying
+              purchase already counted as spent when it settled on the
+              card. Paying
               the statement moves cash from your bank account to your
               credit card account, which clears the card balance back
               toward zero.
@@ -610,6 +613,107 @@ export default async function DocsPage() {
           </section>
 
           <section>
+            <h2 id="card-spending">When a card purchase counts as spent</h2>
+            <p>
+              Three words explain almost every number on your
+              dashboard.
+            </p>
+            <ul>
+              <li>
+                <strong>Spent.</strong> Settled money out in the
+                period. It is the number behind Spent so far, budgets
+                and reports.
+              </li>
+              <li>
+                <strong>Pending.</strong> Booked but not cleared yet.
+                It shows beside the balance and in the forecast, not in
+                Spent.
+              </li>
+              <li>
+                <strong>Owed on the card.</strong> The card&#39;s
+                balance: the settled charges you have not paid off yet.
+                Pending charges join it when they settle, and the
+                statement payment from your bank pays it down.
+              </li>
+            </ul>
+            <p>
+              When a purchase counts depends on the account it sits on:
+            </p>
+            <ul>
+              <li>
+                On a credit card, a purchase counts once it settles, in
+                the period of its settlement date. While it is pending
+                it is in no period&#39;s spent.
+              </li>
+              <li>
+                On every other account (checking, savings, cash), a
+                settled expense counts on its transaction date,
+                whatever its settlement date.
+              </li>
+            </ul>
+            <p>
+              The same rule feeds budgets and monthly spending goals: a
+              pending card charge does not use them up until it
+              settles.
+            </p>
+
+            <h3>Worked examples</h3>
+            <ul>
+              <li>
+                You buy something for €100.00 on your card on 31 Dec,
+                expected to settle on 3 Jan. In December it is not
+                spent. In January, while it is pending, it is not spent
+                either: it shows as €100.00 pending in January&#39;s
+                forecast and as Pending on the card. When it settles on
+                3 Jan, it counts as €100.00 spent in January.
+              </li>
+              <li>
+                On 1 Jan you have bought nothing, but two recurring
+                card charges were already created as pending: €12.99
+                due on the 18th and €289.47 due on the 25th. Spent so
+                far is €0.00, the card shows €302.46 pending, and its
+                expected month-end balance is already €302.46 lower.
+                The charges are owed and join the statement your bank
+                account pays next.
+              </li>
+              <li>
+                A €25.00 expense from checking dated 31 Dec that
+                settles on 2 Jan counts in December, on its transaction
+                date.
+              </li>
+              <li>
+                Edit the settlement date and a purchase can move
+                periods. Change the first example&#39;s from 3 Jan to
+                31 Dec, the purchase day, and the €100.00 moves from
+                January&#39;s spent to December&#39;s. You cannot pick
+                30 Dec: a settlement date cannot be earlier than the
+                purchase date.
+              </li>
+              <li>
+                One Expected month-end balance row, added up line by
+                line: Checking now €7,478.95, Pending income and
+                transfers in +€5,000.00, Pending expenses and transfers
+                out -€1,562.23, Payment to Visa -€435.66 on 1 May,
+                month-end €10,481.06.
+              </li>
+            </ul>
+
+            <h3>Why is an amount in Spent so far, or not?</h3>
+            <ul>
+              <li>Is it settled? Only settled money counts.</li>
+              <li>
+                Is it on a card? Then its settlement date decides the
+                period, not the day you bought it.
+              </li>
+              <li>Is that date inside this period?</li>
+              <li>
+                Is it a transfer or a card payment? Those never count
+                as spent.
+              </li>
+            </ul>
+          </section>
+
+          <section>
             <h2 id="credit-cards-forecast">Credit cards in your forecast</h2>
             <p>
               A credit card moves money on two dates: the day you buy
@@ -619,15 +723,19 @@ export default async function DocsPage() {
             </p>
             <ul>
               <li>
-                A Dec 26 purchase counts in December&#39;s budget, forecast
-                and reports once it settles, on its settlement date. While
-                it is still pending it is not spent yet; it shows in the
-                forecast&#39;s pending part on its expected settlement date.
-                If it posts on a different day than expected, edit the
-                settlement date in Transactions. That moves it to another
-                period, and it decides the statement too: a charge posted on
-                the 25th goes on that closing statement, one posted on the
-                26th on the next.
+                A Dec 26 purchase counts once it settles, in the period
+                of its settlement date, not automatically December&#39;s.
+                While it is still pending it is not spent yet; it shows
+                in the forecast&#39;s pending part on its expected
+                settlement date. If it posts on a different day than
+                expected, edit the settlement date in Transactions. That
+                moves it to another period, and it decides the statement
+                too: a charge posted on the 25th goes on that closing
+                statement, one posted on the 26th on the next. See{" "}
+                <a href="#card-spending" className="underline hover:text-text-primary">
+                  When a card purchase counts as spent
+                </a>
+                .
               </li>
               <li>
                 Card payments are transfers between your accounts, so
@@ -635,7 +743,8 @@ export default async function DocsPage() {
               </li>
               <li>
                 Projected balances move on the day money actually moves.
-                The card balance drops on the purchase date; your bank
+                A pending charge sits on its expected settlement date and
+                drops the card balance when it settles; your bank
                 account drops on the payment date (Feb 1 for the Dec 26
                 purchase, because Dec 26 starts the statement that closes
                 Jan 25). The bank drop is booked only when the card has a
@@ -683,12 +792,20 @@ export default async function DocsPage() {
               appear as pending until their date arrives, so you can
               forecast a credit card statement that has not closed yet.
               Run it whenever you want this period&#39;s recurring rows to
-              appear; they are not created automatically. Stopping a
+              appear. Stopping a
               template removes its remaining pending future rows; settled
               past rows are kept because they are real money movements.
               Occurrences missed in earlier cycles are created on their
               original dates, and the confirmation message says how many
               are dated before the current cycle.
+            </p>
+            <p>
+              The scheduled job can do this for you. Turn on{" "}
+              <strong>Automatically generate recurring transactions</strong>{" "}
+              under Settings, Organization, Automatic tasks, and each
+              period&#39;s rows are created ahead, as pending, on their
+              due day. A card template&#39;s charges then show as pending
+              on the card before you buy anything.
             </p>
           </section>
 
@@ -697,8 +814,8 @@ export default async function DocsPage() {
             <p>
               Accounts represent your real-world money containers: bank
               accounts, credit cards, cash, savings. Each account has a
-              type, a currency, and a balance derived from its
-              transactions plus pending items. Credit-card accounts also
+              type, a currency, and a balance built from its settled
+              transactions, with pending items shown beside it. Credit-card accounts also
               carry a close day and a payment day, which set when each
               statement closes and when it is paid, not the billing
               period a charge counts in. From here you can add new accounts,
