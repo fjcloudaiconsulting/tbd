@@ -1148,7 +1148,7 @@ async def test_the_end_of_a_plan_keeps_the_bill_a_switched_off_goal_is_linked_to
     that is off, so the bill was never the plan's to stop."""
     bill = await _bill(factory, w)
     with _client(factory, "alice") as alice:
-        pid = _draft(alice, w, goals=[FLIGHTS, _linked(bill, enabled=False)])
+        pid = _draft(alice, w, goals=[_linked(bill, enabled=False), FLIGHTS])
         assert alice.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
         own = (await _goal(factory, pid, "Flights")).funding_recurring_id
         async with factory() as db:
