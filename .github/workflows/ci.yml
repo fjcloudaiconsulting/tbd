@@ -241,7 +241,9 @@ jobs:
           docker cp "$cid:/app/scripts/smoke-test.sh" "$RUNNER_TEMP/smoke-from-image.sh"
           docker rm "$cid"
           f="$RUNNER_TEMP/smoke-from-image.sh"
-          test -f "$f" && test ! -L "$f" && test -s "$f" && test -r "$f"
+          # One list ending in ||: under bash -e a failure before the last && would not stop the step.
+          [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ -r "$f" ] \
+            || { echo "the prod image's /app/scripts/smoke-test.sh is not a regular, non-empty, readable file" >&2; exit 1; }
           cmp "$f" backend/scripts/smoke-test.sh
           bash -n "$f"
 
