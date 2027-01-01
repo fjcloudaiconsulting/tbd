@@ -662,6 +662,41 @@ async def test_cc_synth_real_payment_nets_once(db_session: AsyncSession):
     assert cc_row["cc_payments"] == [{"amount": "700.00", "date": "2026-05-01"}]
 
 
+async def test_pending_card_charges_lower_the_card_month_end(
+    db_session: AsyncSession,
+):
+    """Pending card charges are owed before they are spent: 302.46 booked
+    ahead on the card (like recurring rows generated for the period) shows as
+    pending outflow on the card's row and drops its expected month-end, while
+    the balance itself does not include them yet. Their statement closes this
+    period (the 25th) but is paid the 1st of NEXT month, so this period's
+    forecast bills nothing on either side."""
+    seed = await _seed_cc(db_session)
+    cc, source = seed["cc"], seed["source"]
+    db_session.add_all([
+        _charge(seed, cc, amount="12.99", on=datetime.date(2026, 5, 18), settled=False),
+        _charge(seed, cc, amount="289.47", on=datetime.date(2026, 5, 25), settled=False),
+    ])
+    await db_session.commit()
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    by_id = {a["account_id"]: a for a in result["accounts"]}
+    cc_row, src_row = by_id[cc.id], by_id[source.id]
+
+    # Pending, not balance: the card owes them but has not "spent" them.
+    assert cc_row["balance"] == "0.00"
+    assert cc_row["pending_out"] == "302.46"
+    assert cc_row["pending_delta"] == "-302.46"
+    # Close 25th -> paid on the 1st of next month: this period's card
+    # month-end carries the debt and neither side is billed yet.
+    assert cc_row["cc_payments"] == []
+    assert cc_row["expected_month_end_balance"] == "-302.46"
+    assert src_row["payments_out"] == []
+
+    _all_rows_add_up(result)
+
+
 async def test_cc_synth_two_due_dates_s_prev(db_session: AsyncSession):
     """(i) a two-month horizon bills carried debt once."""
     seed = await _seed_cc(db_session)
