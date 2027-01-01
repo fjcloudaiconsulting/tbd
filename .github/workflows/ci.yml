@@ -234,6 +234,19 @@ jobs:
       - name: Build the prod target
         run: docker build --target prod -t "tbd-backend:${GITHUB_SHA}" backend
 
+      # The post-deploy smoke copies this file out of the prod image and runs it with bash.
+      - name: The prod image carries the smoke script
+        run: |
+          cid="$(docker create "tbd-backend:${GITHUB_SHA}")"
+          docker cp "$cid:/app/scripts/smoke-test.sh" "$RUNNER_TEMP/smoke-from-image.sh"
+          docker rm "$cid"
+          f="$RUNNER_TEMP/smoke-from-image.sh"
+          # One list ending in ||: under bash -e a failure before the last && would not stop the step.
+          [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ -r "$f" ] \
+            || { echo "the prod image's /app/scripts/smoke-test.sh is not a regular, non-empty, readable file" >&2; exit 1; }
+          cmp "$f" backend/scripts/smoke-test.sh
+          bash -n "$f"
+
       - name: Build the migrations target
         run: docker build --target migrations -t "tbd-migrations:${GITHUB_SHA}" backend
 
