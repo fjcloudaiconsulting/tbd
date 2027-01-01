@@ -5,6 +5,7 @@ no vote back; only a new confirm counts again. Service-level counting rules
 are in ``tests/services/test_category_rules_service.py``.
 """
 from __future__ import annotations
+import uuid
 
 import datetime
 from decimal import Decimal
@@ -117,7 +118,7 @@ async def _state(factory) -> tuple[dict[str, int], set[tuple[str, int]]]:
 
 async def _confirm_lidl(factory, seeds: dict) -> None:
     async with factory() as db:
-        await import_service.execute_import(db, org_id=seeds["org_id"], body=ImportConfirmRequest(
+        await import_service.execute_import(db, org_id=seeds["org_id"], body=ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
             account_id=seeds["account_id"],
             default_category_id=seeds["groceries_id"],
             file_name="test.csv",

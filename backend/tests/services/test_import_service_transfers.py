@@ -13,6 +13,7 @@ Covers spec §3.1 / §3.2 / §3.3:
               action="drop_as_duplicate" revalidates server-side and skips.
 """
 import datetime
+import uuid
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -477,7 +478,7 @@ async def test_confirm_pair_with_existing_creates_and_links_atomically(
         type=TransactionType.INCOME, when=when, description="incoming-xfer",
     )
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -536,7 +537,7 @@ async def test_confirm_pair_with_existing_atomicity_rollback(
         type=TransactionType.INCOME, when=when, description="incoming-xfer",
     )
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -606,7 +607,7 @@ async def test_confirm_drop_as_duplicate_revalidates_server_side(
     income.linked_transaction_id = None
     await db_session.commit()
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -656,7 +657,7 @@ async def test_confirm_response_counters_match_actions(
         when=when,
     )
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -731,7 +732,7 @@ async def test_confirm_pair_with_existing_rejects_pending_partner(
     partner.status = TransactionStatus.PENDING
     await db_session.commit()
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -782,7 +783,7 @@ async def test_confirm_create_transfer_pair_creates_both_legs_and_links(
     seed = await _seed_two_accounts(db_session)
     when = datetime.date(2026, 5, 1)
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -844,7 +845,7 @@ async def test_confirm_create_transfer_pair_atomicity_rollback(
     seed = await _seed_two_accounts(db_session)
     when = datetime.date(2026, 5, 1)
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -893,7 +894,7 @@ async def test_confirm_create_transfer_pair_validates_currency_mismatch(
     await db_session.commit()
 
     when = datetime.date(2026, 5, 1)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -927,7 +928,7 @@ async def test_confirm_create_transfer_pair_validates_same_account(
     """partner_account_id == import account → row error, no rows created."""
     seed = await _seed_two_accounts(db_session)
     when = datetime.date(2026, 5, 1)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -962,7 +963,7 @@ async def test_confirm_create_transfer_pair_increments_paired_count(
     """
     seed = await _seed_two_accounts(db_session)
     when = datetime.date(2026, 5, 1)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["src_id"],
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
@@ -1045,7 +1046,7 @@ async def test_create_transfer_pair_locks_accounts_in_sorted_order(
     )
 
     when = datetime.date(2026, 5, 1)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=src_id,
         default_category_id=seed["transfer_cat_id"],
         file_name="test.csv",
