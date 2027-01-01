@@ -1,6 +1,6 @@
 """Unit tests for ``app.captcha.verify_captcha``.
 
-Covers the contract enforced by the register endpoint:
+Covers the contract ``POST /api/v1/auth/signup/start`` relies on:
   * disabled flag short-circuits to ok=True
   * missing token → fail-closed
   * provider success=true + hostname/action match → ok=True
@@ -306,7 +306,7 @@ class _RawJsonResponse(_FakeResponse):
 )
 async def test_non_object_json_fails_closed(monkeypatch, log_lines, payload):
     """FENCE (TBD-783). Wrong implementation: calling ``data.get`` on any
-    valid JSON body, so a non-object reply raises and register answers 500."""
+    valid JSON body, so a non-object reply raises and sign-up answers 500."""
     _patch_httpx(monkeypatch, response=_RawJsonResponse(200, payload))
 
     result = await verify_captcha("token", None)

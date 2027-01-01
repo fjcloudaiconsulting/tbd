@@ -1,8 +1,9 @@
 """Fences for ``plan_projection_service`` (TBD-562): goal overlays composed over
 the shared baseline, per-currency reconciliation, and goal toggles.
 
-Plans and goals are transient rows: the service reads their fields, never their
-tables, so only the books (accounts, series, rows) are persisted.
+Plans and goals are transient rows: the service reads their fields, so only the
+books (accounts, series, rows) are persisted. The exception is a goal that is
+off and linked to a series: the service reads whether Start made that series.
 """
 import datetime
 from decimal import Decimal
@@ -19,8 +20,9 @@ from app.models.base import Base
 from app.models.billing import BillingPeriod
 from app.models.category import CategoryType
 from app.models.recurring import RecurringTransaction
-from app.models.scenario import PlanGoal, Scenario
+from app.models.scenario import PlanGoal, Scenario, ScenarioStatus
 from app.models.transaction import TransactionStatus, TransactionType
+from app.models.user import User
 from app.schemas.recurring import RecurringCreate
 from app.services import plan_projection_service as pps
 from app.services import recurring_service
@@ -156,6 +158,13 @@ async def test_toggle_off_excludes_the_funding_series_and_its_pending_rows(db_se
     await recurring_service.generate_due_transactions(
         db_session, books["org_id"], today=datetime.date(2026, 5, 20))
     plan = _plan(books["org_id"])
+    # Stored as on in a started plan, so the series is Start's.
+    plan.status = ScenarioStatus.ACTIVE
+    for row in (User(id=1, org_id=books["org_id"], username="a", email="a@x.test", password_hash="x"), plan,
+                _goal(books["org_id"], monthly=D("100.00"), account_id=books["savings"], funding=rid)):
+        db_session.add(row)
+        await db_session.flush()
+    await db_session.commit()
     on = await _project(db_session, books, [plan], [_goal(
         books["org_id"], monthly=D("100.00"), account_id=books["savings"], funding=rid)])
     off = await _project(db_session, books, [plan], [_goal(
@@ -664,12 +673,14 @@ def _spent_by_day(result):
             in zip(result.actual, result.with_plans)}
 
 
-async def test_pending_card_purchase_uses_the_budget_once_before_and_after_settlement(db_session):
+async def test_a_card_purchase_reduces_the_budget_only_once_settled(db_session):
+    """A pending card purchase is not spent yet: the budget stays whole until
+    the row settles, and the June 5 payment bills it either way. Settling
+    spends it on the settlement date, once."""
     books = await _books(db_session)
     await _paid_card(db_session, books, close=25)
     plan = _plan(books["org_id"], budget=D("500"), category_id=books["trip"])
     plan.started_at = datetime.datetime(2026, 5, 1)
-    # This purchase is also the only evidence of which card pays for Trip.
     row = _hist(books, books["card"], books["trip"], "100", datetime.date(2026, 5, 5))
     row.status, row.settled_date = TransactionStatus.PENDING, None
     db_session.add(row)
@@ -682,14 +693,14 @@ async def test_pending_card_purchase_uses_the_budget_once_before_and_after_settl
     await db_session.commit()
     settled = await _project(db_session, books, [plan], [])
 
-    # June 5 pays May's 100 card bill and the remaining 400, exactly once.
+    # June 5 pays May's 100 card bill in both worlds.
     payment = datetime.date(2026, 6, 5)
     assert dict(pending.actual)[payment] == D("900")
-    assert dict(settled.with_plans)[payment] == D("500")
-    assert _month(pending, MAY).allocated == D("400")
-    assert dict(pending.with_plans)[payment] == D("500")
-    assert pending.with_plans == settled.with_plans
-    assert pending.months == settled.months
+    assert dict(settled.actual)[payment] == D("900")
+    # Only the settled world spent the 100.
+    assert _month(pending, MAY).allocated == D("500")
+    assert _month(settled, MAY).allocated == D("400")
+    assert dict(settled.with_plans)[payment] - dict(pending.with_plans)[payment] == D("100")
 
 
 async def test_pending_cash_and_claimed_card_rows_do_not_reduce_the_budget_twice(db_session):

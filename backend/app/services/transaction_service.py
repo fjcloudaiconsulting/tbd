@@ -4138,8 +4138,8 @@ def _apply_transaction_filters(
         # excludes every non-null ``linked_transaction_id``, a strict superset.
         q = q.where(reportable_transaction_filter())
     if spent:
-        # The status half of every "spent" aggregate (TBD-860), for a drilldown
-        # into one of them: ``status=settled`` would miss its pending card rows.
+        # The status half of every "spent" aggregate, for a drilldown into one
+        # of them: spent is settled.
         q = q.where(spent_status_filter(org_id))
     if tx_type is not None:
         q = q.where(Transaction.type == TransactionType(tx_type))

@@ -276,12 +276,13 @@ class Settings(BaseSettings):
     # carry it, and an empty value refuses setup outright.
     setup_token: str = ""
 
-    # CAPTCHA (registration bot gate)
+    # CAPTCHA (sign-up bot gate)
     # When ``captcha_required`` is True the ``/api/v1/auth/signup/start`` handler
-    # calls ``app.captcha.verify_captcha`` BEFORE any DB work or email send,
-    # and refuses registration on any non-OK result (rejection, timeout,
+    # calls ``app.captcha.verify_captcha`` before it runs any query or queues an
+    # email (the rate limiter has already counted the request in MySQL by then),
+    # and refuses the sign-up on any non-OK result (rejection, timeout,
     # mismatch). When False the verify call short-circuits to ok=disabled and
-    # registration proceeds without a captcha token.
+    # the sign-up proceeds without a captcha token.
     #
     # Flipping ``captcha_required`` is the rollback path during a provider
     # outage — frontend reads the same flag from ``/api/v1/auth/status`` so a

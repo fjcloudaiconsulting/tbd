@@ -455,10 +455,10 @@ register(route_tool(
 # ── the lifecycle (TBD-602 routes, TBD-604) ───────────────────────────────
 #
 # Finish and an active plan's Delete wind the plan down
-# (``plan_lifecycle_service._wind_down``): each live funding series stopped
-# as ``recurring_stop`` stops one (its pending occurrences from today on
-# deleted, the rest leaving the series), and the plan's Budgets after the
-# open period deleted. Start's preview names every row its steps create,
+# (``plan_lifecycle_service._wind_down``): each live funding series of a goal
+# that is on stopped as ``recurring_stop`` stops one (its pending occurrences
+# from today on deleted, the rest leaving the series), and the plan's Budgets
+# after the open period deleted. Start's preview names every row its steps create,
 # from the service's read-only halves (``master_plan``, ``tag_plan``,
 # ``goal_steps``, ``budget_plan``; TBD-604).
 
@@ -466,8 +466,9 @@ register(route_tool(
 async def _wind_down(ctx: ToolContext, plan: Scenario) -> list[Change]:
     out: list[Change] = []
     seen: set[int] = set()
-    goals = await plan_draft_service.list_goals(ctx.db, plan=plan)
-    # Before ``_removal`` locks rows, as the service's own ``_wind_down``.
+    # As the service's own ``_wind_down``: an off goal's link is the household's
+    # own, and the templates are locked before ``_removal`` locks rows.
+    goals = [g for g in await plan_draft_service.list_goals(ctx.db, plan=plan) if g.enabled]
     templates = {t.id: t for t in await lock_templates(
         ctx.db, plan.org_id, (g.funding_recurring_id for g in goals))}
     for goal in goals:

@@ -722,7 +722,7 @@ function LegacyDashboard() {
   // that no other tile counted, (b) used a client calendar window, and (c)
   // dropped the oldest rows of any period past 200.
   //
-  // `executed` is settled expense plus pending card purchases (TBD-860).
+  // `executed` is settled expense.
   //
   // ⚠ THE SOURCE IS THE UNGATED ENDPOINT, NOT `forecastProjection.categories`.
   // Both payloads carry the same per-category numbers, so reading the

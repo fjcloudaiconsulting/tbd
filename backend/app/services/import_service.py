@@ -6,7 +6,6 @@ can replace the synchronous confirm path later without a rewrite.
 
 import datetime
 import hashlib
-import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -648,7 +647,7 @@ async def execute_import(
         response = await _run_unkeyed(db, ctx)
         attached = False
     else:
-        key = body.idempotency_key or uuid.uuid4().hex
+        key = body.idempotency_key
         request_hash = _confirm_request_hash(body)
         while True:
             batch_id, attached = await _claim_confirm(

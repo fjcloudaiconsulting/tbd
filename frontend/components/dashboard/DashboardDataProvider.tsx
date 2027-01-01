@@ -134,8 +134,7 @@ export interface SortedSpendingRow {
  * (`backend/app/services/spending_service.py`). Amounts are decimal strings on
  * the wire.
  *
- * `executed` is reportable EXPENSE, settled or a pending card purchase
- * (TBD-860) — grouped in SQL, uncapped, and
+ * `executed` is settled reportable EXPENSE, grouped in SQL, uncapped, and
  * filtered with `reportable_transaction_filter()`, the same clause every other
  * server aggregate on this screen applies. There is deliberately no `pending`
  * / `recurring` / `forecast` here: those are synthesized from templates that
@@ -1162,7 +1161,7 @@ export function DashboardDataProvider({
   // that no other tile counted, (b) used a client calendar window, and (c)
   // dropped the oldest rows of any period past 200.
   //
-  // `executed` is settled expense plus pending card purchases (TBD-860).
+  // `executed` is settled expense.
   //
   // ⚠ THE SOURCE IS THE UNGATED ENDPOINT, NOT `forecastProjection.categories`.
   // Both payloads carry a per-category rollup of the same numbers, so reading

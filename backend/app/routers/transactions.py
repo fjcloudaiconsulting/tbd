@@ -129,10 +129,10 @@ async def list_transactions(
     spent: bool = Query(
         default=False,
         description=(
-            "Restrict to rows that count as spent: settled rows, and pending "
-            "expenses on a credit card account. It is about status only, so a "
-            "drilldown into a spent figure also sends type=expense and "
-            "reportable=true, and does not send status. Default false."
+            "Restrict to rows that count as spent: settled rows. It is about "
+            "status only, so a drilldown into a spent figure also sends "
+            "type=expense and reportable=true, and does not send status. "
+            "Default false."
         ),
     ),
     sort_by: str | None = Query(default=None),
@@ -557,8 +557,7 @@ async def spending_by_category(
     db: AsyncSession = Depends(get_db),
     period_start: datetime.date | None = Query(default=None),
 ):
-    """Per-category reportable expense for a billing period: settled rows, and
-    pending card purchases by their own date (TBD-860).
+    """Per-category reportable expense for a billing period: settled rows.
 
     ⚠⚠ **DELIBERATELY UNGATED, and deliberately NOT on the forecast router.**
 

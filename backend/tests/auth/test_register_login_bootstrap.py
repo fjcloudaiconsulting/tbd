@@ -107,10 +107,11 @@ def stub_send_verification_email(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def stub_captcha(monkeypatch):
-    """Always-OK captcha verify, so a non-bootstrap register is reachable.
+    """The production setting with an always-OK verify, so no test here can
+    reach the real provider.
 
-    The bootstrap path skips the gate on its own; the tests that register a
-    SECOND user go through it and would otherwise need a real provider.
+    ``/register`` itself never calls the captcha: since TBD-654 the gate is on
+    ``/signup/start``.
     """
     calls: list[Any] = []
 
