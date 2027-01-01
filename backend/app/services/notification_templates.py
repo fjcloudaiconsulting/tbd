@@ -504,6 +504,13 @@ def scheduler_recurring_generated(
     *, generated: int, settled: int, backfilled: int = 0
 ) -> tuple[str, str, Optional[str]]:
     """Copy for scheduler.recurring_generation.success (org_activity)."""
+    if generated == 0:
+        return (
+            "Recurring transactions settled",
+            f"We settled {settled} scheduled transaction(s) that reached their due date. "
+            "Review them on your transactions page.",
+            "/transactions",
+        )
     title = "Recurring transactions generated"
     body = (
         f"We added {generated} scheduled transaction(s) to your ledger "
