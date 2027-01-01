@@ -695,12 +695,19 @@ async def test_generation_waits_for_a_bind_that_creates_the_occurrence(factory, 
 
 async def test_generation_does_not_wait_for_a_row_being_promoted(factory, monkeypatch):
     """A promote holds its row and then inserts a template, which waits for generation's gap lock
-    on the org's templates. So the sweep must lock only the rows it settles."""
+    on the org's templates. So the sweep must lock only the rows it settles. The series has a
+    settled history, so MySQL finds its pending rows by status, past the promoted one."""
     seed = await _series(factory, auto_settle=True)
     async with factory() as db:
-        tx = Transaction(org_id=seed["org_id"], account_id=seed["account_id"],
-                         category_id=seed["category_id"], description="Gym", amount=Decimal("20.00"),
-                         type=TransactionType.EXPENSE, status=TransactionStatus.PENDING, date=JUN_29)
+        common = dict(org_id=seed["org_id"], account_id=seed["account_id"],
+                      category_id=seed["category_id"], type=TransactionType.EXPENSE)
+        history = [datetime.date(2024, 1, 1) + datetime.timedelta(days=n) for n in range(60)]
+        db.add_all([
+            Transaction(**common, description="Energy", amount=Decimal("107.00"), date=day, settled_date=day,
+                        status=TransactionStatus.SETTLED, recurring_id=seed["recurring_id"])
+            for day in history])
+        tx = Transaction(**common, description="Gym", amount=Decimal("20.00"),
+                         status=TransactionStatus.PENDING, date=JUN_29)
         db.add(tx)
         await db.commit()
         tx_id = tx.id
