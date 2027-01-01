@@ -5,13 +5,12 @@ feature flags when a valid bearer token is presented, and fall back to
 global/env resolution when the caller is unauthenticated.
 
 Coverage:
-- Unauthenticated: features.reports / features.plans / features.custom_dashboard
-  reflect global/env.
+- Unauthenticated: features.reports / features.plans reflect global/env.
 - Authenticated: per-org OrgSetting override is applied.
 - Backward-compat: existing keys (needs_setup, captcha_required,
   billing_ui_enabled, feature_reports_v2) must still be present.
-- custom_dashboard defaults ON (env-floor now ships True); a per-org OFF
-  override rolls it back.
+- custom_dashboard is a hardcoded True for one release (TBD-341): the flag is
+  gone but old bundles still read the key; a stale override row is inert.
 """
 from __future__ import annotations
 
@@ -110,11 +109,10 @@ async def test_unauthenticated_features_reflect_env_floor(
     """Without a token the endpoint resolves features from env only (no DB rows).
 
     feature_reports_v2=True, feature_plans=False → reports True, plans False.
-    custom_dashboard env-floor pinned False here → off.
+    custom_dashboard is hardcoded True now (TBD-341), whatever env says.
     """
     monkeypatch.setattr(app_settings, "feature_reports_v2", True)
     monkeypatch.setattr(app_settings, "feature_plans", False)
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", False)
     monkeypatch.setattr(app_settings, "captcha_required", False)
     monkeypatch.setattr(app_settings, "billing_ui_enabled", False)
 
@@ -127,7 +125,7 @@ async def test_unauthenticated_features_reflect_env_floor(
     assert "features" in body
     assert body["features"]["reports"] is True
     assert body["features"]["plans"] is False
-    assert body["features"]["custom_dashboard"] is False
+    assert body["features"]["custom_dashboard"] is True
 
 
 @pytest.mark.asyncio
@@ -343,23 +341,20 @@ async def test_bad_token_treated_as_unauthenticated(session_factory, monkeypatch
 
 
 # ---------------------------------------------------------------------------
-# custom_dashboard — default ON + org-override
+# custom_dashboard — hardcoded True for one release (TBD-341)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_custom_dashboard_defaults_on_in_status(
+async def test_custom_dashboard_true_in_status(
     session_factory, monkeypatch
 ) -> None:
-    """features.custom_dashboard is True by default now that the env-floor ships
-    True (global flip) and no DB overrides exist. feature_custom_dashboard is
-    left un-patched so this asserts the real shipped default."""
+    """features.custom_dashboard is always True now: the flag is deleted but
+    browsers still running the old bundle read the key (TBD-341)."""
     monkeypatch.setattr(app_settings, "feature_reports_v2", False)
     monkeypatch.setattr(app_settings, "feature_plans", False)
     monkeypatch.setattr(app_settings, "captcha_required", False)
     monkeypatch.setattr(app_settings, "billing_ui_enabled", False)
-
-    assert app_settings.feature_custom_dashboard is True
 
     app = _make_unauthed_app(session_factory)
     with TestClient(app) as client:
@@ -371,13 +366,13 @@ async def test_custom_dashboard_defaults_on_in_status(
 
 
 @pytest.mark.asyncio
-async def test_custom_dashboard_flips_with_org_override_in_status(
+async def test_custom_dashboard_true_with_stale_org_override_in_status(
     session_factory, monkeypatch
 ) -> None:
-    """Per-org OrgSetting 'on' turns custom_dashboard on for that org."""
+    """A leftover ``feature.custom_dashboard`` OrgSetting row ('off', the old
+    rollback) is inert: the key stays True for every org (TBD-341)."""
     monkeypatch.setattr(app_settings, "feature_reports_v2", False)
     monkeypatch.setattr(app_settings, "feature_plans", False)
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", False)
     monkeypatch.setattr(app_settings, "captcha_required", False)
     monkeypatch.setattr(app_settings, "billing_ui_enabled", False)
 
@@ -398,8 +393,10 @@ async def test_custom_dashboard_flips_with_org_override_in_status(
         db.add(
             OrgSetting(
                 org_id=org.id,
-                key=feature_setting_key(Feature.CUSTOM_DASHBOARD),
-                value="on",
+                # Literal, not feature_setting_key(...): the Feature member is
+                # deleted; this simulates a row left over from when it existed.
+                key="feature.custom_dashboard",
+                value="off",
             )
         )
         await db.commit()

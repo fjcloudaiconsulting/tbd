@@ -3,9 +3,10 @@
 The public hosts send ``/api`` and exactly ``/health`` to the backend; ``/ready``
 and ``/health/dependencies`` query the database and are read inside the cluster
 (kubelet probes ``/ready`` on the pod port). cloud-infra's post-deploy smoke
-fetches ``scripts/smoke-test.sh`` at the deployed tag and runs it against the
-public URL, so a script that still required those two routes would fail every
-deploy once they stop being routed (they answer the frontend's 404). They stay
+copies ``/app/scripts/smoke-test.sh`` out of the deployed backend image and runs
+it against the public URL, so a script that still required those two routes
+would fail every deploy once they stop being routed (they answer the
+frontend's 404). They stay
 checkable behind ``SMOKE_INTERNAL_PROBES=1``, for a base URL that reaches the
 backend directly.
 
@@ -22,21 +23,13 @@ from pathlib import Path
 import pytest
 
 
-def _find_repo_root(start: Path) -> Path | None:
-    for candidate in [start, *start.parents]:
-        if (candidate / ".github" / "workflows" / "ci.yml").exists():
-            return candidate
-    return None
-
-
 def _script() -> Path:
-    """Repo-root `scripts/` on a checkout, /app/repo-scripts in the dev
-    container (docker-compose.yml). Raises rather than skips."""
-    root = _find_repo_root(Path(__file__).resolve())
-    for c in ([root / "scripts" / "smoke-test.sh"] if root else []) + [Path("/app/repo-scripts/smoke-test.sh")]:
-        if c.is_file():
-            return c
-    raise FileNotFoundError("scripts/smoke-test.sh not found (needs ./scripts:/app/repo-scripts:ro)")
+    """backend/scripts on a checkout, /app/scripts in the dev container
+    (backend/ is the app dir there). Raises rather than skips."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "smoke-test.sh"
+    if not script.is_file():
+        raise FileNotFoundError(script)
+    return script
 
 
 BASE = "https://smoke.invalid"

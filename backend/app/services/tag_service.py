@@ -436,6 +436,11 @@ async def set_transaction_tags(
     transaction = tx_row.scalar_one_or_none()
     if transaction is None:
         raise NotFoundError("transaction")
+    # TBD-490: a manual balance adjustment is immutable, tags included. One
+    # guard here covers every caller (the REST PUT, the agent tool and the
+    # bulk update), before any tag name is resolved or created.
+    if transaction.is_manual_adjustment:
+        raise ValidationError("Manual balance adjustments cannot be edited")
 
     # Normalize + dedupe before the cap check (a user typing "Insurance"
     # twice should count as one tag, not two).

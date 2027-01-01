@@ -12,7 +12,6 @@ import {
 type FeatureName =
   | "reports"
   | "plans"
-  | "custom_dashboard"
   | "forecast"
   | "budgets";
 type TriState = "on" | "off" | "inherit";
@@ -26,7 +25,6 @@ interface FeatureFlag {
 const FEATURE_LABELS: Record<FeatureName, string> = {
   reports: "Reports",
   plans: "Plans",
-  custom_dashboard: "Customizable dashboard",
   forecast: "Forecast",
   budgets: "Budgets",
 };

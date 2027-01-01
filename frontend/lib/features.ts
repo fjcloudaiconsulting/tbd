@@ -10,7 +10,6 @@
 export type FeatureFlags = {
   reports: boolean;
   plans: boolean;
-  customDashboard: boolean;
   forecast: boolean;
   budgets: boolean;
 };
@@ -22,7 +21,7 @@ export type FeatureFlags = {
  * the polarity is deliberately NOT uniform, which makes drift between copies a
  * guaranteed bug rather than a possible one.
  *
- * reports / plans / customDashboard are OPT-IN rollout flags: showing them
+ * reports / plans are OPT-IN rollout flags: showing them
  * before the server confirms would flash a surface the org may not have.
  *
  * forecast / budgets are TABLE STAKES — on for every org, and off only by a
@@ -39,7 +38,6 @@ export type FeatureFlags = {
 export const DEFAULT_FEATURES: FeatureFlags = {
   reports: false,
   plans: false,
-  customDashboard: false,
   forecast: true,
   budgets: true,
 };
@@ -51,7 +49,6 @@ export const DEFAULT_FEATURES: FeatureFlags = {
 export type AuthStatusFeatures = {
   reports?: boolean;
   plans?: boolean;
-  custom_dashboard?: boolean;
   forecast?: boolean;
   budgets?: boolean;
 };
@@ -78,7 +75,6 @@ export function parseFeatures(
   return {
     reports: Boolean(raw?.reports),
     plans: Boolean(raw?.plans),
-    customDashboard: Boolean(raw?.custom_dashboard),
     forecast: raw?.forecast !== false,
     budgets: raw?.budgets !== false,
   };

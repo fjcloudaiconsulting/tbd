@@ -32,6 +32,7 @@ import { apiFetch } from "@/lib/api";
 import { setBalancesHidden } from "@/lib/format";
 import { DEFAULT_FEATURES } from "@/lib/features";
 import * as reportsApi from "@/lib/reports/api";
+import * as dashboardApi from "@/lib/dashboard/api";
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import { downloadCsv } from "@/lib/reports/csv";
 import type { Notification } from "@/lib/types";
@@ -80,6 +81,12 @@ vi.mock("@/components/reports/Canvas", () => ({
       ))}
     </div>
   ),
+}));
+
+vi.mock("@/lib/dashboard/api", () => ({
+  getDashboard: vi.fn(),
+  getDefaultDashboard: vi.fn(),
+  saveDashboard: vi.fn(),
 }));
 
 vi.mock("@/lib/reports/api", () => ({
@@ -270,6 +277,15 @@ const PLAN = {
   ],
 };
 
+const DASH_LAYOUT = {
+  version: 1 as const,
+  widgets: [
+    { id: "d_ontrack", type: "dash_on_track", title: "On Track", grid: { x: 0, y: 0, w: 12, h: 3 }, config: {} },
+    { id: "d_accts", type: "dash_accounts", title: "Accounts", grid: { x: 0, y: 3, w: 4, h: 5 }, config: {} },
+    { id: "d_recent", type: "dash_recent_transactions", title: "Recent Transactions", grid: { x: 4, y: 3, w: 8, h: 5 }, config: {} },
+  ],
+};
+
 function routeApi() {
   vi.mocked(apiFetch).mockImplementation((async (url: string) => {
     if (url.startsWith("/api/v1/reports/sources")) return ALL_ENTRIES;
@@ -310,6 +326,12 @@ beforeEach(() => {
     refreshMe: vi.fn(),
   } as never);
   routeApi();
+  // TBD-341: DashboardPage is now the canvas shell; give it a layout whose
+  // tiles render the same sentinel-bearing surfaces the legacy page did.
+  vi.mocked(dashboardApi.getDashboard).mockResolvedValue({
+    layout_json: DASH_LAYOUT,
+    canvas_filters_json: {},
+  } as never);
 });
 
 describe("F3 scanner self-test", () => {

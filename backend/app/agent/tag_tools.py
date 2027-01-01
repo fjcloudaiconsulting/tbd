@@ -34,7 +34,7 @@ from app.schemas.tag import (
     TransactionTagSetReplace,
 )
 from app.services import tag_service
-from app.services.exceptions import NotFoundError
+from app.services.exceptions import NotFoundError, ValidationError
 
 _COLUMNS = Tag.__table__.c
 
@@ -161,10 +161,15 @@ async def _delete(ctx: ToolContext, args: TagIdArgs):
 
 async def _replace_preview(ctx: ToolContext, args: TransactionTagsArgs) -> Preview:
     tx_id = args.transaction_id
-    if await ctx.db.scalar(select(Transaction.id).where(
+    tx = await ctx.db.scalar(select(Transaction).where(
         Transaction.id == tx_id, Transaction.org_id == ctx.org_id,
-    ).with_for_update()) is None:
+    ).with_for_update())
+    if tx is None:
         raise NotFoundError("Transaction")
+    # TBD-490: the route refuses a manual adjustment in the service, so the
+    # preview must refuse it too instead of offering a change confirm cannot make.
+    if tx.is_manual_adjustment:
+        raise ValidationError("Manual balance adjustments cannot be edited")
     names = tag_service.replacement_tag_names(args.tag_names)
     existing = await _tags_by_name(ctx, names)
     await _ensure_local(ctx, adding=set(names) - existing.keys())

@@ -305,6 +305,9 @@ function Consumer() {
       <span data-testid="projection-failed">{String(ctx.projectionFailed)}</span>
       <span data-testid="projection-loading">{String(ctx.projectionLoading)}</span>
       <span data-testid="has-projection">{String(ctx.forecastProjection !== null)}</span>
+      <span data-testid="projection-expense">{ctx.forecastProjection?.executed_expense ?? ""}</span>
+      <span data-testid="forecast-actual-0">{ctx.forecastChartRows[0]?.actual ?? ""}</span>
+      <span data-testid="budget-spent-0">{ctx.budgetChartData[0]?.spent ?? ""}</span>
       <span data-testid="has-account-forecast">{String(ctx.accountMonthEndForecast !== null)}</span>
       <span data-testid="account-forecast-error">{String(ctx.accountMonthEndForecastError)}</span>
       <span data-testid="pending-acct-1">{ctx.pendingByAccount[1] ?? 0}</span>
@@ -1521,7 +1524,7 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
     );
   });
 
-  it("onToggleTransactionStatus on page>0 refreshes budgets alongside the donut, but not the page-0 forecast plan", async () => {
+  it("onToggleTransactionStatus on page>0 refreshes budgets AND the forecast plan alongside the donut", async () => {
     vi.mocked(apiFetch).mockImplementation(
       makeApiFetchHandler({
         transactions: { items: [TX_EXPENSE], total: 25 },
@@ -1545,15 +1548,13 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
     const countCalls = (pred: (u: string) => boolean) =>
       vi.mocked(apiFetch).mock.calls.filter((c) => pred(c[0] as string)).length;
 
-    // ⚠ REPOINTED TWICE. TBD-221 moved the page-0 cascade from
+    // ⚠ REPOINTED THREE TIMES. TBD-221 moved the page-0 cascade from
     // snapshot+budgets+forecast-plan to budgets+forecast-plan; PR 630's review
-    // (N6) then lifted BUDGETS out of the gate. The rollup behind the Spending
-    // donut has always refreshed on every page, so a page-gated budgets load
-    // let a status toggle from page 2 move the donut while Budget Progress kept
-    // the old figure — two tiles, one write, two different answers. (Legacy
-    // refreshes budgets through `loadRefs()`, which its toggle calls
-    // unconditionally, so the gate was a parity break too.) What is still
-    // page-0-gated, and still fenced below, is the forecast plan.
+    // (N6) then lifted BUDGETS out of the gate, and TBD-341 lifted the
+    // forecast plan out of it too. The rollup behind the Spending donut has
+    // always refreshed on every page, so page-gating either load let a status
+    // toggle from page 2 move the donut while its tile kept the old figure —
+    // two tiles, one write, two different answers.
     const budgetsBefore = countCalls((u) => u.startsWith("/api/v1/budgets"));
     const planBefore = countCalls((u) =>
       u.startsWith("/api/v1/forecast-plans/current"),
@@ -1589,11 +1590,270 @@ describe("DashboardDataProvider — Phase 2c: paginated recent transactions", ()
         budgetsBefore,
       ),
     );
-    // The forecast plan stays behind the page-0 gate, matching legacy, where it
-    // is loaded inside `loadTransactions(0)`.
+    // … and the forecast plan refreshes with them (TBD-341): a toggle from
+    // page 2 must not leave Forecast by Category stale.
     expect(
       countCalls((u) => u.startsWith("/api/v1/forecast-plans/current")),
-    ).toBe(planBefore);
+    ).toBeGreaterThan(planBefore);
+  });
+
+  it("onToggleTransactionStatus on page>0 re-fetches the forecast plan too (TBD-341)", async () => {
+    // The stale Forecast by Category bug: a status toggle from page 2
+    // refreshed the donut and Budget Progress but left the forecast plan
+    // behind the page-0 gate. A page-0 fixture pins nothing — both versions
+    // agree there — so this test toggles from page index 1.
+    vi.mocked(apiFetch).mockImplementation(
+      makeApiFetchHandler({
+        transactions: { items: [TX_EXPENSE], total: 25 },
+      }) as never,
+    );
+
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading").textContent).toBe("false"),
+    );
+
+    act(() => {
+      screen.getByTestId("set-page-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("page").textContent).toBe("1"),
+    );
+
+    const countCalls = (pred: (u: string) => boolean) =>
+      vi.mocked(apiFetch).mock.calls.filter((c) => pred(c[0] as string)).length;
+    const planBefore = countCalls((u) =>
+      u.startsWith("/api/v1/forecast-plans/current"),
+    );
+
+    act(() => {
+      screen.getByTestId("toggle-status").click();
+    });
+
+    await waitFor(() =>
+      expect(
+        countCalls((u) => u.startsWith("/api/v1/forecast-plans/current")),
+      ).toBeGreaterThan(planBefore),
+    );
+  });
+
+  // ── TBD-341 review: the toggle PUT can outlive a period switch ────────────
+  // May and April carry different plan/budget figures, so a stale loader
+  // captured before the nav committing after it shows as the WRONG NUMBER —
+  // the request-id guard accepts it because it holds the newest id.
+  const MAY_PLAN = {
+    ...FORECAST_PLAN_WITH_ITEMS,
+    items: [{ ...FORECAST_PLAN_WITH_ITEMS.items[0], actual_amount: "90" }],
+  };
+  const APR_PLAN = {
+    ...FORECAST_PLAN_WITH_ITEMS,
+    items: [{ ...FORECAST_PLAN_WITH_ITEMS.items[0], actual_amount: "40" }],
+  };
+  const MAY_BUDGET = { ...BUDGET_1, spent: 90 };
+  const APR_BUDGET = { ...BUDGET_1, spent: 40 };
+
+  function mountHeldPutPeriodSwitch() {
+    let resolvePut!: () => void;
+    const putHeld = new Promise<unknown>((r) => {
+      resolvePut = () => r({});
+    });
+    const fallback = makeApiFetchHandler({
+      transactions: { items: [TX_EXPENSE], total: 25 },
+    });
+    vi.mocked(apiFetch).mockImplementation((async (
+      url: string,
+      init?: { method?: string },
+    ) => {
+      if (init?.method === "PUT") return putHeld;
+      const apr = url.includes("period_start=2026-04-01");
+      if (url.startsWith("/api/v1/forecast-plans/current"))
+        return apr ? APR_PLAN : MAY_PLAN;
+      if (url.startsWith("/api/v1/budgets"))
+        return apr ? [APR_BUDGET] : [MAY_BUDGET];
+      return fallback(url);
+    }) as never);
+    return { resolvePut };
+  }
+
+  // May, page 2: click the toggle (PUT held), switch to April, wait for
+  // April's figures to land, then release the PUT.
+  async function toggleWithPutHeldAcrossPeriodNav() {
+    const { resolvePut } = mountHeldPutPeriodSwitch();
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading").textContent).toBe("false"),
+    );
+    // May's figures are on screen before anything else happens.
+    await waitFor(() =>
+      expect(screen.getByTestId("forecast-actual-0").textContent).toBe("90"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("budget-spent-0").textContent).toBe("90"),
+    );
+
+    act(() => {
+      screen.getByTestId("set-page-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("page").textContent).toBe("1"),
+    );
+
+    act(() => {
+      screen.getByTestId("toggle-status").click();
+    });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(apiFetch)
+          .mock.calls.some(
+            (c) =>
+              (c[1] as { method?: string } | undefined)?.method === "PUT",
+          ),
+      ).toBe(true),
+    );
+
+    act(() => {
+      screen.getByTestId("set-period-idx-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("month-from").textContent).toBe("2026-04-01"),
+    );
+    return { resolvePut };
+  }
+
+  const countCalls = (pred: (u: string) => boolean) =>
+    vi.mocked(apiFetch).mock.calls.filter((c) => pred(c[0] as string)).length;
+
+  it("a toggle PUT held across a period switch must not let the stale forecast plan win (TBD-341 review)", async () => {
+    const { resolvePut } = await toggleWithPutHeldAcrossPeriodNav();
+    // April's €40 has landed under April's heading.
+    await waitFor(() =>
+      expect(screen.getByTestId("forecast-actual-0").textContent).toBe("40"),
+    );
+
+    const planBefore = countCalls((u) =>
+      u.startsWith("/api/v1/forecast-plans/current"),
+    );
+    await act(async () => {
+      resolvePut();
+    });
+    // The post-PUT cascade ran its plan refetch…
+    await waitFor(() =>
+      expect(
+        countCalls((u) => u.startsWith("/api/v1/forecast-plans/current")),
+      ).toBeGreaterThan(planBefore),
+    );
+    await act(async () => {});
+    // …and whatever it fetched belongs to April, so the tile still shows €40.
+    expect(screen.getByTestId("forecast-actual-0").textContent).toBe("40");
+    expect(screen.getByTestId("month-from").textContent).toBe("2026-04-01");
+  });
+
+  it("a toggle PUT held across a period switch must not let the stale budgets win (TBD-341 review)", async () => {
+    const { resolvePut } = await toggleWithPutHeldAcrossPeriodNav();
+    await waitFor(() =>
+      expect(screen.getByTestId("budget-spent-0").textContent).toBe("40"),
+    );
+
+    const budgetsBefore = countCalls((u) => u.startsWith("/api/v1/budgets"));
+    await act(async () => {
+      resolvePut();
+    });
+    await waitFor(() =>
+      expect(
+        countCalls((u) => u.startsWith("/api/v1/budgets")),
+      ).toBeGreaterThan(budgetsBefore),
+    );
+    await act(async () => {});
+    expect(screen.getByTestId("budget-spent-0").textContent).toBe("40");
+    expect(screen.getByTestId("month-from").textContent).toBe("2026-04-01");
+  });
+
+  it("onToggleTransactionStatus on page>0 also refreshes the all-time pending list (ported L3.4)", async () => {
+    // The pending strip is period-independent; a toggle on page 2 must still
+    // refetch it. Ported from the deleted legacy page test.
+    vi.mocked(apiFetch).mockImplementation(
+      makeApiFetchHandler({
+        transactions: { items: [TX_EXPENSE], total: 25 },
+      }) as never,
+    );
+
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading").textContent).toBe("false"),
+    );
+    act(() => {
+      screen.getByTestId("set-page-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("page").textContent).toBe("1"),
+    );
+
+    const pendingBefore = vi.mocked(pagination.fetchAll).mock.calls.length;
+    expect(pendingBefore).toBeGreaterThan(0);
+
+    act(() => {
+      screen.getByTestId("toggle-status").click();
+    });
+
+    await waitFor(() =>
+      expect(vi.mocked(pagination.fetchAll).mock.calls.length).toBeGreaterThan(
+        pendingBefore,
+      ),
+    );
+  });
+
+  it("a stale projection response is discarded after the period has changed (ported race fence)", async () => {
+    // Ported from the deleted legacy projection-race test: May's projection
+    // response is held while the user navigates to April; releasing it must
+    // not overwrite April's figures.
+    let resolveMay!: (v: unknown) => void;
+    const mayProjection = new Promise<unknown>((r) => {
+      resolveMay = r;
+    });
+    const APRIL_PROJECTION = {
+      ...FORECAST_PROJECTION,
+      period_start: "2026-04-01",
+      period_end: "2026-04-30",
+      executed_expense: "1500",
+    };
+    const MAY_STALE = { ...FORECAST_PROJECTION, executed_expense: "200" };
+    const fallback = makeApiFetchHandler({
+      transactions: { items: [TX_EXPENSE], total: 1 },
+    });
+    vi.mocked(apiFetch).mockImplementation((async (url: string) => {
+      if (url === "/api/v1/forecast?period_start=2026-05-01")
+        return mayProjection;
+      if (url === "/api/v1/forecast?period_start=2026-04-01")
+        return APRIL_PROJECTION;
+      return fallback(url);
+    }) as never);
+
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading").textContent).toBe("false"),
+    );
+
+    // May's projection is still in flight; navigate to April.
+    act(() => {
+      screen.getByTestId("set-period-idx-1").click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("projection-expense").textContent).toBe("1500"),
+    );
+
+    // The stale May response lands now — the request-id guard must drop it.
+    await act(async () => {
+      resolveMay(MAY_STALE);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    expect(screen.getByTestId("projection-expense").textContent).toBe("1500");
+    expect(screen.getByTestId("month-from").textContent).toBe("2026-04-01");
   });
 
   it("period navigation does NOT reset the page (re-fetches the same offset for the new period)", async () => {

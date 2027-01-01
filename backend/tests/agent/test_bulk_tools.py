@@ -73,6 +73,7 @@ BULK_REFUSALS = {
     "transfer-leg": (_transfer_leg, "@tx", {"category_id": "@c2"}, bulk_tools.LINKED),
     "import-match": (_import_match, "@tx", {"tags": ["Food"]}, bulk_tools.LINKED),
     "adjustment": (_adjustment, "@tx", {"category_id": "@c2"}, "Manual balance adjustments cannot be edited"),
+    "adjustment-tags": (_adjustment, "@tx", {"tags": ["Food"]}, "Manual balance adjustments cannot be edited"),
     "bound-to-a-bank-row": (_bound, "@tx", {"date": BEFORE}, "bound to a bank row"),
     "series-category": (_series, "@rec_next", {"category_id": "@c2"}, bulk_tools.SERIES),
     "series-account": (_seq(_series, _savings), "@rec_next", {"account_id": "@savings"}, bulk_tools.SERIES),

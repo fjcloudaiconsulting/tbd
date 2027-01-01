@@ -152,7 +152,14 @@ def test_s6_smoke_test_checks_the_endpoint_and_no_longer_lies_about_ready():
     both checks sit in the ``SMOKE_INTERNAL_PROBES=1`` block and ``/health``
     stays outside it (behaviour: ``test_smoke_test_probes.py``).
     """
-    script = _artifact("scripts/smoke-test.sh").read_text()
+    # TBD-949: the script moved into the backend image; backend/scripts on a
+    # checkout is /app/scripts in the container, which is not reachable
+    # through _artifact's repo-root/repo-scripts mapping.
+    script = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "smoke-test.sh"
+    ).read_text()
     lines = [line.strip() for line in script.splitlines()]
 
     checks = [line for line in lines if line.startswith("check_status ")]
