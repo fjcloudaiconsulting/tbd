@@ -120,6 +120,8 @@ function forecastWith(
       account_type_slug: "loan",
       balance: "-10000",
       pending_delta: "0",
+      pending_in: "0",
+      pending_out: "0",
       expected_month_end_balance: "-10000",
       loan_payments: r.payment ? [r.payment] : [],
     })),

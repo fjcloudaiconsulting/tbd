@@ -24,7 +24,14 @@ export interface AccountMonthEndForecastRow {
   account_type_slug: string | null;
   balance: string;
   pending_delta: string;
+  // TBD-944: the two sides of pending_delta (pending_in - pending_out), both
+  // positive, so the row can print them instead of only the net.
+  pending_in: string;
+  pending_out: string;
   expected_month_end_balance: string;
+  // TBD-944: projected card/loan payments this account funds; amount is a
+  // positive outflow, account_id/name the card or loan being paid.
+  payments_out?: { amount: string; date: string; account_id: number; account_name: string }[];
   // Slice 3: synthesized credit-card payment(s) projected in this period.
   cc_payments?: { amount: string; date: string }[];
   // Loan V1 Slice 2: synthesized loan payment(s) projected in this period.
@@ -213,13 +220,6 @@ export default function AccountMonthEndForecast({
         </div>
         <div className="divide-y divide-border-subtle">
           {rows.map((row) => {
-            const pendingNum = Number(row.pending_delta);
-            const showPending = pendingNum !== 0;
-            const sign = pendingNum > 0 ? "+" : "-";
-            // ⚠ BARE magnitude. The JSX below composes `{sign}{symbol}{magnitude}`
-            // itself, so a formatted-with-currency value here renders
-            // "-€€250.00". Caught by the existing pending-subtext test.
-            const pendingMagnitude = formatAmount(Math.abs(pendingNum));
             const pendingCurrencyPrefix = currencyPrefix(row.currency);
             const riskDays = row.risk_days ?? [];
             return (
@@ -268,11 +268,21 @@ export default function AccountMonthEndForecast({
                   <p className="text-sm font-medium tabular-nums text-text-primary">
                     {formatMoney(row.expected_month_end_balance, row.currency)}
                   </p>
-                  {showPending && (
+                  {/* TBD-944. The two sides of pending_delta, each rendered
+                      only when non-zero, instead of the netted "Includes
+                      ±€X pending" that hid a 5,000 inflow behind a 1,562.23
+                      outflow (and read as one expense with the wrong sign).
+                      A zero net with both sides non-zero shows both lines. */}
+                  {Number(row.pending_in) !== 0 && (
                     <p className="text-[10px] tabular-nums text-text-muted">
-                      Includes {sign}
-                      {pendingCurrencyPrefix}
-                      {pendingMagnitude} pending
+                      Pending income and transfers in{" "}
+                      {signedMoney(row.pending_in, pendingCurrencyPrefix)}
+                    </p>
+                  )}
+                  {Number(row.pending_out) !== 0 && (
+                    <p className="text-[10px] tabular-nums text-text-muted">
+                      Pending expenses and transfers out{" "}
+                      {signedMoney(-Number(row.pending_out), pendingCurrencyPrefix)}
                     </p>
                   )}
                   {/* TBD-198. The dated sub-line, in the SAME visual slot the
@@ -329,6 +339,20 @@ export default function AccountMonthEndForecast({
                       )}
                     </p>
                   ))}
+                  {/* TBD-944. The payments this account FUNDS: the -outflow
+                      is already in its walk but was only printed on the paid
+                      card/loan row, so this row never added up. One line per
+                      payment, "was due" once its date is behind series_start. */}
+                  {(row.payments_out ?? []).map((p) => (
+                    <p
+                      key={`payout-${p.date}-${p.account_id}`}
+                      className="text-[10px] tabular-nums text-text-muted"
+                    >
+                      {forecast.series_start && p.date < forecast.series_start
+                        ? `Payment to ${p.account_name} ${signedMoney(-Number(p.amount), pendingCurrencyPrefix)} was due ${p.date}`
+                        : `Payment to ${p.account_name} ${signedMoney(-Number(p.amount), pendingCurrencyPrefix)} on ${p.date}`}
+                    </p>
+                  ))}
                   {/* TBD-198. Upcoming recurring occurrences, in the SAME
                       visual slot the CC / loan payment lines occupy. Without
                       this the forecast could sit hundreds below the balance
@@ -356,8 +380,8 @@ export default function AccountMonthEndForecast({
   );
 }
 
-// `{sign}{symbol}{magnitude}` — the convention the pending sub-line already
-// uses ("Includes -€600.00 pending"). The naive `${symbol}${money(v)}`
+// `{sign}{symbol}{magnitude}` — the convention the pending and payment
+// sub-lines use ("Pending expenses and transfers out -€600.00"). The naive `${symbol}${money(v)}`
 // renders "€-100.00" four lines away from it (TBD-198 review, N8).
 function signedMoney(value: number | string, symbol: string): string {
   const n = Number(value);
