@@ -67,18 +67,17 @@ async def test_planned_purchase_counts_only_in_its_own_month(db_session, slug, j
     await plan(JAN, "70")
     await plan(date(2027, 1, 10), "7")
 
-    # A card purchase is spent, not pending, in its own month (TBD-860).
-    half = "executed" if slug == "credit_card" else "pending"
+    # A pending purchase is pending in its own month, on a card too.
 
     assert await _figures(db, org_id, DEC) == december
     if january_on_roster:
         january = await _figures(db, org_id, JAN)
-        assert Decimal(january["forecast"][f"{half}_expense"]) == Decimal("77")
-        assert [Decimal(c[half]) for c in january["forecast"]["categories"]] == [Decimal("77")]
+        assert Decimal(january["forecast"]["pending_expense"]) == Decimal("77")
+        assert [Decimal(c["pending"]) for c in january["forecast"]["categories"]] == [Decimal("77")]
         assert Decimal(january["forecast"]["forecast_expense"]) == Decimal("77")
         assert sum(Decimal(a["pending_delta"]) for a in january["balances"]["accounts"]) == Decimal("-77")
 
     # Control: the last day of December does count in December.
     await plan(date(2026, 12, 31), "5")
     after = await _figures(db, org_id, DEC)
-    assert Decimal(after["forecast"][f"{half}_expense"]) == Decimal("5")
+    assert Decimal(after["forecast"]["pending_expense"]) == Decimal("5")

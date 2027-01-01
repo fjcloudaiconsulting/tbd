@@ -581,12 +581,13 @@ def test_sqlite_compile_skips_timeout_hint():
     assert "MAX_EXECUTION_TIME" not in str(compiled)
 
 
-# ─── effective settled-date bucketing (cash-basis) ─────────────────
+# ─── effective-date bucketing ─────────────────
 
 
 async def _seed_gblt(factory) -> dict:
     """Seed a single org with one GBLT-style transaction: dated in May,
-    settled in June. Cash-basis bucketing must count it in June.
+    settled in June on a non-card account. It counts in May — a settled
+    row on a non-card account is effective on its transaction date.
     """
     async with factory() as db:
         org = Organization(name="GBLT Org", billing_cycle_day=1)
@@ -625,9 +626,9 @@ async def _seed_gblt(factory) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_month_bucketing_uses_settled_date(session_factory):
-    """A GBLT (dated 2026-05-31, settled 2026-06-15) groups by its
-    SETTLED month — June, not May.
+async def test_month_bucketing_uses_transaction_date_for_non_card(session_factory):
+    """A GBLT (dated 2026-05-31, settled 2026-06-15) on a non-card
+    account groups by its transaction month — May, not June.
     """
     seeds = await _seed_gblt(session_factory)
     ast = ReportsQuery(
@@ -639,29 +640,38 @@ async def test_month_bucketing_uses_settled_date(session_factory):
     async with session_factory() as db:
         rows, _ = await execute_query(db, ast, org_id=seeds["org_id"])
     by_month = {r["month"]: r["value"] for r in rows}
-    assert "2026-06" in by_month and "2026-05" not in by_month
+    assert "2026-05" in by_month and "2026-06" not in by_month
 
 
 @pytest.mark.asyncio
-async def test_date_filter_uses_settled_date(session_factory):
-    """A DATE BETWEEN June filter INCLUDES the GBLT by its June settled
-    date, even though its raw transaction date is in May.
+async def test_date_filter_uses_transaction_date_for_non_card(session_factory):
+    """On a non-card account the DATE filter reads the transaction date:
+    a May filter INCLUDES the GBLT, a June filter EXCLUDES it even
+    though its settled date is in June.
     """
     seeds = await _seed_gblt(session_factory)
-    ast = ReportsQuery(
-        dataset=Dataset.TRANSACTIONS,
-        measure=Measure(agg=Aggregation.SUM, field=MeasureField.AMOUNT),
-        filters=[
-            Filter(
-                field=FilterField.DATE,
-                op=FilterOp.BETWEEN,
-                value=[date(2026, 6, 1), date(2026, 6, 30)],
-            )
-        ],
-        limit=100,
-    )
+
+    def _ast(lo: date, hi: date) -> ReportsQuery:
+        return ReportsQuery(
+            dataset=Dataset.TRANSACTIONS,
+            measure=Measure(agg=Aggregation.SUM, field=MeasureField.AMOUNT),
+            filters=[
+                Filter(
+                    field=FilterField.DATE,
+                    op=FilterOp.BETWEEN,
+                    value=[lo, hi],
+                )
+            ],
+            limit=100,
+        )
+
     async with session_factory() as db:
-        rows, _ = await execute_query(db, ast, org_id=seeds["org_id"])
-    # No dimensions → a single aggregate row. SUM is the GBLT amount only
-    # when the June filter includes it via its settled date (else 0/None).
-    assert rows[0]["value"] == 459.68
+        may_rows, _ = await execute_query(
+            db, _ast(date(2026, 5, 1), date(2026, 5, 31)), org_id=seeds["org_id"],
+        )
+        june_rows, _ = await execute_query(
+            db, _ast(date(2026, 6, 1), date(2026, 6, 30)), org_id=seeds["org_id"],
+        )
+    # No dimensions → a single aggregate row each.
+    assert may_rows[0]["value"] == 459.68
+    assert june_rows[0]["value"] in (0, None)
