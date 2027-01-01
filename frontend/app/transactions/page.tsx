@@ -146,17 +146,17 @@ function canPromoteToRecurring(tx: Transaction): boolean {
 // TBD-387. A manual balance adjustment is refused by every mutating route the
 // transactions page can reach, across FIVE independently-written server guards:
 //
-//   update_transaction       transaction_service.py:513   "cannot be edited"
-//   delete_transaction       transaction_service.py:1348  "cannot be deleted"
-//   convert_and_create_leg   transaction_service.py:2050  "cannot ... transfer leg"
-//   _link_pair               transaction_service.py:1755  "cannot be paired"
+//   update_transaction       transaction_service.py:1019  "cannot be edited"
+//   apply_transaction_delete transaction_service.py:2111  "cannot be deleted"
+//   convert_and_create_leg   transaction_service.py:3179  "cannot ... transfer leg"
+//   _link_pair               transaction_service.py:2747  "cannot be paired"
 //   update_transaction       (again) via the status pill, which PUTs the row
 //
-// ⚠ NOT a universal claim: `tag_service.set_transaction_tags` carries NO
-// adjustment guard, so tags are writable server-side. It is unreachable today
-// only because the edit form PUTs the row first and 400s before the tags call.
-// Do not restate this as "read-only everywhere" -- that sentence was in an
-// earlier revision and it is false.
+// TBD-490 added the tags guard too: `tag_service.set_transaction_tags` refuses
+// an adjustment right after its not-found check (tag_service.py:442), so
+// `PUT /api/v1/transactions/{id}/tags` cannot add or clear its tags either.
+// Before that, tags were the one writable field, masked only by the edit form
+// PUTting the row first and 400ing.
 //
 // Until this ticket the row rendered Edit, Delete and "Mark as transfer" like
 // any other, so the user filled in the form and the request 400s -- three live
