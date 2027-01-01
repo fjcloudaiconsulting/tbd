@@ -18,6 +18,13 @@ import React from "react";
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import { screen, waitFor } from "@testing-library/react";
 
+// Stub next/navigation — the ?reset=1 banner effect calls router.replace;
+// jsdom mounts no app-router context.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/dashboard",
+}));
+
 vi.mock("@/components/AppShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));

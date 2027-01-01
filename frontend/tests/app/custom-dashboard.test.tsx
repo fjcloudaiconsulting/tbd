@@ -1,23 +1,15 @@
 /**
  * custom-dashboard.test.tsx
  *
- * Tests the flag-switching behaviour of DashboardPage:
+ * Tests DashboardPage (= CustomDashboard since TBD-341 removed the
+ * flag-switched legacy shell):
  *
- *   (a) Flag OFF (rollback via a per-org/global override — the flag now
- *       defaults ON): the existing legacy dashboard renders.
- *       We assert a known testid / text that the legacy dashboard
- *       produces — ``data-testid="reset-banner"`` exists in the legacy
- *       code, but a simpler sentinel is the "Dashboard" heading that
- *       LegacyDashboard renders inside AppShell when not loading.
- *       We also assert ``data-testid="custom-dashboard"`` is absent so
- *       the test is unambiguous about which branch ran.
+ *   (b) mocked getDashboard: the Canvas shell renders, and clicking Save
+ *       calls saveDashboard.
  *
- *   (b) Flag ON + mocked getDashboard: the Canvas shell renders, and
- *       clicking Save calls saveDashboard.
- *
- *   (c) Phase 2a wiring: flag ON with a dash_* default layout — period
- *       nav renders, the 3 finance tiles are present, Save calls
- *       saveDashboard with the dash_* widget types.
+ *   (c) Phase 2a wiring: a dash_* default layout — period nav renders,
+ *       the 3 finance tiles are present, Save calls saveDashboard with
+ *       the dash_* widget types.
  */
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
@@ -25,7 +17,6 @@ import { screen, fireEvent, waitFor } from "@testing-library/react";
 import DashboardPage from "@/app/dashboard/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import * as dashboardApi from "@/lib/dashboard/api";
-import { apiFetch } from "@/lib/api";
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -46,7 +37,7 @@ vi.mock("@/lib/dashboard/api", () => ({
   saveDashboard: vi.fn(),
 }));
 
-// Stub the legacy dashboard's apiFetch so it doesn't fire real requests.
+// Stub apiFetch so the chip-state SWR hooks don't fire real requests.
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, apiFetch: vi.fn() };
@@ -196,7 +187,7 @@ vi.mock("@/components/dashboard/DashboardPeriodNav", () => ({
 }));
 
 // Stub the mobile-detection hook — default to desktop so editModeActive
-// can be toggled on in the flag-ON tests.
+// can be toggled on in these tests.
 vi.mock("@/lib/hooks/use-is-mobile", () => ({
   useIsMobile: vi.fn().mockReturnValue(false),
 }));
@@ -297,95 +288,24 @@ const DASH_TILES_RESPONSE = {
   updated_at: "2026-06-01T00:00:00Z",
 };
 
-// ── Helper: mock apiFetch for the legacy path ─────────────────────────────
-
-function mockLegacyApiFetch() {
-  vi.mocked(apiFetch).mockImplementation(((url: string) => {
-    if (url === "/api/v1/accounts") return Promise.resolve([]);
-    if (url === "/api/v1/categories") return Promise.resolve([]);
-    if (url === "/api/v1/budgets") return Promise.resolve([]);
-    if (url === "/api/v1/settings/billing-cycle")
-      return Promise.resolve({ billing_cycle_day: 1 });
-    if (url === "/api/v1/settings/billing-period")
-      return Promise.resolve({ id: 1, start_date: "2026-05-01", end_date: null });
-    if (url === "/api/v1/settings/billing-periods")
-      return Promise.resolve([{ id: 1, start_date: "2026-05-01", end_date: null }]);
-    if (url.startsWith("/api/v1/transactions"))
-      return Promise.resolve({ items: [], total: 0, limit: 200, offset: 0 });
-    if (url.startsWith("/api/v1/forecast-plans/current"))
-      return Promise.resolve(null);
-    return Promise.resolve({});
-  }) as never);
-}
-
 // ── Tests ──────────────────────────────────────────────────────────────────
 
-describe("DashboardPage — feature flag", () => {
+describe("DashboardPage — CustomDashboard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.history.pushState({}, "", "/dashboard");
   });
 
   // ────────────────────────────────────────────────────────────────────────
-  // (a) FLAG OFF — legacy dashboard renders, Canvas shell absent
+  // (b) Canvas shell renders; Save calls saveDashboard
   // ────────────────────────────────────────────────────────────────────────
-  describe("flag OFF (rollback via override)", () => {
+  describe("shell", () => {
     beforeEach(() => {
       vi.mocked(useAuth).mockReturnValue({
         user: BASE_USER as never,
         loading: false,
         needsSetup: false,
-        features: { reports: true, plans: false, customDashboard: false },
-        login: vi.fn(),
-        register: vi.fn(),
-        logout: vi.fn(),
-        refreshMe: vi.fn(),
-      } as never);
-      mockLegacyApiFetch();
-    });
-
-    it("renders the legacy dashboard heading", async () => {
-      renderWithSWR(<DashboardPage />);
-      // The legacy DashboardPage renders an <h1>Dashboard</h1>
-      await waitFor(() =>
-        expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument(),
-      );
-    });
-
-    it("does NOT render the custom dashboard shell", async () => {
-      renderWithSWR(<DashboardPage />);
-      await waitFor(() =>
-        expect(screen.queryByTestId("custom-dashboard")).toBeNull(),
-      );
-    });
-
-    it("does NOT call getDashboard", async () => {
-      renderWithSWR(<DashboardPage />);
-      await waitFor(() =>
-        expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument(),
-      );
-      expect(vi.mocked(dashboardApi.getDashboard)).not.toHaveBeenCalled();
-    });
-
-    it("does NOT render the period nav", async () => {
-      renderWithSWR(<DashboardPage />);
-      await waitFor(() =>
-        expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument(),
-      );
-      expect(screen.queryByTestId("dashboard-period-nav")).toBeNull();
-    });
-  });
-
-  // ────────────────────────────────────────────────────────────────────────
-  // (b) FLAG ON — Canvas shell renders; Save calls saveDashboard
-  // ────────────────────────────────────────────────────────────────────────
-  describe("flag ON", () => {
-    beforeEach(() => {
-      vi.mocked(useAuth).mockReturnValue({
-        user: BASE_USER as never,
-        loading: false,
-        needsSetup: false,
-        features: { reports: true, plans: false, customDashboard: true },
+        features: { reports: true, plans: false },
         login: vi.fn(),
         register: vi.fn(),
         logout: vi.fn(),
@@ -499,15 +419,15 @@ describe("DashboardPage — feature flag", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────
-  // (c) FLAG ON + dash_* layout — Phase 2a finance tiles + period nav
+  // (c) dash_* layout — Phase 2a finance tiles + period nav
   // ────────────────────────────────────────────────────────────────────────
-  describe("flag ON — Phase 2a dash_* tiles", () => {
+  describe("Phase 2a dash_* tiles", () => {
     beforeEach(() => {
       vi.mocked(useAuth).mockReturnValue({
         user: BASE_USER as never,
         loading: false,
         needsSetup: false,
-        features: { reports: true, plans: false, customDashboard: true },
+        features: { reports: true, plans: false },
         login: vi.fn(),
         register: vi.fn(),
         logout: vi.fn(),

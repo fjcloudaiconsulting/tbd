@@ -143,7 +143,6 @@ describe("DashboardDataProvider — forecast fetch skip (TBD-197 F12)", () => {
     setAuth({
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast: false,
       budgets: true,
     });
@@ -189,7 +188,6 @@ describe("DashboardDataProvider — forecast fetch skip (TBD-197 F12)", () => {
     setAuth({
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast: true,
       budgets: true,
     });

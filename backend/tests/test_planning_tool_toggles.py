@@ -487,7 +487,7 @@ async def test_f4_reports_is_not_a_planning_tool(session_factory):
 
     The path param is a ``Literal``. Mutant killed: typing it ``str`` and
     looking the feature up dynamically, which would hand org admins an opt-out
-    for ``reports`` / ``plans`` / ``custom_dashboard``.
+    for ``reports`` / ``plans``.
 
     ``forecast`` sat in this loop for PR 1, which gated no Forecast route:
     accepting the slug then would have hidden the nav entry while every route
@@ -499,7 +499,7 @@ async def test_f4_reports_is_not_a_planning_tool(session_factory):
     ids = await _seed(session_factory)
     app = _make_app(session_factory, [settings_router], ids["admin_id"])
     with TestClient(app) as client:
-        for slug in ("reports", "plans", "custom_dashboard"):
+        for slug in ("reports", "plans"):
             res = client.put(
                 f"/api/v1/settings/features/{slug}", json={"enabled": False}
             )
@@ -699,7 +699,6 @@ async def test_g1_auth_status_returns_all_five_feature_keys(
     """
     monkeypatch.setattr(app_settings, "feature_reports_v2", True)
     monkeypatch.setattr(app_settings, "feature_plans", False)
-    monkeypatch.setattr(app_settings, "feature_custom_dashboard", True)
     monkeypatch.setattr(app_settings, "feature_forecast", True)
     monkeypatch.setattr(app_settings, "feature_budgets", True)
 

@@ -14,6 +14,13 @@ import { screen, waitFor } from "@testing-library/react";
 
 // ── mocks (must precede component imports) ────────────────────────────────────
 
+// Stub next/navigation — the ?reset=1 banner effect calls router.replace;
+// jsdom mounts no app-router context.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/dashboard",
+}));
+
 vi.mock("@/components/AppShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="app-shell">{children}</div>

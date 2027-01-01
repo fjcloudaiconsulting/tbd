@@ -2,10 +2,8 @@
  * TBD-326: the filter badge and the forecast bars disambiguate same-named
  * subcategories.
  *
- * Both live dashboard shells are covered:
- *   - CustomDashboard: DashboardDataProvider + SpendingDonutWidget +
- *     ForecastBarsWidget.
- *   - LegacyDashboard (flag-gated rollback): app/dashboard/page.tsx.
+ * Covered on the (now only) dashboard shell: DashboardDataProvider +
+ * SpendingDonutWidget + ForecastBarsWidget.
  *
  * A forecast bar can filter a subcategory, and two subcategories under
  * different masters may share a name. When they do, the badge must read
@@ -13,7 +11,7 @@
  * using the category id (exact match for a forecast-bar filter).
  */
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 
 import { renderWithSWR } from "@/tests/utils/render-with-swr";
 import {
@@ -22,7 +20,6 @@ import {
 } from "@/components/dashboard/DashboardDataProvider";
 import ForecastBarsWidget from "@/components/dashboard/widgets/ForecastBarsWidget";
 import SpendingDonutWidget from "@/components/dashboard/widgets/SpendingDonutWidget";
-import DashboardPage from "@/app/dashboard/page";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
 
@@ -54,7 +51,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
 }));
 
-// The legacy Forecast by Category bar is a Recharts <Bar>; jsdom has no chart
+// The Forecast by Category bar is a Recharts <Bar>; jsdom has no chart
 // layout, so stub the pieces this page touches and make the planned bar
 // clickable (index 0 = first forecast expense item).
 vi.mock("recharts", async () => {
@@ -424,94 +421,6 @@ describe("TBD-326 — CustomDashboard", () => {
         <ForecastBarsWidget />
       </DashboardDataProvider>,
     );
-
-    await waitFor(() => expect(barNames()).toEqual(EXPECTED_BAR_NAMES));
-    act(() => {
-      screen.getByTestId("bar-planned").click();
-    });
-    await expectPersonalGroceriesFilter();
-  });
-});
-
-// ── LegacyDashboard shell (app/dashboard/page.tsx) ───────────────────────────
-
-describe("TBD-326 — LegacyDashboard", () => {
-  beforeEach(() => {
-    vi.mocked(apiFetch).mockReset();
-    window.localStorage.clear();
-    window.history.pushState({}, "", "/dashboard");
-    setAuth();
-  });
-
-  async function clickFirstForecastBar() {
-    render(<DashboardPage />);
-    const bar = await screen.findByTestId("bar-planned");
-    await waitFor(() =>
-      expect(screen.getByText("Forecast by Category")).toBeInTheDocument(),
-    );
-    act(() => {
-      bar.click();
-    });
-  }
-
-  it("shared name: the badge shows 'Name (Master)' for the selected namesake, and the filter still uses its id", async () => {
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({
-        // The stub clicks bar index 0, so the Personal namesake goes first;
-        // Household's Groceries is first in CATEGORIES, so resolving by name
-        // (or taking sameName[0]) would show "Household".
-        plan: forecastPlan([
-          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
-          planItem(2, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
-        ]),
-      }) as never,
-    );
-
-    await clickFirstForecastBar();
-
-    await waitFor(() =>
-      expect(
-        screen.getByText(/Filtering: Groceries \(Personal\)/),
-      ).toBeInTheDocument(),
-    );
-    await waitFor(() =>
-      expect(
-        listUrls().some(
-          (u) =>
-            u.includes(`category_id=${GROCERIES_PERSONAL_ID}`) &&
-            u.includes("category_match=exact"),
-        ),
-      ).toBe(true),
-    );
-  });
-
-  it("unique name: the badge stays unqualified", async () => {
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({
-        plan: forecastPlan([planItem(1, DINING_ID, "Dining", HOUSEHOLD_ID)]),
-      }) as never,
-    );
-
-    await clickFirstForecastBar();
-
-    await waitFor(() =>
-      expect(screen.getByText(/Filtering: Dining/)).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(/Dining \(Household\)/)).toBeNull();
-  });
-
-  it("forecast bars: two namesakes get two labels, a unique name stays bare, and a click still filters by id", async () => {
-    vi.mocked(apiFetch).mockImplementation(
-      makeHandler({
-        plan: forecastPlan([
-          planItem(1, GROCERIES_PERSONAL_ID, "Groceries", PERSONAL_ID),
-          planItem(2, GROCERIES_HOUSEHOLD_ID, "Groceries", HOUSEHOLD_ID),
-          planItem(3, DINING_ID, "Dining", HOUSEHOLD_ID),
-        ]),
-      }) as never,
-    );
-
-    render(<DashboardPage />);
 
     await waitFor(() => expect(barNames()).toEqual(EXPECTED_BAR_NAMES));
     act(() => {

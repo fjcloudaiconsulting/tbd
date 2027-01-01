@@ -74,7 +74,6 @@ function setAuth(forecast: boolean, role: "owner" | "member" = "owner") {
     features: {
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast,
       budgets: true,
     },

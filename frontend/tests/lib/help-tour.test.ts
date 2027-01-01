@@ -35,7 +35,7 @@ describe("tour constants", () => {
 
   it("dashboard tour walks the header, period nav, core finance tiles, and customize, all in /dashboard", () => {
     // Phase 2b grew the first-run tour back out over the CustomDashboard
-    // (now the default): the header + period nav (shared with LegacyDashboard)
+    // (now the only shell): the header + period nav
     // plus the three core finance tiles, recent activity, and the Customize
     // affordance. Tiles a user has removed simply auto-skip at the overlay.
     expect(DASHBOARD_TOUR_STEPS).toEqual([
