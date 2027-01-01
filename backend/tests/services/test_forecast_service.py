@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -20,9 +20,10 @@ from app.models import Account, AccountType, Category, Organization
 from app.models.base import Base
 from app.models.billing import BillingPeriod
 from app.models.category import CategoryType
+from app.models.recurring import Frequency, RecurringTransaction
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.schemas.forecast import ForecastResponse
-from app.services import forecast_service
+from app.services import budget_service, forecast_service, recurring_service
 
 
 @pytest_asyncio.fixture
@@ -129,6 +130,64 @@ async def test_pending_card_purchases_are_not_spent_on_day_one(db_session):
     assert Decimal(fc["executed_expense"]) == Decimal("0")
     # Both purchases stay visible in the period's pending half, once.
     assert Decimal(fc["pending_expense"]) == Decimal("352.46")
+
+
+@pytest.mark.asyncio
+async def test_recurring_card_charges_generated_ahead_are_not_spent(db_session):
+    """The reported bug on its real rows: ``generate_due_transactions``
+    writes this period's recurring card charges ahead of their due date as
+    PENDING with settled_date NULL — even with ``auto_settle`` on, a future
+    due date does not settle early. Those generated rows are not spent on
+    day one; they sit in the forecast's pending half, each counted once."""
+    org, acct, cat = await _seed_org(db_session)
+    card_type = AccountType(org_id=org.id, name="Card", slug="credit_card", is_system=True)
+    db_session.add(card_type)
+    await db_session.flush()
+    card = Account(org_id=org.id, name="Visa", account_type_id=card_type.id,
+                   balance=Decimal("0"), currency="EUR")
+    db_session.add(card)
+    await db_session.flush()
+    db_session.add(BillingPeriod(
+        org_id=org.id, start_date=date(2026, 7, 1), end_date=date(2026, 7, 31),
+    ))
+    db_session.add_all([
+        RecurringTransaction(
+            org_id=org.id, account_id=card.id, category_id=cat.id,
+            description="Streaming", amount=Decimal("12.99"), type="expense",
+            frequency=Frequency.MONTHLY, next_due_date=date(2026, 7, 18),
+            auto_settle=False, is_active=True,
+        ),
+        RecurringTransaction(
+            org_id=org.id, account_id=card.id, category_id=cat.id,
+            description="Cloud", amount=Decimal("289.47"), type="expense",
+            frequency=Frequency.MONTHLY, next_due_date=date(2026, 7, 25),
+            auto_settle=True, is_active=True,
+        ),
+    ])
+    await db_session.commit()
+
+    await recurring_service.generate_due_transactions(
+        db_session, org.id, today=date(2026, 7, 1),
+    )
+
+    rows = (await db_session.execute(
+        select(Transaction).where(Transaction.org_id == org.id)
+    )).scalars().all()
+    assert {r.date for r in rows} == {date(2026, 7, 18), date(2026, 7, 25)}
+    for r in rows:
+        assert r.status == TransactionStatus.PENDING
+        assert r.settled_date is None
+
+    fc = await forecast_service.compute_forecast(
+        db_session, org.id, period_start=date(2026, 7, 1), today=date(2026, 7, 1),
+    )
+    assert Decimal(fc["executed_expense"]) == Decimal("0")
+    assert Decimal(fc["pending_expense"]) == Decimal("302.46")
+
+    spent = await budget_service._compute_spent(
+        db_session, org.id, cat.id, date(2026, 7, 1), date(2026, 7, 31),
+    )
+    assert spent == Decimal("0")
 
 
 @pytest.mark.asyncio
