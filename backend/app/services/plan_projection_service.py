@@ -198,10 +198,10 @@ async def _already_paid(
     eff = effective_period_date_expr()
     rows = await db.execute(select(
         Transaction.recurring_id, Transaction.category_id, Transaction.account_id,
-        Transaction.date, eff, signed_amount_expr(),
+        eff, signed_amount_expr(),
     ).where(
         Transaction.org_id == org_id, Transaction.account_id.in_(in_currency),
-        or_(eff >= start, Transaction.date >= start),
+        eff >= start,
         Transaction.status == TransactionStatus.SETTLED,
         or_(and_(Transaction.recurring_id.in_(owner), balance_contribution_filter()),
             and_(Transaction.category_id.in_(categories), reportable_transaction_filter())),
@@ -209,11 +209,11 @@ async def _already_paid(
     # Month None: dated after today, so the walk lays it and no month has it yet.
     own: dict[tuple[tuple[int, int | None], datetime.date | None], Decimal] = {}
     loose: dict[tuple[int, datetime.date | None], list[Point]] = {}
-    for rid, category_id, account_id, day, on, amount in rows.all():
+    for rid, category_id, account_id, on, amount in rows.all():
         on, amount = projection_kernel._as_date(on), -Decimal(str(amount))
         month = _month_of(on) if on <= walk_start else None
         if rid not in owner:
-            loose.setdefault((category_id, month), []).append((projection_kernel._as_date(day), amount))
+            loose.setdefault((category_id, month), []).append((on, amount))
         elif account_id == source[rid]:  # the other half of a transfer is not a second payment
             own[owner[rid], month] = own.get((owner[rid], month), _ZERO) + amount
 
@@ -237,7 +237,7 @@ async def _already_paid(
                 out[key] = out.get(key, _ZERO) + take
         for g in lumps:
             if g.category_id == category_id:
-                before = sum((amount for day, amount in spending if day < since[g.scenario_id]), _ZERO)
+                before = sum((amount for on, amount in spending if on < since[g.scenario_id]), _ZERO)
                 unclaimed[g.id] += total - before - max(_ZERO, taken - before)
     given: dict[int, Decimal] = {}
     for g in lumps:
