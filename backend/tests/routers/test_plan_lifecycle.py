@@ -1127,6 +1127,44 @@ async def test_delete_of_a_finished_plan_leaves_what_the_user_did_after_finish(f
     assert later in await _budget_periods(factory, w["org"])
 
 
+async def _bill(factory, w) -> int:
+    """A monthly bill the household had before any plan."""
+    async with factory() as db:
+        row = await recurring_service.create_recurring_no_commit(db, w["org"], RecurringCreate(
+            type="expense", account_id=w["main"], amount=Decimal("25.00"), category_id=w["other_cat"],
+            frequency="monthly", next_due_date=TODAY, description="Internet"))
+        await db.commit()
+        return row.id
+
+
+def _linked(bill: int, **fields) -> dict:
+    return {"name": "Linked", "tier": "want", "kind": "monthly_spend", "monthly_amount": "25.00",
+            "funding_recurring_id": bill, **fields}
+
+
+@pytest.mark.parametrize("ends", ["finish", "delete"])
+async def test_the_end_of_a_plan_keeps_the_bill_a_switched_off_goal_is_linked_to(factory, w, ends):
+    """TBD-921. Start refuses such a link on a goal that is on and skips one
+    that is off, so the bill was never the plan's to stop."""
+    bill = await _bill(factory, w)
+    with _client(factory, "alice") as alice:
+        pid = _draft(alice, w, goals=[FLIGHTS, _linked(bill, enabled=False)])
+        assert alice.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        own = (await _goal(factory, pid, "Flights")).funding_recurring_id
+        async with factory() as db:
+            await recurring_service.generate_due_transactions(db, w["org"], today=TODAY)
+        before = await _rows(factory, w["org"])
+        assert bill in [t["recurring_id"] for t in before["transactions"]]
+        if ends == "finish":
+            assert alice.post(f"/api/v1/scenarios/{pid}/finish").status_code == 200
+        else:
+            assert alice.delete(f"/api/v1/scenarios/{pid}").status_code == 204
+    after = await _rows(factory, w["org"])
+    assert {r["id"]: r["is_active"] for r in after["recurring_transactions"]} == {bill: True, own: False}
+    # Its pending payment stays too, still in the series.
+    assert after["transactions"] == before["transactions"]
+
+
 # ── TBD-803 item 1: lock() refuses a write already sent in this transaction ──
 
 
@@ -1396,6 +1434,44 @@ async def test_a_saving_made_this_month_is_not_made_again(factory, w):
             await db.commit()
         after = _curves(c, pid)
         assert (after["pool"], after["goals"]) == (before["pool"], before["goals"])
+
+
+@pytest.mark.parametrize("case", ["stored_off_draft", "stored_off_started", "toggled_off_draft"])
+async def test_the_projection_keeps_the_bill_a_switched_off_goal_is_linked_to(factory, w, case):
+    """TBD-921. The link changes nothing while its goal is off: the bill still
+    leaves the pool, in the lifetime view too, and what was paid of it this
+    month still counts for the goal that plans its category."""
+    bill = await _bill(factory, w)
+    stored_on = case == "toggled_off_draft"
+    with _client(factory, "alice") as c:
+        pid = _draft(c, w, monthly_budget=None, goals=[
+            {"name": "Food", "tier": "want", "kind": "monthly_spend", "monthly_amount": "100.00"},
+            _linked(bill, enabled=stored_on)])
+        if case == "stored_off_started":
+            assert c.post(f"/api/v1/scenarios/{pid}/start").status_code == 200
+        linked = await _goal(factory, pid, "Linked")
+        async with factory() as db:
+            food = await db.get(PlanGoal, (await _goal(factory, pid, "Food")).id)
+            food.category_id = food.category_id or w["other_cat"]
+            (await db.get(RecurringTransaction, bill)).category_id = food.category_id
+            await db.commit()
+        await _settle(factory, w, "25.00", series=bill)
+
+        def view() -> dict:
+            res = c.get("/api/v1/scenarios/projection", params={
+                "plan_id": pid, "lifetime": True, **({"off": linked.id} if stored_on else {})})
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        with_link = view()
+        async with factory() as db:
+            (await db.get(PlanGoal, linked.id)).funding_recurring_id = None
+            await db.commit()
+        without_link = view()
+    assert Decimal(with_link["months"][0]["allocated"]) == 75
+    assert with_link["with_plans"] == without_link["with_plans"]
+    assert with_link["months"] == without_link["months"]
+    assert with_link["lifetime"] == without_link["lifetime"]
 
 
 @pytest.mark.parametrize("months", [23, 24, 30])
