@@ -126,12 +126,18 @@ jobs:
           # ⚠⚠ RANDOM DELIMITER PER RUN. A fixed `DETAIL_EOF` ends the value
           # early when the captured log contains a line exactly equal to it,
           # and every later key=value line in the log is then parsed as a step
-          # output (TBD-480). If the payload somehow contains the generated
-          # delimiter, refuse to emit `detail`; `verdict` is already written
-          # above, so the alarm and fail steps still gate on it and run.
-          detail_delimiter="EOF_$(openssl rand -hex 16)"
-          if printf '%s\n' "$detail" | grep -qxF -- "$detail_delimiter"; then
-            echo "::warning::probe detail contains the output delimiter; refusing to emit detail"
+          # output (TBD-480). If `openssl` fails or the payload somehow contains
+          # the generated delimiter, refuse to emit `detail`; `verdict` is
+          # already written above, so the alarm and fail steps still gate on it
+          # and run. `|| true` on the delimiter: `set -e` is active here, and a
+          # failing or missing `openssl` must not end the step with no detail
+          # but a skipped alarm. The containment check uses a here-string, not a
+          # pipe: under `pipefail`, `grep -q` exiting at the first match gives a
+          # large payload's writer SIGPIPE, the pipeline reads as failed, and the
+          # check passes the delimiter through.
+          detail_delimiter="EOF_$(openssl rand -hex 16 || true)"
+          if [[ "$detail_delimiter" == "EOF_" ]] || grep -qxF -- "$detail_delimiter" <<<"$detail"; then
+            echo "::warning::could not generate a unique output delimiter or the probe detail contains it; refusing to emit detail"
           else
             {
               echo "detail<<${detail_delimiter}"
