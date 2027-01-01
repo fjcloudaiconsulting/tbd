@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       - name: Run backend tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         working-directory: backend
@@ -619,7 +619,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       # Guards the "from empty" claim. If a future change seeds the database
       # before this point, `upgrade head` would be exercising a partial path
