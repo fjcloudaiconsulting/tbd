@@ -468,6 +468,7 @@ describe("ImportPage transfer pill column", () => {
     )!;
     const body = JSON.parse((confirmCall[1] as RequestInit).body as string);
 
+    expect(body.idempotency_key).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
     expect(body.rows).toHaveLength(3);
     expect(body.rows[0].action).toBe("pair_with_existing");
     expect(body.rows[0].pair_with_transaction_id).toBe(201);
@@ -680,6 +681,7 @@ describe("ImportPage transfer pill column", () => {
     )!;
     const body = JSON.parse((confirmCall[1] as RequestInit).body as string);
 
+    expect(body.idempotency_key).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
     expect(body.rows).toHaveLength(1);
     expect(body.rows[0].action).toBe("create_transfer_pair");
     expect(body.rows[0].partner_account_id).toBe(2);

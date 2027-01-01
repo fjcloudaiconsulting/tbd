@@ -25,6 +25,7 @@ def _body(rows: list[dict]) -> dict:
     return {
         "account_id": 1, "default_category_id": 1, "file_name": "bank.ofx",
         "source_format": "ofx", "rows": rows,
+        "idempotency_key": "b0d13e5c-4a5f-4e6d-7c8b-9a0f1e2d3c4b",
     }
 
 
