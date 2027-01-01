@@ -1351,6 +1351,35 @@ export function DashboardDataProvider({
   // the filter badge and forecast bar labels (TBD-326).
   const canAdd = activeAccounts.length > 0;
 
+  // ── Latest period-scoped loaders (TBD-341 review) ──────────────────────────
+  // The toggle PUT can outlive a period switch: everything after
+  // `await apiFetch(PUT …)` must call the loaders of the CURRENT render, not
+  // the ones the toggling render captured. A captured loader still carries the
+  // old period's realPeriodStart, and its response would win the request-id
+  // guard over the nav fetch — writing the old period's numbers under the new
+  // period's heading. Written in an effect (not during render) per the
+  // react-hooks rules; no dep array so it re-syncs every render.
+  const latestLoaders = useRef({
+    page,
+    loadPageTransactions,
+    loadBudgets,
+    loadForecastPlan,
+    loadForecastProjection,
+    loadSpendingRollup,
+    loadAccountMonthEndForecast,
+  });
+  useEffect(() => {
+    latestLoaders.current = {
+      page,
+      loadPageTransactions,
+      loadBudgets,
+      loadForecastPlan,
+      loadForecastProjection,
+      loadSpendingRollup,
+      loadAccountMonthEndForecast,
+    };
+  });
+
   // ── onToggleTransactionStatus ─────────────────────────────────────────────
   // PUT the flipped status, then refresh: page data + refs awaited; the
   // budgets and forecast-plan loads fire on every page (so the
@@ -1375,7 +1404,9 @@ export function DashboardDataProvider({
           status: tx.status === "settled" ? "pending" : "settled",
         }),
       });
-      await loadPageTransactions(page);
+      await latestLoaders.current.loadPageTransactions(
+        latestLoaders.current.page,
+      );
       // Chart cascade fires BEFORE the refs step (the pre-canvas page ran it
       // inside loadTransactions(0) ahead of loadRefs). loadAux has no
       // internal try/catch and can reject; keeping the cascade ahead of it
@@ -1387,30 +1418,23 @@ export function DashboardDataProvider({
       // rollup below refreshes on every page, so gating either made its tile
       // disagree after a toggle from page 2 — the donut moved while Budget
       // Progress or Forecast by Category kept the old figure.
-      void loadBudgets();
-      void loadForecastPlan();
+      void latestLoaders.current.loadBudgets();
+      void latestLoaders.current.loadForecastPlan();
       await Promise.all([mutateAccounts(), mutateBillingPeriods(), loadAux()]);
-      void loadForecastProjection();
+      void latestLoaders.current.loadForecastProjection();
       // A settled/pending toggle moves the row in and out of the donut (or its
       // period, for a card), so the rollup refreshes alongside the projection —
       // and independently of `page`, since the donut is not the tx page.
-      void loadSpendingRollup();
-      void loadAccountMonthEndForecast();
+      void latestLoaders.current.loadSpendingRollup();
+      void latestLoaders.current.loadAccountMonthEndForecast();
       // Independent of `page`: a toggle on page 2 still has to refresh the
       // accounts strip's pending totals.
       void loadPendingTransactions();
     },
     [
-      page,
-      loadPageTransactions,
       mutateAccounts,
       mutateBillingPeriods,
       loadAux,
-      loadBudgets,
-      loadForecastPlan,
-      loadForecastProjection,
-      loadSpendingRollup,
-      loadAccountMonthEndForecast,
       loadPendingTransactions,
     ],
   );
