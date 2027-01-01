@@ -68,12 +68,15 @@ export function compareRows(results: PurchaseSchedule[]): Record<string, number>
   return [...rows.values()].sort((a, b) => a.t - b.t);
 }
 
-/** What the figures count. A plan that covers the household's only everyday
- *  category has none of its own, so it takes all of them to say there is none. */
+/** What the figures count, over the whole outlook: the averages are of the next
+ *  period only, and a quarterly salary can make that one's zero. A plan that
+ *  covers the household's only everyday category has none of its own, so it
+ *  takes all of them to say there is none. */
 function ScopeNote({ results }: { results: PurchaseSchedule[] }) {
-  const everyday = results.some(
-    ({ everyday: e }) => Number(e.average_spending) > 0 || Number(e.average_income) > 0,
-  );
+  const everyday = results.some(({ periods }) => {
+    const last = periods[periods.length - 1];
+    return Number(last.everyday_spending) > 0 || Number(last.everyday_income) > 0;
+  });
   return (
     <p className="text-sm text-text-secondary" data-testid="plan-compare-scope">
       This counts your recurring items, pending payments, all card debt

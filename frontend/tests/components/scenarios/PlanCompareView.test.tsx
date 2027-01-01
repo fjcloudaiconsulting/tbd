@@ -38,9 +38,14 @@ const PLANS: Plan[] = [
 const show = (...results: PurchaseSchedule[]) => render(<PlanCompareView results={results} plans={PLANS} />);
 const yearly = (id = 1) => screen.getByTestId(`plan-compare-view-yearly-${id}`).textContent;
 const year = (monthly: string, total: string, short: string[] = []) => ({ year_ahead: { monthly, total, short } });
-const NO_EVERYDAY = {
-  everyday: { ...planSchedule(1).everyday, history_months: 1, average_spending: "0.00", average_income: "0.00" },
-};
+/** No average in the first full period, and `income` counted up to the end of each period. */
+const noAverage = (history_months: number, income: (i: number) => number) => ({
+  everyday: { ...planSchedule(1).everyday, history_months, average_spending: "0.00", average_income: "0.00" },
+  periods: planSchedule(1).periods.map((p, i) => ({
+    ...p, everyday_spending: "0.00", everyday_income: income(i).toFixed(2),
+  })),
+});
+const NO_EVERYDAY = noAverage(0, () => 0);
 
 describe("PlanCompareView", () => {
   it("states what is counted, only once plans are compared", () => {
@@ -69,6 +74,18 @@ describe("PlanCompareView", () => {
     // A plan can cover the household's only everyday category itself.
     show(planSchedule(1, NO_EVERYDAY), planSchedule(2));
     expect(screen.getByTestId("plan-compare-scope")).toHaveTextContent("usual everyday income and spending");
+  });
+
+  it("counts everyday money that only comes in later periods", () => {
+    // 500 a month in past months, already in for this one, and 1,500 every
+    // third month from the next one on in the same category: no everyday
+    // income in those months, 500 in each of the others.
+    const later = noAverage(3, (i) => 500 * (i - 1 - Math.floor((i - 1) / 3)));
+    expect(later.periods.slice(0, 5).map((p) => p.everyday_income)).toEqual(["0.00", "0.00", "500.00", "1000.00", "1000.00"]);
+    show(planSchedule(1, later), planSchedule(2, later));
+    const note = screen.getByTestId("plan-compare-scope");
+    expect(note).toHaveTextContent("your active plans and your usual everyday income and spending.");
+    expect(note.textContent).not.toMatch(/no everyday/i);
   });
 
   it("ends a plan on the balance the Plans screen states for it", () => {

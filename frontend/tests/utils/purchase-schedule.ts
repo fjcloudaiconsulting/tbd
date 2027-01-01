@@ -26,6 +26,8 @@ export function planSchedule(planId: number, over: Partial<PurchaseSchedule> = {
       return {
         start: monthDay(i, 1),
         end: monthDay(i + 1, 0),
+        everyday_spending: (4000 * (i + 1)).toFixed(2),
+        everyday_income: "0.00",
         without_plan: without.toFixed(2),
         with_plan: (without - (i >= 7 ? 4900 : 0)).toFixed(2),
       };

@@ -268,6 +268,41 @@ describe("/plans/compare page", () => {
     expect(screen.getByTestId("compare-run")).toBeDisabled();
   });
 
+  it.each([
+    [409, "answers", () => PLANS.filter((p) => p.id !== 2)],
+    [404, "answers", () => PLANS.filter((p) => p.id !== 2)],
+    [404, "says the feature is off", refuse(404)],
+    [409, "fails", refuse(500)],
+  ])("keeps a newer comparison when the list reload after a %i %s late", async (status, _, reloaded) => {
+    setUser();
+    let listCalls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    serve(
+      (id) => (id === 2 ? refuse(status)() : planSchedule(id)),
+      () => (++listCalls === 1 ? PLANS : held.then(reloaded)),
+    );
+
+    render(<ComparePlansPage />);
+    await pick(1, 2);
+    fireEvent.click(screen.getByTestId("compare-run"));
+    await waitFor(() => expect(listCalls).toBe(2));
+    await pick(2, 3); // 2 off, 3 on
+    fireEvent.click(screen.getByTestId("compare-run"));
+    await screen.findByTestId("compare-results");
+
+    await act(async () => {
+      release();
+      // A macrotask: the whole reload has run by then.
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("plan-compare-view-row-1")).toBeInTheDocument();
+    expect(screen.getByTestId("plan-compare-view-row-3")).toBeInTheDocument();
+    expect(screen.queryByText(/Pick again|refused|Compare failed/)).not.toBeInTheDocument();
+  });
+
   it("asks to wait when the schedule's limit is reached, and keeps the selection", async () => {
     setUser();
     let limited = true;

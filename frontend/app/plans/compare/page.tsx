@@ -123,12 +123,14 @@ export default function ComparePlansPage() {
       if (status === 404 || status === 409) {
         try {
           const fresh = await fetchPlans();
+          if (id !== seq.current) return; // the selection changed during the reload
           const ids = new Set(fresh.map((row) => row.id));
           setPlans(fresh);
-          setSelected((cur) => cur.filter((id) => ids.has(id)));
+          setSelected((cur) => cur.filter((planId) => ids.has(planId)));
           setResults([]);
           setErr("One of the selected plans was deleted or finished. Pick again.");
         } catch (listErr) {
+          if (id !== seq.current) return; // the selection changed during the reload
           if (listErr instanceof ApiResponseError && listErr.status === 404) {
             setGateClosed(true);
           } else {

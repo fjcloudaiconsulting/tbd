@@ -112,8 +112,16 @@ export interface PurchaseSchedule {
     recent_net: string | null;
     used_net: string;
   };
-  /** 24 billing periods; amounts are what is there at each one's end. */
-  periods: { start: string; end: string; without_plan: string; with_plan: string }[];
+  /** 24 billing periods; amounts are what is there at each one's end, the
+   *  everyday ones what is counted up to it. */
+  periods: {
+    start: string;
+    end: string;
+    everyday_spending: string;
+    everyday_income: string;
+    without_plan: string;
+    with_plan: string;
+  }[];
   purchases: {
     goal_id: number;
     name: string;

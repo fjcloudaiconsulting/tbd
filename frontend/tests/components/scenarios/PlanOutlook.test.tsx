@@ -23,6 +23,8 @@ const periods = (left: number, plan = (_: number) => 0) =>
   Array.from({ length: 24 }, (_, i) => ({
     start: iso(i, 1),
     end: iso(i, 28),
+    everyday_spending: String(500 * (i + 1)),
+    everyday_income: "0.00",
     without_plan: String(1000 + left * (i + 1)),
     with_plan: String(1000 + left * (i + 1) - plan(i)),
   }));
