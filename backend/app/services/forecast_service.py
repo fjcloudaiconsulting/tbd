@@ -1,7 +1,7 @@
 """Forecast service — compute projected month-end from executed + pending + recurring.
 
 Forecast = Settled (what happened) + Pending (committed but not settled) + Upcoming Recurring (will be generated)
-A pending card purchase counts as executed, not as pending (TBD-860); the total is the same.
+A pending card purchase is not spent yet: it stays in the pending half on its expected settlement date.
 
 This gives the user a complete picture of where the month is heading.
 
@@ -17,7 +17,7 @@ because each surface's own tests keep passing.
 import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, not_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.recurring import RecurringTransaction
@@ -26,9 +26,9 @@ from app.services import currency_service, spending_service
 from app.services.date_utils import occurrences_in_window
 from app.services.recurring_filters import active_series_filter, remaining_occurrences
 from app.services.transaction_filters import (
-    card_pending_purchase_filter,
     org_currency_filter,
     reportable_transaction_filter,
+    settled_in_window_filter,
     settlement_date_expr,
     spent_in_window_filter,
 )
@@ -70,9 +70,9 @@ async def compute_forecast(
 
     Returns:
         executed_income: sum of settled income
-        executed_expense: sum of settled expenses and pending card purchases
+        executed_expense: sum of settled expenses
         pending_income: sum of pending income
-        pending_expense: sum of the other pending expenses
+        pending_expense: sum of pending expenses
         recurring_income: projected income from recurring templates
         recurring_expense: projected expenses from recurring templates
         forecast_income: executed + pending + recurring income
@@ -107,8 +107,8 @@ async def compute_forecast(
     )
     currency_clause = org_currency_filter(org_id, currency_scope)
 
-    # ── Executed — settled rows, plus pending card purchases ─────────────
-    # Card purchases count on the purchase day. Other rows count on settlement.
+    # ── Executed — settled rows ─────────────────────────────────────────
+    # Non-card rows count on the transaction date; card rows on settlement.
     #
     # Transfer halves are persisted as type=income/expense with a non-null
     # linked_transaction_id; excluding them keeps executed/pending totals
@@ -118,9 +118,7 @@ async def compute_forecast(
         select(func.coalesce(func.sum(Transaction.amount), 0)).where(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.INCOME,
-            Transaction.status == TransactionStatus.SETTLED,
-            Transaction.settled_date >= p_start,
-            Transaction.settled_date <= window_end,
+            settled_in_window_filter(org_id, p_start, window_end),
             reportable_transaction_filter(),
             currency_clause,
         )
@@ -130,14 +128,11 @@ async def compute_forecast(
         select(func.coalesce(func.sum(Transaction.amount), 0)).where(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.EXPENSE,
-            # Settled, plus pending card purchases (TBD-860). Those are left
-            # out of BOTH pending expense queries below, or they count twice.
             spent_in_window_filter(org_id, p_start, window_end),
             reportable_transaction_filter(),
             currency_clause,
         )
     ) or Decimal("0")
-    pending_not_spent = not_(card_pending_purchase_filter(org_id))
 
     # ── Pending — buckets by effective settled date (the settled-date
     # estimate when set, else purchase date) so pending rows fall in the
@@ -159,7 +154,6 @@ async def compute_forecast(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.PENDING,
-            pending_not_spent,
             settlement_date_expr() >= p_start,
             settlement_date_expr() <= window_end,
             reportable_transaction_filter(),
@@ -290,7 +284,6 @@ async def compute_forecast(
             Transaction.org_id == org_id,
             Transaction.type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.PENDING,
-            pending_not_spent,
             settlement_date_expr() >= p_start,
             settlement_date_expr() <= window_end,
             reportable_transaction_filter(),

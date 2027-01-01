@@ -138,16 +138,17 @@ async def test_reconciles_to_balance(db_session):
 
 
 @pytest.mark.asyncio
-async def test_cash_basis_uses_settled_date(db_session):
+async def test_non_card_settled_counts_on_transaction_date(db_session):
     org, at = await _org(db_session)
     a = await _acct(db_session, org, at, "Chk", 0, date(2026, 1, 1))
-    # dated Jan, settled Feb -> counts in Feb
+    # dated Jan, settled Feb -> counts in Jan: a settled row on a non-card
+    # account is effective on its transaction date.
     await _tx(db_session, org, a, 100, TransactionType.INCOME,
               date(2026, 2, 15), txn_date=date(2026, 1, 20))
     rows, _ = await SRC.build_rows(db_session, org.id, _q([Dimension.MONTH]))
     series = {r["month"]: r["value"] for r in rows}
-    assert "2026-01" in series and series["2026-01"] == 0.0
-    assert series["2026-02"] == 100.0
+    assert "2026-01" in series and series["2026-01"] == 100.0
+    assert "2026-02" not in series
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,8 @@ has not written it yet.
 """
 from __future__ import annotations
 
+import uuid
+
 from datetime import date
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -53,7 +55,7 @@ async def _preview(db, seed, rows, today=JUN_1):
 
 async def _confirm(db, seed, preview_row, *, today=JUN_1, occurrence_id="from_preview"):
     c = preview_row.occurrence_candidates[0]
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["acct_a_id"], default_category_id=seed["cat_id"],
         file_name="bank.csv", source_format="csv",
         rows=[ImportConfirmRow(

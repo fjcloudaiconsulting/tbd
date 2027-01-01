@@ -80,6 +80,12 @@ class AccountBaseline:
     cc_cycles: list[cc_forecast_service.CycleBill] = field(default_factory=list)
     # A validated schedule may start after the last daily point.
     deferred_loan_payment: Point | None = None
+    # TBD-944: the two sides of ``pending_delta`` (pending_in - pending_out), both positive.
+    pending_in: Decimal = Decimal("0")
+    pending_out: Decimal = Decimal("0")
+    # TBD-944: (date, outflow, paid account id) of the card and loan payments this
+    # account funds. Already in its walk; listed so the row adds up on screen.
+    payments_out: list[tuple[datetime.date, Decimal, int]] = field(default_factory=list)
 
     @property
     def end_balance(self) -> Decimal:
@@ -216,6 +222,10 @@ async def baseline(
     )
 
     pending_by_account: dict[int, Decimal] = {}
+    # TBD-944: the same aggregate kept as its two sides, each a positive
+    # magnitude, so a card can print both instead of only the net.
+    pending_in_by_account: dict[int, Decimal] = {}
+    pending_out_by_account: dict[int, Decimal] = {}
     # Unfloored, for the loan's running balance across periods.
     pending_on: dict[int, list[Point]] = {}
     day_deltas: dict[int, dict[datetime.date, Decimal]] = {}
@@ -223,6 +233,13 @@ async def baseline(
         delta = Decimal(str(total or 0))
         if tx_type == TransactionType.EXPENSE:
             delta = -delta
+            pending_out_by_account[account_id] = (
+                pending_out_by_account.get(account_id, Decimal("0")) - delta
+            )
+        else:
+            pending_in_by_account[account_id] = (
+                pending_in_by_account.get(account_id, Decimal("0")) + delta
+            )
         pending_by_account[account_id] = (
             pending_by_account.get(account_id, Decimal("0")) + delta
         )
@@ -339,6 +356,9 @@ async def baseline(
     ]
     cc_payments_by_account: dict[int, list[Point]] = {}
     cc_cycles_by_account: dict[int, list[cc_forecast_service.CycleBill]] = {}
+    # TBD-944: the payments a source account FUNDS (card or loan), listed so
+    # its row reconciles on screen: (due date, positive outflow, paid account).
+    payments_out_by_account: dict[int, list[tuple[datetime.date, Decimal, int]]] = {}
 
     if cc_accounts:
         cc_ids = [a.id for a in cc_accounts]
@@ -395,6 +415,8 @@ async def baseline(
                 _add_day_delta(day_deltas, source.id, pay_date, -outflow, walk_start)
                 _add_day_delta(day_deltas, cc.id, pay_date, outflow, walk_start)
                 cc_payments_by_account.setdefault(cc.id, []).append((pay_date, outflow))
+                payments_out_by_account.setdefault(source.id, []).append(
+                    (pay_date, outflow, cc.id))
 
     # ── Loan projected-payment synthesis (Slice 2) ────────────────────────────
     # Same conserving shape as the CC synthesis above (source drops, loan moves
@@ -524,6 +546,8 @@ async def baseline(
                     _add_day_delta(day_deltas, loan.id, pay_date, applied, walk_start)
                     loan_payments_by_account.setdefault(loan.id, []).append(
                         (pay_date, applied))
+                    payments_out_by_account.setdefault(source.id, []).append(
+                        (pay_date, applied, loan.id))
 
     # ── Day-0 seed correction: future-dated SETTLED rows (TBD-198) ───────────
     # ⚠ ``accounts.balance`` is DATE-AGNOSTIC: a settled row dated the 25th is
@@ -588,6 +612,9 @@ async def baseline(
             deferred_loan_payment=deferred_loan_payments.get(account.id),
             recurring_lines=recurring_lines_by_account.get(account.id, []),
             points=points,
+            pending_in=pending_in_by_account.get(account.id, Decimal("0")),
+            pending_out=pending_out_by_account.get(account.id, Decimal("0")),
+            payments_out=payments_out_by_account.get(account.id, []),
         ))
         # Every account walks the same dates, so a currency series is the
         # index-wise sum of ITS accounts' points and nothing else.

@@ -1287,12 +1287,12 @@ async def test_simulate_custom_events_does_not_mutate_any_real_table(
 
 
 @pytest.mark.asyncio
-async def test_world_state_history_buckets_by_effective_settled_date(
+async def test_world_state_history_buckets_non_card_by_transaction_date(
     session_factory,
 ):
-    """build_world_state's 12-month per-account cashflow history must
-    bucket a GBLT (dated in month X, settled in month Y) by its SETTLED
-    month, and include rows the window only admits via the settled date.
+    """build_world_state's 12-month per-account cashflow history buckets a
+    settled row on a non-card account (dated in month X, settled in month Y)
+    by its transaction month, and admits rows only via the effective date.
     """
     from app.models.transaction import TransactionStatus, TransactionType
 
@@ -1342,7 +1342,8 @@ async def test_world_state_history_buckets_by_effective_settled_date(
         state = await build_world_state(db, org_id=org_id, user_id=user_id)
 
     keyed = {(p.year, p.month): p for p in state.history if p.account_id == acc_id}
-    # Bucketed into the SETTLED month, not the raw (anchor) month.
-    assert (settled_date_val.year, settled_date_val.month) in keyed
-    assert (raw_date.year, raw_date.month) not in keyed
-    assert keyed[(settled_date_val.year, settled_date_val.month)].net == Decimal("-459.68")
+    # Non-card settled rows bucket into the TRANSACTION month, not the
+    # settled month.
+    assert (raw_date.year, raw_date.month) in keyed
+    assert (settled_date_val.year, settled_date_val.month) not in keyed
+    assert keyed[(raw_date.year, raw_date.month)].net == Decimal("-459.68")

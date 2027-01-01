@@ -94,7 +94,7 @@ class TransactionSearchArgs(_Args):
     spent: bool = Field(
         default=False,
         description=(
-            "Only rows that count as spent: settled rows and pending credit card purchases. "
+            "Only rows that count as spent: settled rows. "
             "Use it, without status, to list the rows behind a spent figure."
         ),
     )
@@ -219,7 +219,7 @@ register(ToolSpec(
     mirrors_route=("GET", "/api/v1/transactions/spending-by-category"),
     description=(
         "Expense per category for a billing period (default: the open period): "
-        "settled rows and pending credit card purchases."
+        "settled rows."
     ),
     run=_spending_by_category,
 ))

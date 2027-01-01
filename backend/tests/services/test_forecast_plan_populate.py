@@ -583,7 +583,7 @@ async def test_refresh_does_not_duplicate_manual_items(session_factory):
 
 @pytest.mark.asyncio
 async def test_history_buckets_by_effective_settled_date(session_factory):
-    """A GBLT (dated 2026-01-31, settled 2026-02-15) falls in the Feb
+    """A card GBLT (dated 2026-01-31, settled 2026-02-15) falls in the Feb
     history month by its SETTLED date — it's both inside the [Feb 1, May 1)
     history window and bucketed into Feb, not Jan. Paired with a Mar settled
     row that gives the 2nd month the 2-month minimum needs, so the plan line
@@ -592,10 +592,18 @@ async def test_history_buckets_by_effective_settled_date(session_factory):
     seed = await _seed(session_factory)
 
     async with session_factory() as db:
+        card_type = AccountType(org_id=seed["org_id"], name="Card",
+                                slug="credit_card", is_system=True)
+        db.add(card_type)
+        await db.flush()
+        card = Account(org_id=seed["org_id"], account_type_id=card_type.id,
+                       name="Visa", balance=Decimal("0"))
+        db.add(card)
+        await db.flush()
         # GBLT: dated Jan 31 (before the Feb-1 history floor on raw date),
-        # settled Feb 15 (inside the window, buckets to Feb).
+        # settled Feb 15 (inside the window, buckets to Feb on a card).
         db.add(_tx(
-            org_id=seed["org_id"], account_id=seed["account_id"],
+            org_id=seed["org_id"], account_id=card.id,
             category_id=seed["groceries_id"], amount=200,
             date=datetime.date(2026, 1, 31),
             settled_date=datetime.date(2026, 2, 15),

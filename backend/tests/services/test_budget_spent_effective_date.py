@@ -1,12 +1,10 @@
 """Budget spend bucketing aligns to effective_period_date_expr().
 
 For SETTLED rows (pending card purchases are in ``test_pending_card_spent``)
-settled_date is always
-populated, so switching the period predicate from a raw ``settled_date``
-comparison to ``effective_period_date_expr()`` (= coalesce(settled_date,
-date)) is behavior-identical. These tests are the regression guard for that
-alignment: a GBLT (dated in May, settled in June) must count in its SETTLED
-month, both before and after the swap.
+a non-card account counts on its own ``date``, and a card account on
+``settled_date``. These tests are the regression guard for that split: a GBLT
+on a non-card account (dated in May, settled in June) counts in its DATED
+month, while the same row on a card counts in its settled month.
 """
 from __future__ import annotations
 
@@ -71,14 +69,51 @@ async def _seed(factory) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_compute_spent_buckets_gblt_by_settled_month(session_factory):
-    """A SETTLED expense dated 2026-05-31 but settled 2026-06-15 counts in
-    the June budget period, not the May one.
+async def test_compute_spent_buckets_gblt_by_dated_month(session_factory):
+    """A SETTLED non-card expense dated 2026-05-31 but settled 2026-06-15
+    counts in the May budget period, on its transaction date.
     """
     seed = await _seed(session_factory)
     async with session_factory() as db:
         db.add(Transaction(
             org_id=seed["org_id"], account_id=seed["account_id"],
+            category_id=seed["cat_id"], description="GBLT",
+            amount=Decimal("459.68"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED,
+            date=datetime.date(2026, 5, 31),
+            settled_date=datetime.date(2026, 6, 15),
+        ))
+        await db.commit()
+
+    async with session_factory() as db:
+        june = await budget_service._compute_spent(
+            db, seed["org_id"], seed["cat_id"],
+            datetime.date(2026, 6, 1), datetime.date(2026, 6, 30),
+        )
+        may = await budget_service._compute_spent(
+            db, seed["org_id"], seed["cat_id"],
+            datetime.date(2026, 5, 1), datetime.date(2026, 5, 31),
+        )
+    assert may == Decimal("459.68")  # counted in its dated month
+    assert june == Decimal("0")      # not in the settled month
+
+
+@pytest.mark.asyncio
+async def test_compute_spent_buckets_a_card_gblt_by_settled_month(session_factory):
+    """The same row on a credit card counts in the June budget period, on its
+    settlement date."""
+    seed = await _seed(session_factory)
+    async with session_factory() as db:
+        card_type = AccountType(org_id=seed["org_id"], name="Card",
+                                slug="credit_card", is_system=True)
+        db.add(card_type)
+        await db.flush()
+        card = Account(org_id=seed["org_id"], account_type_id=card_type.id,
+                       name="Visa", balance=Decimal("0"), currency="EUR")
+        db.add(card)
+        await db.flush()
+        db.add(Transaction(
+            org_id=seed["org_id"], account_id=card.id,
             category_id=seed["cat_id"], description="GBLT",
             amount=Decimal("459.68"), type=TransactionType.EXPENSE,
             status=TransactionStatus.SETTLED,

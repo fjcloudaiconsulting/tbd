@@ -611,6 +611,7 @@ async def test_confirm_creates_import_batch_and_response_includes_id(
         "default_category_id": category_id,
         "file_name": "real-export.csv",
         "source_format": "csv",
+        "idempotency_key": "1e2d3c4b-5a6f-4e7d-8c9b-001122334455",
         "rows": [
             {
                 "row_number": 1,
@@ -670,11 +671,44 @@ async def test_confirm_rejects_missing_file_name(session_factory):
         "account_id": 1,
         "default_category_id": 1,
         "source_format": "csv",
+        "idempotency_key": "1e2d3c4b-5a6f-4e7d-8c9b-001122334455",
         "rows": [],
     }
     with TestClient(app) as client:
         resp = client.post("/api/v1/import/confirm", json=payload)
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_confirm_rejects_missing_idempotency_key(session_factory):
+    """Schema gate: ``idempotency_key`` is REQUIRED (TBD-752). A confirm
+    payload that omits it returns 422 and imports nothing."""
+    org_id, _ = await _seed_user(session_factory)
+    app = _make_app(session_factory)
+    payload = {
+        "account_id": 1,
+        "default_category_id": 1,
+        "file_name": "x.csv",
+        "source_format": "csv",
+        "rows": [
+            {
+                "row_number": 1,
+                "date": "2026-05-10",
+                "description": "Albert Heijn",
+                "amount": 12.50,
+                "type": "expense",
+                "action": "create",
+            }
+        ],
+    }
+    with TestClient(app) as client:
+        resp = client.post("/api/v1/import/confirm", json=payload)
+    assert resp.status_code == 422
+    from app.models.import_batch import ImportBatch
+    from app.models.transaction import Transaction
+    async with session_factory() as db:
+        assert (await db.execute(select(Transaction))).scalars().all() == []
+        assert (await db.execute(select(ImportBatch))).scalars().all() == []
 
 
 @pytest.mark.asyncio
@@ -688,6 +722,7 @@ async def test_confirm_rejects_bad_source_format(session_factory):
         "default_category_id": 1,
         "file_name": "x.csv",
         "source_format": "xlsx",
+        "idempotency_key": "1e2d3c4b-5a6f-4e7d-8c9b-001122334455",
         "rows": [],
     }
     with TestClient(app) as client:

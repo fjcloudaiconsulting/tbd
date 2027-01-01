@@ -499,7 +499,7 @@ describe("TBD-221 — CustomDashboard shell (DashboardDataProvider)", () => {
     expect(drill).toContain("category_match=subtree");
     expect(drill).toContain("reportable=true");
     expect(drill).toContain("type=expense");
-    // Settled rows plus pending card purchases, as the slice counts them.
+    // Settled rows, as the slice counts them.
     expect(drill).toContain("spent=true");
     expect(drill).not.toContain("status=");
     // ⚠ The window is the ROLLUP's, not the client `monthTo`.
@@ -1028,7 +1028,7 @@ describe("TBD-221 — LegacyDashboard shell (app/dashboard/page.tsx)", () => {
     expect(drill).toContain("category_match=subtree");
     expect(drill).toContain("reportable=true");
     expect(drill).toContain("type=expense");
-    // Settled rows plus pending card purchases, as the slice counts them.
+    // Settled rows, as the slice counts them.
     expect(drill).toContain("spent=true");
     expect(drill).not.toContain("status=");
     expect(drill).toContain(`date_to=${ROLLUP_END}`);

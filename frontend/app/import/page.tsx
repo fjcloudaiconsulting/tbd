@@ -375,7 +375,7 @@ function ImportPageContent() {
           // the field).
           file_name: preview.file_name,
           source_format: preview.source_format ?? "csv",
-          idempotency_key: confirmKey || undefined,
+          idempotency_key: confirmKey,
         }),
         timeoutMs: IMPORT_REQUEST_TIMEOUT_MS,
       });

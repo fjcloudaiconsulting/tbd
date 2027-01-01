@@ -14,7 +14,7 @@ from app.database import get_db
 from app.deps import get_current_user, get_session_factory
 from app.models.billing import BillingPeriod
 from app.models.settings import OrgSetting
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, TransactionStatus
 from app.models.user import Organization, Role, User
 from app.rate_limit import get_client_ip
 from app.schemas.billing_roster import (
@@ -59,7 +59,7 @@ from app.services.settings_service import (
     FORECAST_INPUT_GRANULARITY_KEY,
 )
 from app.services.transaction_filters import (
-    card_purchase_filter,
+    card_account_filter,
     org_currency_filter,
     reportable_transaction_filter,
     settled_in_window_filter,
@@ -689,16 +689,28 @@ async def _roster_transaction_count(
     start: datetime.date,
     counting_through: datetime.date | None,
 ) -> int:
-    """Match the unfiltered transaction list while keeping both date ranges indexable."""
-    use_date = or_(Transaction.settled_date.is_(None), card_purchase_filter(org_id))
+    """Match the unfiltered transaction list while keeping both date ranges indexable.
+
+    The list buckets on the effective date: ``settled_date`` for card rows and
+    pending rows that have one, ``date`` for everything else (a settled row on
+    a non-card account included). ``use_settled`` mirrors that expression with
+    one range per indexed column.
+    """
+    use_settled = and_(
+        Transaction.settled_date.is_not(None),
+        or_(
+            card_account_filter(org_id),
+            Transaction.status != TransactionStatus.SETTLED,
+        ),
+    )
     settled_branch = select(Transaction.id).where(
         Transaction.org_id == org_id,
-        ~use_date,
+        use_settled,
         Transaction.settled_date >= start,
     )
     purchase_branch = select(Transaction.id).where(
         Transaction.org_id == org_id,
-        use_date,
+        ~use_settled,
         Transaction.date >= start,
     )
     if counting_through is not None:

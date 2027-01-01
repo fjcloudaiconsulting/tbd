@@ -344,8 +344,7 @@ class TransferCandidatesResponse(BaseModel):
 
 
 class SpendingCategoryRow(BaseModel):
-    """One category's reportable expense inside a billing period: settled rows
-    and pending card purchases (TBD-860).
+    """One category's reportable expense inside a billing period: settled rows.
 
     ``executed`` is a string (a string-serialised Decimal), matching the wire
     contract ``ForecastCategoryRow`` already uses for the same number.
