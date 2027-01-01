@@ -454,10 +454,10 @@ register(route_tool(
 # ── the lifecycle (TBD-602 routes, TBD-604) ───────────────────────────────
 #
 # Finish and an active plan's Delete wind the plan down
-# (``plan_lifecycle_service._wind_down``): each live funding series stopped
-# as ``recurring_stop`` stops one (its pending occurrences from today on
-# deleted, the rest leaving the series), and the plan's Budgets after the
-# open period deleted. Start's preview names every row its steps create,
+# (``plan_lifecycle_service._wind_down``): each live funding series of a goal
+# that is on stopped as ``recurring_stop`` stops one (its pending occurrences
+# from today on deleted, the rest leaving the series), and the plan's Budgets
+# after the open period deleted. Start's preview names every row its steps create,
 # from the service's read-only halves (``master_plan``, ``tag_plan``,
 # ``goal_steps``, ``budget_plan``; TBD-604).
 
@@ -466,6 +466,8 @@ async def _wind_down(ctx: ToolContext, plan: Scenario) -> list[Change]:
     out: list[Change] = []
     seen: set[int] = set()
     for goal in await plan_draft_service.list_goals(ctx.db, plan=plan):
+        if not goal.enabled:
+            continue  # its link is the household's own, as in the service's ``_wind_down``
         series = goal.funding_recurring_id and await ctx.db.get(RecurringTransaction, goal.funding_recurring_id)
         if series and series.org_id == plan.org_id and series.is_active and series.id not in seen:
             seen.add(series.id)

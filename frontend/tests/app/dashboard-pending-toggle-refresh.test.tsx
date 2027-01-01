@@ -205,7 +205,7 @@ describe("DashboardPage — pending refetch on status toggle (L3.4)", () => {
     );
   });
 
-  it.each([["credit_card", "2026-05-01"], ["checking", "2026-05-15"]])(
+  it.each([["credit_card", "2026-05-15"], ["checking", "2026-05-01"]])(
     "links to the period date for a %s expense", async (slug, day) => {
       const CC_TX = {
         ...SETTLED_TX,

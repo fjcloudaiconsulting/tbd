@@ -1,7 +1,7 @@
 """Budget service — CRUD and spend computation.
 
 Budgets are allocated at the master category level per billing period.
-Spend is computed by summing settled expenses and pending card purchases
+Spend is computed by summing settled expenses
 across all subcategories of that master within the period dates.
 """
 
@@ -47,8 +47,7 @@ async def _compute_spent(
     currency_scope: dict | None = None,
 ) -> Decimal:
     """Sum what is spent in a master category and all its subcategories: settled
-    card purchases (including pending) by purchase day, other settled expenses
-    by settlement day.
+    card expenses by settlement day, other settled expenses by transaction day.
 
     ``period_end`` is the **spend window end**, not the period row's stored
     ``end_date``. Every caller resolves it through
@@ -78,7 +77,7 @@ async def _compute_spent(
     # `period_end=None` means UNBOUNDED for settled rows, and after TBD-240 it
     # no longer means "the period is open": an open period with a later period
     # on the roster is bounded at that period's start minus one day, floored at
-    # today. (A pending card purchase always has an end: see the filter.)
+    # today.
     #
     # For every caller that resolves its bound through
     # `billing_service.period_spend_window_end`, `None` now narrows to exactly

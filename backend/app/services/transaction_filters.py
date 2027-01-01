@@ -41,7 +41,6 @@ from sqlalchemy.orm import aliased
 
 from app.models.account import Account, AccountType
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
-from app.services.date_utils import roster_tail_end
 
 
 # L3.2 Wave 2B (PR #247 P1): states whose rows are excluded from
@@ -291,8 +290,10 @@ def settlement_date_expr():
     return func.coalesce(Transaction.settled_date, Transaction.date)
 
 
-def card_purchase_filter(org_id: int | None = None):
-    """Card expenses only. A transfer leg, adjustment or refund is not a purchase."""
+def card_account_filter(org_id: int | None = None):
+    """SQL clause: rows on a credit card account, of any type — purchases,
+    refunds and transfer legs alike. What a card row is is decided by its
+    account, not by its type."""
     cards = (
         select(Account.id)
         .join(AccountType, AccountType.id == Account.account_type_id)
@@ -302,45 +303,48 @@ def card_purchase_filter(org_id: int | None = None):
         )
         .correlate(Transaction)
     )
-    return and_(
-        Transaction.type == TransactionType.EXPENSE,
-        Transaction.linked_transaction_id.is_(None),
-        Transaction.is_manual_adjustment.is_(False),
-        Transaction.account_id.in_(cards),
-    )
+    return Transaction.account_id.in_(cards)
 
 
 def effective_period_date_expr():
-    """Spending, history and reports use the purchase day for card purchases.
+    """Spending, history and reports bucket a row on its effective date:
+    ``date`` for a settled row on a non-card account, else
+    ``coalesce(settled_date, date)``.
 
-    Statements and automatic settlement use settlement_date_expr instead.
+    Card rows — whatever their status — are effective on the settlement date:
+    a pending card purchase is not spent yet and stays in the pending half on
+    its expected date. Pending rows on non-card accounts likewise bucket on
+    the expected date. Statements and automatic settlement use
+    settlement_date_expr instead.
     """
-    return case((card_purchase_filter(), Transaction.date), else_=settlement_date_expr())
-
-
-def card_pending_purchase_filter(org_id: int):
-    """A pending card purchase already counts as spent (TBD-860)."""
-    return and_(Transaction.status == TransactionStatus.PENDING, card_purchase_filter(org_id))
+    return case(
+        (
+            and_(
+                Transaction.status == TransactionStatus.SETTLED,
+                not_(card_account_filter()),
+            ),
+            Transaction.date,
+        ),
+        else_=settlement_date_expr(),
+    )
 
 
 def spent_status_filter(org_id: int):
     """SQL clause: rows that count as spent, whatever their date: SETTLED ones
-    and pending card purchases. An aggregate wants ``spent_in_window_filter``."""
-    return or_(
-        Transaction.status == TransactionStatus.SETTLED,
-        card_pending_purchase_filter(org_id),
-    )
+    only. A pending card purchase is not spent yet. An aggregate wants
+    ``spent_in_window_filter``."""
+    return Transaction.status == TransactionStatus.SETTLED
 
 
 def settled_in_window_filter(org_id: int, start: datetime.date, end: datetime.date | None):
     """Keep the date ranges on the indexed columns, including an open roster tail."""
-    card = card_purchase_filter(org_id)
-    purchase = and_(card, Transaction.date >= start)
-    other = and_(~card, Transaction.settled_date >= start)
+    card = card_account_filter(org_id)
+    on_card = and_(card, Transaction.settled_date >= start)
+    other = and_(~card, Transaction.date >= start)
     if end is not None:
-        purchase = and_(purchase, Transaction.date <= end)
-        other = and_(other, Transaction.settled_date <= end)
-    return and_(Transaction.status == TransactionStatus.SETTLED, or_(purchase, other))
+        on_card = and_(on_card, Transaction.settled_date <= end)
+        other = and_(other, Transaction.date <= end)
+    return and_(Transaction.status == TransactionStatus.SETTLED, or_(on_card, other))
 
 
 def spent_in_window_filter(
@@ -353,18 +357,9 @@ def spent_in_window_filter(
     It says nothing about type, reportability or currency.
 
     ``end=None`` is the roster tail (``billing_service.period_spend_window_end``)
-    and leaves SETTLED rows unbounded. A pending purchase planned for next month
-    must not count in this one (owner's rule), so it stops at
-    ``roster_tail_end``, where the donut and the forecast stop.
+    and leaves SETTLED rows unbounded, as before.
     """
-    return or_(
-        settled_in_window_filter(org_id, start, end),
-        and_(
-            card_pending_purchase_filter(org_id),
-            Transaction.date >= start,
-            Transaction.date <= (end if end is not None else roster_tail_end(start)),
-        ),
-    )
+    return settled_in_window_filter(org_id, start, end)
 
 
 def is_reportable_transaction(tx: Transaction) -> bool:

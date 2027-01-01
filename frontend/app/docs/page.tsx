@@ -180,9 +180,9 @@ export default async function DocsPage() {
               </li>
               <li>
                 <strong>Transactions.</strong> Card purchases count toward
-                your budget on the purchase date. The settlement date decides
-                which card statement includes the purchase. Other transactions
-                count when they settle or are expected to settle.
+                your budget once they settle, on the settlement date. The
+                settlement date also decides which card statement includes the
+                purchase. Other transactions count on the transaction date.
               </li>
               <li>
                 <strong>Recurring transactions.</strong> Templates that
@@ -282,9 +282,9 @@ export default async function DocsPage() {
             <p>
               The dashboard summarizes the period with an On Track
               verdict that anchors on what you have actually spent, not
-              just what is projected. Spent means settled transactions
-              plus card purchases that are still pending: that money is
-              already committed. Below the verdict, a Forecast
+              just what is projected. Spent means settled transactions:
+              a pending card purchase is not spent yet, it shows in the
+              forecast&#39;s pending part. Below the verdict, a Forecast
               card shows your expected month-end balance per account
               (current balance plus everything still expected in the
               period: pending items, projected card and loan payments,
@@ -418,8 +418,8 @@ export default async function DocsPage() {
               lower if life has been quiet and not many bills are
               scheduled. Treat Projected as a heads-up, not a verdict.
               The dashboard&#39;s On Track verdict reads from what you
-              have actually spent (settled transactions and pending card
-              purchases), so a noisy projection won&#39;t alarm you
+              have actually spent (settled transactions), so a noisy
+              projection won&#39;t alarm you
               before any money has been spent.
             </p>
 
@@ -504,10 +504,9 @@ export default async function DocsPage() {
             <p>
               The Dashboard is the household summary screen. The On Track
               hero tile reads from what you have actually spent in the
-              current billing period, including card purchases that are
-              still pending, so it stays calm even when other pending
-              charges or upcoming recurring bills make the projection
-              jumpy. Below the hero, the Accounts strip shows balance
+              current billing period, settled transactions only, so it
+              stays calm even when pending charges or upcoming recurring
+              bills make the projection jumpy. Below the hero, the Accounts strip shows balance
               plus pending per account, and a Forecast card shows the
               expected month-end balance for each account. Three cards
               underneath summarize spending by category, budget
@@ -620,12 +619,15 @@ export default async function DocsPage() {
             </p>
             <ul>
               <li>
-                A Dec 26 purchase counts once in December&#39;s budget,
-                forecast and reports, even if it is still pending or posts on
-                Jan 2. If the card puts it on a different statement, edit
-                the settlement date in Transactions and keep the purchase
-                date. A charge posted on the 25th goes on that closing
-                statement. A charge posted on the 26th goes on the next one.
+                A Dec 26 purchase counts in December&#39;s budget, forecast
+                and reports once it settles, on its settlement date. While
+                it is still pending it is not spent yet; it shows in the
+                forecast&#39;s pending part on its expected settlement date.
+                If it posts on a different day than expected, edit the
+                settlement date in Transactions. That moves it to another
+                period, and it decides the statement too: a charge posted on
+                the 25th goes on that closing statement, one posted on the
+                26th on the next.
               </li>
               <li>
                 Card payments are transfers between your accounts, so

@@ -2,9 +2,11 @@
 reconciliation, and goal toggles that re-project.
 
 * **Actual** is ``projection_kernel.baseline`` over the books, no overlays.
-* **With plans** is the baseline less the funding series of every goal toggled
-  OFF (their frontier AND their generated pending rows, via
-  ``exclude_recurring_ids``), plus the overlays of the plans passed in.
+* **With plans** is the baseline less the funding series Start made for every
+  goal toggled OFF (their frontier AND their generated pending rows, via
+  ``exclude_recurring_ids``), plus the overlays of the plans passed in. Any
+  other series an off goal links to is the household's own, and stays
+  (``_unlink_household_series``).
 * The curves are the **free pool**: active non-liability accounts in the plan
   currency that are no goal's account. Goal accounts are projected beside it.
 
@@ -42,8 +44,8 @@ goal's ``target_date``),
 ``annualised = under_over x 12``. Month 0's net runs from the walk's opening
 seed, so it covers the rest of the current month only: what the month has
 already paid towards a budget or goal comes off month 0's target (TBD-886).
-Pending card purchases count towards the budget because the card bill already
-includes them (TBD-913).
+A pending card purchase does not count towards a budget until it settles; the
+card bill still charges it on the payment date.
 """
 
 import datetime
@@ -57,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.category import Category
 from app.models.recurring import RecurringTransaction
-from app.models.scenario import PlanGoal, PlanGoalKind, Scenario
+from app.models.scenario import PlanGoal, PlanGoalKind, Scenario, ScenarioStatus
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.services import cc_forecast_service, projection_kernel
 from app.services.cc_cycle_service import resolve_cycle_for_account
@@ -68,10 +70,8 @@ from app.services.projection_kernel import _CENTS, Point, _recurring_legs
 from app.services.recurring_filters import active_series_filter, has_remaining_occurrences, remaining_occurrences
 from app.services.transaction_filters import (
     balance_contribution_filter,
-    card_pending_purchase_filter,
     effective_period_date_expr,
     non_reverted_transaction_filter,
-    not_pending_of_series_filter,
     reportable_transaction_filter,
     settlement_date_expr,
     signed_amount_expr,
@@ -160,14 +160,6 @@ def _sum_points(series: Iterable[Sequence[Point]], dates: Sequence[datetime.date
     return list(zip(dates, totals))
 
 
-def _pending_card_spend_this_month(org_id: int, walk_start: datetime.date):
-    """The same purchases must reduce the budget and help identify its funding card."""
-    return and_(
-        card_pending_purchase_filter(org_id),
-        Transaction.date.between(_month_of(walk_start), walk_start),
-    )
-
-
 async def _already_paid(
     db: AsyncSession, org_id: int, plans: Sequence[Scenario], goals: Sequence[PlanGoal],
     to_buy: Sequence[PlanGoal], walk_start: datetime.date, in_currency: set[int],
@@ -208,28 +200,22 @@ async def _already_paid(
     eff = effective_period_date_expr()
     rows = await db.execute(select(
         Transaction.recurring_id, Transaction.category_id, Transaction.account_id,
-        Transaction.date, eff, signed_amount_expr(),
+        eff, signed_amount_expr(),
     ).where(
         Transaction.org_id == org_id, Transaction.account_id.in_(in_currency),
-        or_(eff >= start, Transaction.date >= start),
-        # A claimed series already funds its allocation. Only unclaimed card
-        # purchases count towards a category budget before settlement.
-        or_(Transaction.status == TransactionStatus.SETTLED, and_(
-            _pending_card_spend_this_month(org_id, walk_start),
-            Transaction.category_id.in_(budget_of.keys() - goal_categories),
-            not_pending_of_series_filter(owner),
-        )),
+        eff >= start,
+        Transaction.status == TransactionStatus.SETTLED,
         or_(and_(Transaction.recurring_id.in_(owner), balance_contribution_filter()),
             and_(Transaction.category_id.in_(categories), reportable_transaction_filter())),
     ))
     # Month None: dated after today, so the walk lays it and no month has it yet.
     own: dict[tuple[tuple[int, int | None], datetime.date | None], Decimal] = {}
     loose: dict[tuple[int, datetime.date | None], list[Point]] = {}
-    for rid, category_id, account_id, day, on, amount in rows.all():
+    for rid, category_id, account_id, on, amount in rows.all():
         on, amount = projection_kernel._as_date(on), -Decimal(str(amount))
         month = _month_of(on) if on <= walk_start else None
         if rid not in owner:
-            loose.setdefault((category_id, month), []).append((projection_kernel._as_date(day), amount))
+            loose.setdefault((category_id, month), []).append((on, amount))
         elif account_id == source[rid]:  # the other half of a transfer is not a second payment
             own[owner[rid], month] = own.get((owner[rid], month), _ZERO) + amount
 
@@ -253,7 +239,7 @@ async def _already_paid(
                 out[key] = out.get(key, _ZERO) + take
         for g in lumps:
             if g.category_id == category_id:
-                before = sum((amount for day, amount in spending if day < since[g.scenario_id]), _ZERO)
+                before = sum((amount for on, amount in spending if on < since[g.scenario_id]), _ZERO)
                 unclaimed[g.id] += total - before - max(_ZERO, taken - before)
     given: dict[int, Decimal] = {}
     for g in lumps:
@@ -270,6 +256,28 @@ async def _paid_series(db: AsyncSession, org_id: int, recurring_ids: Iterable[in
         Transaction.org_id == org_id, Transaction.recurring_id.in_(list(recurring_ids)),
         Transaction.status == TransactionStatus.SETTLED, balance_contribution_filter(),
     ))).all())
+
+
+async def _unlink_household_series(
+    db: AsyncSession, org_id: int, goals: Iterable[PlanGoal],
+) -> list[PlanGoal]:
+    """``goals``, each one that is off without its link unless Start made that
+    series (TBD-921): a bill the household already had is still paid. Start
+    makes none for a goal that is off, and a started plan cannot switch one
+    off, so Start made it only where the goal is stored as on in an active
+    plan, and is off for this projection only."""
+    goals = list(goals)
+    linked = [g.id for g in goals if not g.enabled and g.funding_recurring_id is not None]
+    if not linked:
+        return goals
+    made = set((await db.scalars(select(PlanGoal.id).join(
+        Scenario, Scenario.id == PlanGoal.scenario_id).where(
+        PlanGoal.org_id == org_id, PlanGoal.id.in_(linked), PlanGoal.enabled.is_(True),
+        Scenario.status == ScenarioStatus.ACTIVE))).all())
+    # Copies: a caller's goals can be rows of its session.
+    return [g if g.id not in linked or g.id in made else PlanGoal(**{
+        c.key: getattr(g, c.key) for c in PlanGoal.__mapper__.column_attrs} | {"funding_recurring_id": None})
+        for g in goals]
 
 
 async def project(
@@ -289,7 +297,7 @@ async def project(
         raise ValueError("plans must share one currency")
     (currency,) = currencies
     plan_ids = {p.id for p in plans}
-    goals = [g for g in goals if g.scenario_id in plan_ids]
+    goals = await _unlink_household_series(db, org_id, (g for g in goals if g.scenario_id in plan_ids))
     enabled = [g for g in goals if g.enabled]
     excluded = sorted({g.funding_recurring_id for g in goals
                        if not g.enabled and g.funding_recurring_id is not None})
@@ -449,8 +457,8 @@ async def project(
 
     # The funding card of a plan's category budget (TBD-852): the pool-paid
     # card that carried more than half of the category's reportable expense
-    # in the 92 days before the walk (settled plus this month's pending card
-    # purchases), across all accounts in this currency and direct subcategories.
+    # in the 92 days before the walk, across all accounts in this currency
+    # and direct subcategories.
     # Without a majority the budget keeps the 1st.
     funding_card: dict[int, projection_kernel.AccountBaseline] = {}
     plan_cat_ids = {p.category_id for p in plans
@@ -471,8 +479,7 @@ async def project(
             Transaction.category_id.in_(set().union(*cats_of.values())),
             Transaction.account_id.in_(in_currency),
             Transaction.type == TransactionType.EXPENSE,
-            or_(Transaction.status == TransactionStatus.SETTLED,
-                _pending_card_spend_this_month(org_id, base.walk_start)),
+            Transaction.status == TransactionStatus.SETTLED,
             reportable_transaction_filter(),
             # Claimed series fund the plan separately, so they do not
             # identify the account that pays the remaining amount.
@@ -738,7 +745,7 @@ async def lifetime(
     months = [_month_of(base.walk_start) + relativedelta(months=m) for m in range(n)]
     index = {month: m for m, month in enumerate(months)}
     plan_ids = {p.id for p in plans}
-    goals = [g for g in goals if g.scenario_id in plan_ids]
+    goals = await _unlink_household_series(db, org_id, (g for g in goals if g.scenario_id in plan_ids))
     enabled = [g for g in goals if g.enabled]
     by_id = {a.account.id: a for a in base.accounts}
     buckets = {None: proj.with_plans, **proj.goal_accounts}  # None: the free pool

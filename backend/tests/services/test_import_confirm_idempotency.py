@@ -326,17 +326,11 @@ async def test_confirm_that_imports_nothing_leaves_no_batch(db, factory, seed, s
     assert (await _state(factory, seed))["batches"] == []
 
 
-async def test_confirm_without_a_key_still_imports_in_chunks(db, factory, seed, small_chunks):
-    rows = _rows(5)
-    result = await import_service.execute_import(
-        db, seed["org_id"], _body(seed, rows, key=None), user_id=seed["user_id"]
-    )
-    assert result.imported_count == 5 and not result.replayed
-    state = await _state(factory, seed)
-    assert state["tx"] == 5 and state["unlinked"] == 0
-    assert state["balance"] == _expected_balance(rows)
-    (batch,) = state["batches"]
-    assert batch.id == result.import_id and batch.row_count == 5
+async def test_a_confirm_body_without_a_key_is_rejected(seed):
+    """TBD-752: the key is no longer optional — a confirm body that omits it
+    fails validation before the service runs."""
+    with pytest.raises(PydanticValidationError):
+        _body(seed, _rows(5), key=None)
 
 
 async def test_service_call_without_user_commits_every_chunk(db, factory, seed, small_chunks):

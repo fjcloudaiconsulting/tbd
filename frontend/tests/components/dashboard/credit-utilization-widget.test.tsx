@@ -212,6 +212,8 @@ describe("CreditUtilizationWidget", () => {
             account_type_slug: "credit_card",
             balance: "-300",
             pending_delta: "0",
+            pending_in: "0",
+            pending_out: "0",
             expected_month_end_balance: "-300",
             cc_payments: [{ amount: "300.00", date: "2026-07-15" }],
           },

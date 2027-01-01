@@ -193,8 +193,8 @@ async def _compute_actuals_batch(
 
     # Single query: sum by (category_id, type) for all relevant categories.
     # Match budget_service rules so plan actuals and budget spent agree:
-    #   - card purchases count on purchase day, even while pending.
-    #   - other rows count on settlement, including card refunds.
+    #   - settled card rows count on settlement day, refunds included.
+    #   - other settled rows count on transaction day.
     #   - linked_transaction_id IS NULL excludes transfer halves so a
     #     budgeted category isn't inflated by an account-to-account move.
     q = select(
@@ -257,7 +257,7 @@ async def _build_response(
     #     is for queries only, and `ForecastPlanResponse.period_end` keeps
     #     meaning "what the period row says".
     #   * `window_end` — the spend window. `_compute_actuals_batch` sums
-    #     SETTLED rows and pending card purchases, so leaving it on `p_end`
+    #     SETTLED rows, so leaving it on `p_end`
     #     let an open period's actuals run unbounded forward and swallow every
     #     future stub's window.
     #
