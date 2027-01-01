@@ -15,6 +15,7 @@ import enum
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 
 import logging
 from sqlalchemy import and_, case, exists, func, or_, select, update
@@ -963,6 +964,25 @@ async def update_transaction(
     earlier updates (InnoDB rolls the whole transaction back) and let the
     caller commit the rest.
     """
+    # TBD-906: a "this and future" date move re-budgets the plans this series
+    # funds inside this transaction (``series_moved``, just before the
+    # commit). Take the plan locks FIRST, before the step-1 preview and any
+    # row lock, as ``update_recurring`` does: every plan write locks the org's
+    # plan rows before it touches a series or a transaction, so the single
+    # order stays plans -> transaction rows -> template.
+    # Local import: plan_lifecycle_service imports this module at load.
+    from app.services import plan_lifecycle_service
+    if body.series_scope == "future":
+        tx_recurring_id = await db.scalar(
+            select(Transaction.recurring_id).where(
+                Transaction.id == transaction_id, Transaction.org_id == org_id
+            )
+        )
+        if tx_recurring_id is not None:
+            if funders := await plan_lifecycle_service._spend_funders(
+                    db, org_id, tx_recurring_id):
+                await plan_lifecycle_service.lock(db, funders[0][0])
+
     # 1. Pre-read to discover partner (unlocked) and lock both in sorted ID order
     preview = await db.scalar(
         select(Transaction).where(
@@ -1162,6 +1182,10 @@ async def update_transaction(
             .with_for_update()
             .execution_options(populate_existing=True)
         )).scalar_one()
+        # TBD-906: what ``_payments`` reads, as it stood before the date move
+        # is applied, for ``series_moved`` below.
+        schedule_was = SimpleNamespace(
+            **{f: getattr(series_template, f) for f in plan_lifecycle_service._SCHEDULE_FIELDS})
         if series_template.type != old_type.value:
             raise ValidationError(
                 "This occurrence's type differs from its series, so its changes "
@@ -1411,6 +1435,10 @@ async def update_transaction(
                 exclude_id=tx.id,
                 date_move=series_date_move,
             )
+
+    # TBD-906: the plans this series funds get the new schedule's Budgets.
+    if series_date_move is not None:
+        await plan_lifecycle_service.series_moved(db, series_template, schedule_was)
 
     if commit:
         await db.commit()

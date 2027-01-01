@@ -62,7 +62,6 @@ from app.services.broadcast_service import (
     render_email,
 )
 from app.services.email_service import send_email
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -73,10 +72,6 @@ router = APIRouter(prefix="/api/v1/admin/broadcasts", tags=["admin-broadcasts"])
 # fallback branch (``None``) is exercised separately so an operator can see
 # both greeting variants before sending.
 _PREVIEW_SAMPLE_FIRST_NAME = "Alex"
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def require_superadmin(
@@ -189,7 +184,6 @@ async def create_broadcast(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),
@@ -344,7 +338,6 @@ async def delete_broadcast(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,
@@ -430,7 +423,6 @@ async def dry_run_broadcast(
             actor_email=actor_email,
             target_org_id=None,
             target_org_name=None,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
             outcome="failure",
             detail=_audit_detail(row, error="send_failed"),
@@ -458,7 +450,6 @@ async def dry_run_broadcast(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),
@@ -610,7 +601,6 @@ async def send_broadcast(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),
@@ -689,7 +679,6 @@ async def resume_broadcast(
         actor_email=actor_email,
         target_org_id=None,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),

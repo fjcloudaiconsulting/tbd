@@ -41,8 +41,9 @@ goal's ``target_date``),
 ``under_over = surplus_ex_plans - allocated`` (negative: over-allocated), and
 ``annualised = under_over x 12``. Month 0's net runs from the walk's opening
 seed, so it covers the rest of the current month only: what the month has
-already paid towards a budget or goal is in that seed, and comes off month 0's
-target (TBD-886).
+already paid towards a budget or goal comes off month 0's target (TBD-886).
+Pending card purchases count towards the budget because the card bill already
+includes them (TBD-913).
 """
 
 import datetime
@@ -67,8 +68,10 @@ from app.services.projection_kernel import _CENTS, Point, _recurring_legs
 from app.services.recurring_filters import active_series_filter, has_remaining_occurrences, remaining_occurrences
 from app.services.transaction_filters import (
     balance_contribution_filter,
+    card_pending_purchase_filter,
     effective_period_date_expr,
     non_reverted_transaction_filter,
+    not_pending_of_series_filter,
     reportable_transaction_filter,
     settlement_date_expr,
     signed_amount_expr,
@@ -157,14 +160,22 @@ def _sum_points(series: Iterable[Sequence[Point]], dates: Sequence[datetime.date
     return list(zip(dates, totals))
 
 
+def _pending_card_spend_this_month(org_id: int, walk_start: datetime.date):
+    """The same purchases must reduce the budget and help identify its funding card."""
+    return and_(
+        card_pending_purchase_filter(org_id),
+        Transaction.date.between(_month_of(walk_start), walk_start),
+    )
+
+
 async def _already_paid(
     db: AsyncSession, org_id: int, plans: Sequence[Scenario], goals: Sequence[PlanGoal],
     to_buy: Sequence[PlanGoal], walk_start: datetime.date, in_currency: set[int],
     series_of: dict[tuple[int, int | None], set[int]], cats_of: dict[int, set[int]],
 ) -> dict[tuple[int, int | None], Decimal]:
-    """(plan, goal or None for its budget) -> what the opening balance has
-    already paid: this month for a budget or a monthly goal, since Start for a
-    lump still ``to_buy``. Each settled row counts once. A series' row is for
+    """(plan, goal or None for its budget) -> what has already been spent:
+    this month for a budget or a monthly goal, since Start for a lump still
+    ``to_buy``. Each row counts once. A series' row is for
     the allocation that claimed the series. Any other row is for the goals of
     its category: the month's spending goals up to their amount, then the lumps
     by date up to their price. With no goal there, it is for the budget of the
@@ -200,7 +211,14 @@ async def _already_paid(
         Transaction.date, eff, signed_amount_expr(),
     ).where(
         Transaction.org_id == org_id, Transaction.account_id.in_(in_currency),
-        Transaction.status == TransactionStatus.SETTLED, or_(eff >= start, Transaction.date >= start),
+        or_(eff >= start, Transaction.date >= start),
+        # A claimed series already funds its allocation. Only unclaimed card
+        # purchases count towards a category budget before settlement.
+        or_(Transaction.status == TransactionStatus.SETTLED, and_(
+            _pending_card_spend_this_month(org_id, walk_start),
+            Transaction.category_id.in_(budget_of.keys() - goal_categories),
+            not_pending_of_series_filter(owner),
+        )),
         or_(and_(Transaction.recurring_id.in_(owner), balance_contribution_filter()),
             and_(Transaction.category_id.in_(categories), reportable_transaction_filter())),
     ))
@@ -430,10 +448,10 @@ async def project(
         return sum((funded.get((rid, month), _ZERO) for rid in series_ids), _ZERO)
 
     # The funding card of a plan's category budget (TBD-852): the pool-paid
-    # card that carried more than half of the category's settled, reportable
-    # expense in the 92 days before the walk, against the category's total on
-    # every in-currency account (direct subcategories included). No card past
-    # half — including a 50/50 split — and the budget keeps the 1st.
+    # card that carried more than half of the category's reportable expense
+    # in the 92 days before the walk (settled plus this month's pending card
+    # purchases), across all accounts in this currency and direct subcategories.
+    # Without a majority the budget keeps the 1st.
     funding_card: dict[int, projection_kernel.AccountBaseline] = {}
     plan_cat_ids = {p.category_id for p in plans
                     if p.monthly_budget is not None and p.category_id is not None}
@@ -453,11 +471,11 @@ async def project(
             Transaction.category_id.in_(set().union(*cats_of.values())),
             Transaction.account_id.in_(in_currency),
             Transaction.type == TransactionType.EXPENSE,
-            Transaction.status == TransactionStatus.SETTLED,
+            or_(Transaction.status == TransactionStatus.SETTLED,
+                _pending_card_spend_this_month(org_id, base.walk_start)),
             reportable_transaction_filter(),
-            # A claimed series' settled rows are already in F — the overlay
-            # tops up the residual, so they are not evidence of where the
-            # gap is paid from.
+            # Claimed series fund the plan separately, so they do not
+            # identify the account that pays the remaining amount.
             *( [or_(
                 Transaction.recurring_id.is_(None),
                 Transaction.recurring_id.not_in(claimed),
@@ -504,7 +522,7 @@ async def project(
         for month in months:
             if until is not None and month > until:
                 break
-            # Month 0 runs from today's balance, which has what was already paid.
+            # Month 0 excludes what the balance or a card bill already covers.
             # A refund does not raise it above the target.
             due = target
             if month == months[0]:

@@ -92,7 +92,6 @@ from app.services.ai_routing_service import (
     UnknownFeatureName,
 )
 from app.services.exceptions import ValidationError
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -101,10 +100,6 @@ router = APIRouter(
     prefix="/api/v1/settings/ai-providers",
     tags=["ai-providers"],
 )
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 @router.get("/options")
@@ -197,7 +192,6 @@ async def create_credential(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return OrgAICredentialResponse.model_validate(row)
@@ -266,7 +260,6 @@ async def _audit_oauth_refused(
         actor_email=user.email,
         target_org_id=user.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="failure",
         detail=detail,
@@ -406,7 +399,6 @@ async def openrouter_oauth_complete(
             session_factory=session_factory,
             actor_user_id=current_user.id,
             actor_email=current_user.email,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
         )
     except openrouter_oauth.CodeRejected as exc:
@@ -477,7 +469,6 @@ async def enable_platform(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return OrgAICredentialResponse.model_validate(row)
@@ -507,7 +498,6 @@ async def disable_platform(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     if not deleted:
@@ -603,7 +593,6 @@ async def put_default_routing(
             session_factory=session_factory,
             actor_user_id=current_user.id,
             actor_email=current_user.email,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
         )
     except CrossOrgRoutingDenied:
@@ -640,7 +629,6 @@ async def put_feature_routing(
             session_factory=session_factory,
             actor_user_id=current_user.id,
             actor_email=current_user.email,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
         )
     except UnknownFeatureName:
@@ -676,7 +664,6 @@ async def delete_feature_routing(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     if not deleted:
@@ -739,7 +726,6 @@ async def put_default_caps(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return DefaultCapsResponse.model_validate(row)
@@ -771,7 +757,6 @@ async def put_feature_caps(
             session_factory=session_factory,
             actor_user_id=current_user.id,
             actor_email=current_user.email,
-            request_id=_request_id(),
             ip_address=get_client_ip(request),
         )
     except UnknownFeatureName:
@@ -801,7 +786,6 @@ async def delete_feature_caps(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     if not deleted:
@@ -864,7 +848,6 @@ async def post_consent(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return ConsentResponse.model_validate(row)
@@ -955,7 +938,6 @@ async def update_credential(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return OrgAICredentialResponse.model_validate(updated)
@@ -991,7 +973,6 @@ async def rotate_credential(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return OrgAICredentialResponse.model_validate(updated)
@@ -1038,7 +1019,6 @@ async def validate_credential(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return OrgAICredentialResponse.model_validate(updated)
@@ -1073,7 +1053,6 @@ async def delete_credential(
         session_factory=session_factory,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

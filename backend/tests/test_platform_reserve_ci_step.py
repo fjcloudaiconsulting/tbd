@@ -1,5 +1,6 @@
 """TBD-586 R12/R16/R18: the MySQL-gated reserve fences must run in CI, last,
 and a skip there must be red."""
+import re
 from pathlib import Path
 
 import yaml
@@ -29,3 +30,18 @@ def test_a_missing_url_or_a_skip_is_red_in_ci():
     assert "pipefail" in last["run"] and "^SKIPPED" in last["run"] and "exit 1" in last["run"]
     src = (Path(__file__).parent / "services/test_platform_reserve_mysql.py").read_text()
     assert "PLATFORM_RESERVE_MYSQL_REQUIRED" in src and "raise RuntimeError" in src
+
+
+def test_every_mysql_gated_test_file_runs_in_ci():
+    """TBD-917: eight files waited for a variable that nothing set, so they always skipped."""
+    tests = Path(__file__).parent
+    missing = []
+    for path in sorted(tests.rglob("test_*.py")):
+        gates = set(re.findall(r'environ(?:\.get\(|\[)"(\w*MYSQL\w*)"', path.read_text()))
+        name = path.relative_to(tests.parent).as_posix()
+        if gates and not any(
+            name in step.get("run", "") and "^SKIPPED" in step["run"] and gates & step.get("env", {}).keys()
+            for step in _job_steps()
+        ):
+            missing.append(name)
+    assert not missing, f"add these to the migrations job in ci.yml: {missing}"

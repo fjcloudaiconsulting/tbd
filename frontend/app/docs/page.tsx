@@ -800,6 +800,13 @@ export default async function DocsPage() {
               from AI or from the calculation. Budgets you already set do not change, and nothing is
               saved until you apply the rows you want.
             </p>
+            <h3>Suggestions from a connected AI app</h3>
+            <p>
+              If your AI app connects through MCP, ask it to suggest budgets or amounts for a draft
+              forecast plan. Your AI app uses the figures from The Better Decision to make its own
+              suggestions. Ask it to preview the amounts you want. In Settings, open Agent access,
+              review each row and choose &#34;Apply change&#34; to save them.
+            </p>
             <h3>Rebalance (Budgets)</h3>
             <p>
               &#34;Rebalance&#34; opens a free allocation editor: move amounts between any budgets in

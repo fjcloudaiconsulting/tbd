@@ -48,11 +48,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/accounts", tags=["accounts"])
 
 
-def _request_id() -> str | None:
-    """Pull the per-request id bound by RequestContextMiddleware."""
-    return logs.CONTEXT.get({}).get("request_id")
-
-
 def _is_admin_user(user: User) -> bool:
     return user.role in (Role.OWNER, Role.ADMIN) or user.is_superadmin
 
@@ -326,7 +321,6 @@ async def update_account(
     actor_email = current_user.email
     actor_org_id = current_user.org_id
     actor_is_admin = _is_admin_user(current_user)
-    req_id = _request_id()
     ip = client_ip
 
     touches_type_or_liability_columns = (
@@ -353,7 +347,6 @@ async def update_account(
             actor_email=actor_email,
             actor_org_id=actor_org_id,
             actor_is_admin=actor_is_admin,
-            req_id=req_id,
             ip=ip,
             session_factory=session_factory,
             locked_db=locked_db,
@@ -397,7 +390,6 @@ async def update_account(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=None,
-            request_id=req_id,
             ip_address=ip,
             outcome="success",
             detail={
@@ -653,7 +645,6 @@ async def _update_account_atomic(
     actor_email: str,
     actor_org_id: int,
     actor_is_admin: bool,
-    req_id: str | None,
     ip: str,
     session_factory: async_sessionmaker[AsyncSession],
     locked_db: AsyncSession | None = None,
@@ -749,7 +740,6 @@ async def _update_account_atomic(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=None,
-            request_id=req_id,
             ip_address=ip,
             outcome="success",
             detail={
@@ -788,7 +778,6 @@ async def _update_account_atomic(
                 actor_email=actor_email,
                 target_org_id=actor_org_id,
                 target_org_name=None,
-                request_id=req_id,
                 ip_address=ip,
                 outcome="success",
                 detail={"account_id": account_id, "year": cp["year"], "month": cp["month"], "amount": cp["amount"]},
@@ -802,7 +791,6 @@ async def _update_account_atomic(
             actor_email=actor_email,
             target_org_id=actor_org_id,
             target_org_name=None,
-            request_id=req_id,
             ip_address=ip,
             outcome="success",
             detail={
@@ -975,7 +963,6 @@ async def adjust_balance(
     actor_email = current_user.email
     actor_org_id = current_user.org_id
     actor_org_name = org.name
-    req_id = _request_id()
     ip = get_client_ip(request)
 
     # 5. cross-org or missing account → 404.
@@ -997,7 +984,7 @@ async def adjust_balance(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
             actor_org_name=actor_org_name,
-            request_id=req_id,
+            request_id=logs.CONTEXT.get({}).get("request_id"),
             ip_address=ip,
         )
     except ConflictError as e:

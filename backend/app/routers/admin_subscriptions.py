@@ -44,7 +44,6 @@ from app.schemas.admin_subscriptions import (
 )
 from app.services import admin_subscription_service, audit_service
 from app.services.exceptions import NotFoundError, ValidationError
-from app import logs
 from app import tracing
 
 
@@ -64,11 +63,6 @@ AUDIT_THROTTLE_SECONDS = 60
 SubscriptionStatusFilter = Literal[
     "trialing", "active", "past_due", "canceled"
 ]
-
-
-def _request_id() -> Optional[str]:
-    """Pull the per-request id bound by RequestContextMiddleware (L4.9)."""
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def _should_persist_audit(
@@ -136,7 +130,6 @@ async def _emit_view_audit(
         actor_email=actor.email,
         target_org_id=target_org_id,
         target_org_name=target_org_name,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=detail,

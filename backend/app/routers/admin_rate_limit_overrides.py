@@ -37,7 +37,6 @@ from app.schemas.rate_limit_override import (
 from app.services import audit_service
 from app.services import rate_limit_overrides_service as svc
 from app.services.exceptions import ValidationError
-from app import logs
 
 
 logger = logging.getLogger(__name__)
@@ -46,10 +45,6 @@ router = APIRouter(
     prefix="/api/v1/admin/rate-limit-overrides",
     tags=["admin-rate-limit-overrides"],
 )
-
-
-def _request_id() -> Optional[str]:
-    return logs.CONTEXT.get({}).get("request_id")
 
 
 async def require_superadmin(
@@ -174,7 +169,6 @@ async def create_override_endpoint(
         actor_email=actor_email,
         target_org_id=row.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=_audit_detail(row),
@@ -230,7 +224,6 @@ async def update_override_endpoint(
         actor_email=actor_email,
         target_org_id=row.org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail={
@@ -283,7 +276,6 @@ async def delete_override_endpoint(
         actor_email=actor_email,
         target_org_id=target_org_id,
         target_org_name=None,
-        request_id=_request_id(),
         ip_address=get_client_ip(request),
         outcome="success",
         detail=audit_blob,
