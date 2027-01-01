@@ -35,11 +35,13 @@ from app.models.forecast_plan import (
 from app.models.scenario import PlanGoal, Scenario, ScenarioStatus, ScenarioType
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Role, User
+from app.schemas.transaction import TransactionUpdate
 from app.services import (
     budget_rebalance_service, budget_service, forecast_plan_service, forecast_service,
     plan_lifecycle_service, spending_service, transaction_service,
 )
 from app.services.ai_dispatch import NoRoutingConfigured
+from app.services.exceptions import ValidationError
 
 TODAY = date(2026, 12, 26)
 DEC, DEC_END = date(2026, 12, 1), date(2026, 12, 31)
@@ -392,7 +394,8 @@ async def test_a_card_purchase_counts_in_january_once_settled_and_nowhere_while_
     """The reported bug's flip side, end to end. A card purchase dated 31 Dec
     and expected to settle 3 Jan: pending, it is in no period's spent and sits
     once in January's pending half; settled on 3 Jan it moves to January's
-    spent; editing the settlement date back to 30 Dec moves it to December's."""
+    spent; editing the settlement date to 31 Dec, its purchase day, moves it to
+    December's. An earlier settlement date than the purchase is refused."""
     w = await _world(db)
     tx = Transaction(org_id=w["org"], account_id=w["accounts"]["credit_card"],
                      category_id=w["category"], description="row", amount=Decimal("100"),
@@ -418,8 +421,16 @@ async def test_a_card_purchase_counts_in_january_once_settled_and_nowhere_while_
     assert dec == _all(dec, "0")
     assert jan == _all(jan, "100")
 
-    tx.settled_date = date(2026, 12, 30)
-    await db.commit()
+    tx_id = tx.id
+    with pytest.raises(ValidationError):
+        await transaction_service.update_transaction(
+            db, w["org"], tx_id, TransactionUpdate(settled_date=date(2026, 12, 30)),
+        )
+    await db.rollback()
+    await db.refresh(w["scenario"])
+    await transaction_service.update_transaction(
+        db, w["org"], tx_id, TransactionUpdate(settled_date=DEC_END),
+    )
     dec, jan = await _spent(db, w), await _spent(db, w, JAN)
     assert dec.pop("goal") == Decimal("100")
     assert dec == _all(dec, "100")
