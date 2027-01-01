@@ -378,8 +378,17 @@ async def test_an_inactive_superadmin_gets_target_is_superadmin(
         {"reason": "abc"},                         # too short (min 4)
         {"reason": "x" * 201},                     # too long (max 200)
         {"reason": REASON, "surprise": "field"},   # extra field
+        {"reason": "    "},                        # whitespace only
+        {"reason": "  ab  "},                      # too short after trim
     ],
-    ids=["missing", "too_short", "too_long", "extra_field"],
+    ids=[
+        "missing",
+        "too_short",
+        "too_long",
+        "extra_field",
+        "whitespace_only",
+        "padded_short",
+    ],
 )
 @pytest.mark.asyncio
 async def test_a_malformed_body_422s_before_the_handler(
@@ -395,6 +404,22 @@ async def test_a_malformed_body_422s_before_the_handler(
     assert res.status_code == 422, res.text
     assert sent_mail == []
     assert await _audit(factory) == []
+
+
+@pytest.mark.asyncio
+async def test_the_reason_is_trimmed_before_the_length_check(factory, sent_mail):
+    """Padding never reaches the audit row: the stored reason is the
+    trimmed value."""
+    user_id, org_id = await _seed(factory)
+    actor = await _seed_actor(factory, org_id)
+
+    with TestClient(_app(factory, actor)) as client:
+        res = _post(client, user_id, {"reason": "  locked out  "})
+
+    assert res.status_code == 200, res.text
+    rows = await _audit(factory, "admin.user.password_reset.triggered")
+    assert len(rows) == 1, rows
+    assert rows[0].detail["reason"] == "locked out"
 
 
 # ── authorization ───────────────────────────────────────────────────────────

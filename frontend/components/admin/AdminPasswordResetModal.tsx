@@ -54,12 +54,23 @@ export default function AdminPasswordResetModal({
 
   const dialogRef = useRef<HTMLFormElement>(null);
   const firstFieldRef = useRef<HTMLTextAreaElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
 
+  // The trap stays engaged for the modal's WHOLE life: deactivating it on
+  // the success view runs the hook's cleanup early and drops focus back to
+  // the trigger behind the still-open dialog. Cleanup on unmount is what
+  // returns focus to the trigger on close -- do not add a second mechanism.
   useFocusTrap({
-    active: sentTo === "",
+    active: true,
     containerRef: dialogRef,
     initialFocusRef: firstFieldRef,
   });
+
+  // The success view replaces the form fields, so nothing would hold focus
+  // there: land it on Done, the only remaining control.
+  useEffect(() => {
+    if (sentTo !== "") doneRef.current?.focus();
+  }, [sentTo]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -144,6 +155,7 @@ export default function AdminPasswordResetModal({
             <div className="mt-6 flex justify-end">
               <button
                 type="button"
+                ref={doneRef}
                 onClick={onClose}
                 className={`${btnPrimary} w-full sm:w-auto`}
               >

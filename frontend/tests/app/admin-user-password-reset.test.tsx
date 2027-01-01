@@ -182,7 +182,7 @@ describe("TBD-191 admin password reset UI", () => {
 
   it("submit is gated until the reason is at least 4 characters, then posts it trimmed", async () => {
     render(<AdminUserDetailPage />);
-    const { dialog } = await openModal();
+    const { trigger, dialog } = await openModal();
 
     const submit = within(dialog).getByRole("button", {
       name: /send reset link/i,
@@ -206,6 +206,20 @@ describe("TBD-191 admin password reset UI", () => {
     });
     await within(dialog).findByText(/reset link sent to/i);
     expect(dialog).toHaveTextContent("ada@acme.io");
+
+    // The trap stays engaged on the success view: focus lands on Done,
+    // Tab cannot leave the dialog, and focus returns to the trigger only
+    // when the modal actually closes.
+    const done = within(dialog).getByRole("button", { name: /done/i });
+    expect(document.activeElement).toBe(done);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(done);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("a refusal code is mapped to a plain message and the modal stays open", async () => {

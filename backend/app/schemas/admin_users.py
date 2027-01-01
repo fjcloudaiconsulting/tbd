@@ -1,7 +1,16 @@
 """Schemas for the admin user-management endpoints."""
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from typing import Annotated
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.schemas.email_address import reject_non_ascii_email
 
@@ -102,7 +111,11 @@ class AdminPasswordResetRequest(BaseModel):
     # refuse it rather than let a misspelled ``reason`` sail through.
     model_config = ConfigDict(extra="forbid")
 
-    reason: str = Field(min_length=4, max_length=200)
+    # strip_whitespace BEFORE the length check: "    " or "  ab  " must not
+    # satisfy min_length and land a blank reason in the audit trail.
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=4, max_length=200)
+    ]
 
 
 class AdminPasswordResetResponse(BaseModel):
