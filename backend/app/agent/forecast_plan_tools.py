@@ -68,8 +68,7 @@ register(ToolSpec(
     name="forecast_plan_suggestion_base", risk="read", args=PeriodArgs, product_area=FORECAST,
     min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/forecast-plans/suggestion-base"),
     description=(
-        "Calculated income and expense items to base forecast plan suggestions on, for the open "
-        "billing period or the next one, plus the items its plan already has."
+        "Figures and existing items for this period or next. Suggest amounts, then use forecast_plan_items_bulk."
     ),
     run=_suggestion_base, loads_with_domain=True,
 ))
@@ -341,7 +340,10 @@ register(route_tool(
     name="forecast_plan_items_bulk", risk="sensitive",
     router=ROUTER, method="POST", path="/api/v1/forecast-plans/{plan_id}/items/bulk",
     fields=("items",), required=("items",), product_area=FORECAST, min_role=Role.MEMBER,
-    description=f"forecast_plan_item_add for several items at once. {CONFIRM}",
+    description=(
+        "Set draft items from forecast_plan_suggestion_base. Send expected_amount = planned_amount "
+        f"read for that category/type, null if new. {CONFIRM}"
+    ),
     preview=_bulk_preview,
 ))
 register(route_tool(

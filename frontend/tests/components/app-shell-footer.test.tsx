@@ -15,8 +15,15 @@ vi.mock("@/components/auth/AuthProvider", () => ({
   }),
 }));
 
+// The footer renders the current year and the snapshots hold 2026 (TBD-943).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 describe("<AppShellFooter />", () => {

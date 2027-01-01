@@ -8,6 +8,7 @@ import dataclasses
 import datetime
 
 import logging
+from types import SimpleNamespace
 from sqlalchemy import delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -377,6 +378,17 @@ async def update_recurring(
     if today is None:
         today = datetime.date.today()
 
+    # TBD-906: a started plan's Budget follows its funding series' date, so a
+    # schedule edit re-budgets the plans this series funds inside this
+    # transaction (``series_moved``, just before the commit). Take the plan
+    # locks FIRST: every plan write locks all the org's plan rows before it
+    # touches a series (Finish stops it under them), so locking the plans
+    # before the template keeps the single order plans -> template.
+    # Local import: plan_lifecycle_service imports this module at load.
+    from app.services import plan_lifecycle_service
+    if funders := await plan_lifecycle_service._spend_funders(db, org_id, recurring_id):
+        await plan_lifecycle_service.lock(db, funders[0][0])
+
     # TBD-756/TBD-760: an amount, name, category or account change moves the
     # pending occurrences still at the OLD value, so that old value must be
     # read under the lock. TBD-762 widens it to any request carrying more than
@@ -409,6 +421,10 @@ async def update_recurring(
     old_account_id = r.account_id
     old_to_account_id = r.to_account_id
     old_next_due = r.next_due_date
+    # TBD-906: what ``_payments`` reads, as it stood before the edits, for
+    # ``series_moved`` below.
+    schedule_was = SimpleNamespace(
+        **{f: getattr(r, f) for f in plan_lifecycle_service._SCHEDULE_FIELDS})
 
     if body.account_id is not None:
         await validate_account(db, body.account_id, org_id)
@@ -555,6 +571,9 @@ async def update_recurring(
             category_was=old_category_id, account_was=old_account_id,
             to_account_was=old_to_account_id,
         )
+
+    # TBD-906: the plans this series funds get the new schedule's Budgets.
+    await plan_lifecycle_service.series_moved(db, r, schedule_was)
 
     await db.commit()
 
