@@ -1461,8 +1461,12 @@ async def delete_category_with_migration(
         )
     )
 
-    # Delete the source category row.
-    await db.delete(cat)
+    # Delete the source category row. Not ``db.delete(cat)``: that loads
+    # ``cat.transactions`` first, from a snapshot older than the lock waits
+    # above, and then fails on a row that a series stop or delete has removed.
+    await db.execute(
+        delete(Category).where(Category.id == cat.id, Category.org_id == org_id)
+    )
 
     migrated_tx = tx_updated.rowcount or 0
     migrated_rec = rec_updated.rowcount or 0
