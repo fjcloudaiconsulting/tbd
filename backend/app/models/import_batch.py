@@ -134,3 +134,15 @@ class ImportBatch(Base):
         String(64), nullable=True
     )
     confirm_state: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+
+class ImportPreview(Base):
+    """One explicitly shared, immutable statement per user, replaced on handoff."""
+
+    __tablename__ = "import_previews"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    preview_id: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    payload: Mapped[dict] = mapped_column(JSON)

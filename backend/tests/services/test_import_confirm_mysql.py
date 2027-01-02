@@ -157,3 +157,36 @@ async def test_different_keys_are_independent_imports(factory, monkeypatch):
             .where(Transaction.org_id == seed["org_id"])
         )
     assert tx == 12
+
+
+@pytest.mark.parametrize("race_app", [False, True])
+async def test_shared_statement_consumed_once(factory, race_app):
+    from app.services import import_preview
+    from app.services.exceptions import ConflictError, NotFoundError
+
+    seed = await _seed(factory)
+    org, user = seed["org_id"], seed["user_id"]
+    body = _body(seed, 3, uuid.uuid4().hex)
+    async with factory() as db:
+        ref = await import_preview.stage(db, org, user, body)
+
+    async def consume():
+        async with factory() as db:
+            try:
+                await import_preview.consume(db, org, user, ref.preview_id)
+                await db.commit()
+                return True
+            except (ConflictError, NotFoundError):
+                return False
+
+    first, second = await asyncio.gather(
+        consume(), _confirm(factory, seed, body) if race_app else consume(),
+    )
+    if not race_app:
+        assert first != second
+    assert not await consume()
+    replay = await _confirm(factory, seed, body)
+    assert replay.replayed and replay.imported_count == 3
+    async with factory() as db:
+        assert await db.scalar(select(func.count()).select_from(Transaction).where(Transaction.org_id == org)) == 3
+        assert (await db.get(Account, seed["account_id"])).balance == Decimal("-8.00")

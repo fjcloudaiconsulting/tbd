@@ -608,6 +608,7 @@ async def test_the_agent_action_purge_is_a_job_span(spans, monkeypatch):
     monkeypatch.setattr(scheduler_loop_module, "run_oauth_client_purge", nothing)
     monkeypatch.setattr(scheduler_loop_module, "run_agent_action_purge", purge)
     monkeypatch.setattr(scheduler_loop_module, "run_csp_audit_purge", nothing)
+    monkeypatch.setattr(scheduler_loop_module, "run_import_preview_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_batch_key_purge", nothing)
     await scheduler_loop_module.run_one_tick(datetime.date(2026, 10, 16), lock_ttl=1)
     (job,) = [s for s in spans() if s.name == "job agent_action_purge"]
@@ -636,6 +637,7 @@ async def test_the_api_token_expiry_reminder_is_a_job_span(spans, monkeypatch):
     monkeypatch.setattr(scheduler_loop_module, "run_oauth_client_purge", purge)
     monkeypatch.setattr(scheduler_loop_module, "run_agent_action_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_csp_audit_purge", _quiet_purge)
+    monkeypatch.setattr(scheduler_loop_module, "run_import_preview_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_batch_key_purge", _quiet_purge)
     await scheduler_loop_module.run_one_tick(datetime.date(2026, 10, 8), lock_ttl=1)
     assert len(calls) == 1
@@ -664,6 +666,7 @@ async def test_the_oauth_client_purge_is_a_job_span(spans, monkeypatch):
     monkeypatch.setattr(scheduler_loop_module, "run_oauth_client_purge", purge)
     monkeypatch.setattr(scheduler_loop_module, "run_agent_action_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_csp_audit_purge", _quiet_purge)
+    monkeypatch.setattr(scheduler_loop_module, "run_import_preview_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_batch_key_purge", _quiet_purge)
     await scheduler_loop_module.run_one_tick(datetime.date(2026, 10, 8), lock_ttl=1)
     (job,) = [s for s in spans() if s.name == "job oauth_client_purge"]
@@ -690,6 +693,7 @@ async def test_the_csp_audit_purge_is_a_job_span(spans, monkeypatch):
     monkeypatch.setattr(scheduler_loop_module, "run_oauth_client_purge", nothing)
     monkeypatch.setattr(scheduler_loop_module, "run_agent_action_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_csp_audit_purge", purge)
+    monkeypatch.setattr(scheduler_loop_module, "run_import_preview_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_batch_key_purge", _quiet_purge)
     await scheduler_loop_module.run_one_tick(datetime.date(2026, 10, 24), lock_ttl=1)
     (job,) = [s for s in spans() if s.name == "job csp_audit_purge"]
@@ -724,6 +728,7 @@ async def test_a_swallowed_oauth_client_purge_failure_ends_its_job_span_as_an_er
     monkeypatch.setattr(scheduler_loop_module, "run_oauth_client_purge", purge)
     monkeypatch.setattr(scheduler_loop_module, "run_agent_action_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_csp_audit_purge", _quiet_purge)
+    monkeypatch.setattr(scheduler_loop_module, "run_import_preview_purge", _quiet_purge)
     monkeypatch.setattr(scheduler_loop_module, "run_batch_key_purge", _quiet_purge)
     try:
         assert await scheduler_loop_module.run_one_tick(datetime.date(2026, 10, 8), lock_ttl=1)

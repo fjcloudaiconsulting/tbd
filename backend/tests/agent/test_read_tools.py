@@ -164,13 +164,23 @@ async def _org(
     db.add(report)
     await db.flush()
     db.add(ReportVersion(report_id=report.id, is_original=True, layout_json=layout, canvas_filters_json={}))
-    await db.commit()
+    from app.schemas.import_schemas import ImportConfirmRequest
+    from app.services.import_preview import stage
+
+    ref = await stage(db, org.id, user.id, ImportConfirmRequest(
+        account_id=acct.id, default_category_id=master.id, source_format="csv",
+        file_name=f"{MARK}.csv", idempotency_key="statement-test-key",
+        rows=[dict(row_number=1, date=P_START, description=MARK, amount="1.00", type="expense")],
+    ))
+    user.preview_id = ref.preview_id
     return {"org": org, "user": user, "acct": acct, "master": master, "sub": sub, "tx": tx}
 
 
 async def _call(factory, user, name, args=None):
     async with factory() as db:
         u = await db.get(User, user.id)
+        if args is None and name == "imports_preview":
+            args = {"preview_id": user.preview_id}
         if args is None and name in ("plan_goals_list", "plans_progress"):
             args = {"scenario_id": await db.scalar(select(Scenario.id).where(Scenario.org_id == u.org_id))}
         if args is None and name == "transactions_get":  # the org's own row

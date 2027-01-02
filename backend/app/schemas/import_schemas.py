@@ -215,3 +215,12 @@ class ImportConfirmResponse(BaseModel):
     # confirm with the same ``idempotency_key``. The counters are those of
     # the whole import, not of this call; no row was imported twice.
     replayed: bool = False
+
+
+class ImportReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class ImportPage(ImportReference):
+    offset: int = Field(default=0, ge=0, le=MAX_CONFIRM_ROWS)
