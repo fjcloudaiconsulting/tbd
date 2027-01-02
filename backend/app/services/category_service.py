@@ -52,6 +52,8 @@ from app.schemas.category import (
 )
 from app.services import audit_service
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.plan_lifecycle_service import lock_plans
+from app.services.transaction_service import lock_templates
 
 logger = logging.getLogger(__name__)
 
@@ -1389,12 +1391,24 @@ async def delete_category_with_migration(
     # service returns. We do not open a nested ``db.begin()`` here
     # because the caller's session is already inside the request-scoped
     # transactional context; nesting would over-restrict.
+
+    # Plans, then templates, then their rows, as every series write
+    # (``lock_templates``): the updates below touch all three.
+    await lock_plans(db, org_id)
+    await lock_templates(db, org_id, await db.scalars(
+        select(RecurringTransaction.id).where(
+            RecurringTransaction.org_id == org_id,
+            RecurringTransaction.category_id == cat.id,
+        )
+    ))
     tx_updated = await db.execute(
         update(Transaction)
         .where(
             Transaction.org_id == org_id,
             Transaction.category_id == cat.id,
         )
+        # As ``SERIES_INDEX``: lock no row of another category on the way.
+        .with_hint("FORCE INDEX (ix_transactions_category)", dialect_name="mysql")
         .values(category_id=target.id)
     )
     rec_updated = await db.execute(
@@ -1449,8 +1463,12 @@ async def delete_category_with_migration(
         )
     )
 
-    # Delete the source category row.
-    await db.delete(cat)
+    # Delete the source category row. Not ``db.delete(cat)``: that loads
+    # ``cat.transactions`` first, from a snapshot older than the lock waits
+    # above, and then fails on a row that a series stop or delete has removed.
+    await db.execute(
+        delete(Category).where(Category.id == cat.id, Category.org_id == org_id)
+    )
 
     migrated_tx = tx_updated.rowcount or 0
     migrated_rec = rec_updated.rowcount or 0

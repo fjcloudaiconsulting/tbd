@@ -12,7 +12,7 @@ instead of HTTPException — callers map these to the appropriate response.
 
 import datetime
 import enum
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
@@ -290,6 +290,47 @@ async def get_account_for_update(db: AsyncSession, account_id: int, org_id: int)
     return acct
 
 
+async def lock_templates(
+    db: AsyncSession, org_id: int, ids: Iterable[int | None],
+) -> list[RecurringTransaction]:
+    """Lock these series' templates ``FOR UPDATE``, in id order (TBD-926).
+
+    THE order of every write that touches a series: plans, then templates,
+    then transaction rows, then accounts. Each path takes all the templates it
+    will need before its first transaction row, and before an import batch.
+    Taken the other way round, two requests on one series deadlock on MySQL.
+
+    By primary key, so it locks these rows and not the gap after the org's last
+    one: a path that holds a row and inserts a new template
+    (``promote_to_recurring``) never waits for these locks. Hinted, or MySQL
+    scans a small table whole and locks every org's templates.
+    """
+    wanted = sorted({i for i in ids if i is not None})
+    if not wanted:
+        return []
+    return list((await db.scalars(
+        select(RecurringTransaction)
+        .where(RecurringTransaction.id.in_(wanted), RecurringTransaction.org_id == org_id)
+        .with_hint(RecurringTransaction, BY_ID, "mysql")
+        .order_by(RecurringTransaction.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all())
+
+
+# The index hint for every statement that locks a series' rows by ``recurring_id``
+# (TBD-926). Such a statement locks each row it passes, not only the matches, and
+# once a series has a dozen settled rows MySQL prefers ``status`` or the org's
+# dates: then it locks rows of series whose template it does not hold.
+# It also holds the index gaps around those rows, which a request that has the
+# account may be waiting to insert into (a promote, a generated occurrence). So
+# a path that waits for an account afterwards locks the rows by id instead, as
+# ``due_auto_settle_units`` does. Known exception: a "this and future" date
+# move that also settles the occurrence.
+SERIES_INDEX = "FORCE INDEX (ix_transactions_recurring)"
+BY_ID = "FORCE INDEX (PRIMARY)"
+
+
 async def assert_no_dependents(
     db: AsyncSession,
     model: type,
@@ -457,12 +498,8 @@ async def _series_sync_targets(
     Selected first and written by id, not by one UPDATE with the referrer
     EXISTS inline: MySQL refuses a subquery on the UPDATE's own table (1093).
 
-    ⚠ Lock order: both callers hold the template when they get here, so this
-    takes template -> pending rows, while ``_settle_due_auto`` takes due
-    pending rows -> template. That is the TBD-926 edge the account block below
-    describes, now also reached by ``update_recurring`` (amount) and by two
-    concurrent "this and future" edits of different siblings. InnoDB resolves
-    it by aborting one side (1213); nothing here retries.
+    Lock order: every caller holds the template when it gets here, so this is
+    template -> pending rows, as everywhere else (``lock_templates``).
     """
     referrer = aliased(Transaction)
     q = select(Transaction).where(
@@ -474,7 +511,7 @@ async def _series_sync_targets(
         ~exists().where(
             referrer.org_id == org_id, referrer.linked_transaction_id == Transaction.id
         ),
-    )
+    ).with_hint(Transaction, SERIES_INDEX, "mysql")
     if tx_type is not None:
         q = q.where(Transaction.type == tx_type)
     if exclude_id is not None:
@@ -692,6 +729,7 @@ async def _propagate_fields_to_series(
                 Transaction.org_id == org_id,
                 Transaction.status == TransactionStatus.PENDING,
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(description=description)
         )
     if category_id is not None:
@@ -716,23 +754,14 @@ async def _propagate_fields_to_series(
                 Transaction.type == tx_type,
                 Transaction.linked_transaction_id.is_(None),
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(category_id=category_id)
         )
     if account_id is not None:
-        # ORDER MATTERS: template first, pending rows second.
-        # ``generate_due_transactions`` holds FOR UPDATE on the template while
-        # it inserts rows copied from ``template.account_id``. Writing the
-        # template first makes this edit wait for generation's commit, so the
-        # pending UPDATE below then sees (and moves) the rows generation just
-        # inserted; the reverse order could miss them and leave them on the old
-        # account. SQLite has no row locks, so no test here can prove this.
-        # ⚠ Not a full serialization: ``_settle_due_auto`` locks due PENDING
-        # transaction rows BEFORE the template, so an edit that already holds
-        # the template can meet one of those rows below and InnoDB aborts one
-        # side as a deadlock. Same order, same edge, as description/category;
-        # tracked as TBD-926. When the description changed too, the template
-        # row is already locked earlier in this function, by the description
-        # UPDATE above, so the edit holds it for longer than this block.
+        # Both callers already hold the template (``lock_templates``), so this
+        # edit waited for a running generation, which holds it while it
+        # inserts rows copied from ``template.account_id``: the pending UPDATE
+        # below sees (and moves) the rows generation just inserted.
         # TBD-600: never onto a transfer template. Its two accounts are edited
         # on the template only; a leg moved by hand (either side) must not
         # rewrite the source, which could even make it equal the destination.
@@ -754,10 +783,10 @@ async def _propagate_fields_to_series(
                 Transaction.status == TransactionStatus.PENDING,
                 Transaction.linked_transaction_id.is_(None),
             )
+            .with_hint(SERIES_INDEX, dialect_name="mysql")
             .values(account_id=account_id)
         )
     if amount is not None or date_move is not None:
-        # Template first, pending rows second: the same order as account above.
         template_values: dict = {}
         if amount is not None:
             template_values["amount"] = amount
@@ -783,8 +812,7 @@ async def _propagate_fields_to_series(
                 .where(Transaction.id.in_(ids), Transaction.org_id == org_id)
                 .values(amount=amount)
             )
-    # TBD-760: the template call's guarded name/category/account sync. After
-    # every template write above, so this keeps template -> pending rows.
+    # TBD-760: the template call's guarded name/category/account sync.
     guarded = [
         (field, value, was, only_type)
         for field, value, was, only_type in (
@@ -892,6 +920,18 @@ async def refuse_row_date_at_frontier(
         )
 
 
+def _edits_series(row, body: TransactionUpdate) -> bool:
+    """Whether the update also writes ``row``'s series: a "this and future"
+    edit, or a new name, category or account (``_propagate_fields_to_series``)."""
+    return row.recurring_id is not None and (
+        body.series_scope == "future"
+        or any(
+            getattr(body, f) not in (None, getattr(row, f))
+            for f in ("description", "category_id", "account_id")
+        )
+    )
+
+
 def _field_value(tx: Transaction, name: str):
     """``tx``'s value for a ``TransactionUpdate`` field, in the body's form."""
     v = getattr(tx, name)
@@ -964,24 +1004,28 @@ async def update_transaction(
     earlier updates (InnoDB rolls the whole transaction back) and let the
     caller commit the rest.
     """
+    # Locks: plans, then the template, then this row (``lock_templates``).
     # TBD-906: a "this and future" date move re-budgets the plans this series
     # funds inside this transaction (``series_moved``, just before the
-    # commit). Take the plan locks FIRST, before the step-1 preview and any
-    # row lock, as ``update_recurring`` does: every plan write locks the org's
-    # plan rows before it touches a series or a transaction, so the single
-    # order stays plans -> transaction rows -> template.
+    # commit), and every plan write locks the org's plan rows before it
+    # touches a series or a transaction. ``lock`` rolls back first, so both
+    # come before the step-1 preview.
     # Local import: plan_lifecycle_service imports this module at load.
     from app.services import plan_lifecycle_service
-    if body.series_scope == "future":
-        tx_recurring_id = await db.scalar(
-            select(Transaction.recurring_id).where(
-                Transaction.id == transaction_id, Transaction.org_id == org_id
-            )
-        )
-        if tx_recurring_id is not None:
+    # Columns, not the row: a loaded instance would answer from the session.
+    found = (await db.execute(
+        select(
+            Transaction.recurring_id, Transaction.description,
+            Transaction.category_id, Transaction.account_id,
+        ).where(Transaction.id == transaction_id, Transaction.org_id == org_id)
+    )).one_or_none()
+    held: set[int] = set()
+    if found is not None and _edits_series(found, body):
+        if body.series_scope == "future":
             if funders := await plan_lifecycle_service._spend_funders(
-                    db, org_id, tx_recurring_id):
+                    db, org_id, found.recurring_id):
                 await plan_lifecycle_service.lock(db, funders[0][0])
+        held = {t.id for t in await lock_templates(db, org_id, [found.recurring_id])}
 
     # 1. Pre-read to discover partner (unlocked) and lock both in sorted ID order
     preview = await db.scalar(
@@ -1053,6 +1097,11 @@ async def update_transaction(
     # linked_transaction_id that wasn't in our lock set, our partner-aware guards
     # would silently skip — corrupting the pair.
     if tx.linked_transaction_id is not None and tx.linked_transaction_id not in rows:
+        raise ConflictError("Transaction state changed; refresh and retry")
+    # The same race on the series: the row joined one, or took another name,
+    # category or account, since the read that decided which template to lock.
+    # Locking it now would be row -> template.
+    if _edits_series(tx, body) and tx.recurring_id not in held:
         raise ConflictError("Transaction state changed; refresh and retry")
 
     # THREE NAMES, on purpose (TBD-292) -- the same discipline
@@ -1142,8 +1191,9 @@ async def update_transaction(
     old_settled_date = tx.settled_date
 
     # TBD-756: "this and future". Every refusal lands here, before any write.
-    # The template is locked so the "still at the template amount" guard reads
-    # a value no concurrent template edit can move under it.
+    # The template is locked (above, before the row) so the "still at the
+    # template amount" guard reads a value no concurrent template edit can
+    # move under it.
     series_template: RecurringTransaction | None = None
     series_date_move: SeriesDateMove | None = None
     if body.series_scope == "future":
@@ -1173,6 +1223,8 @@ async def update_transaction(
                 "A type change applies to this occurrence only; send it without "
                 "applying to future occurrences"
             )
+        # Read again, still locked: the row's SELECT above also reloaded its
+        # template, unlocked, from a snapshot older than the wait for it.
         series_template = (await db.execute(
             select(RecurringTransaction)
             .where(
