@@ -319,7 +319,7 @@ const PENDING: AgentActionRow = {
       { entity: "accounts", id: 3, field: "balance_delta", before: null, after: "4.50", currency: "EUR" },
     ],
     warnings: ["A delete cannot be undone."],
-    context: { description: { untrusted: "Coffee" }, deleted: [{ entity: "transactions", id: 7 }] },
+    context: { account_names: { "3": { untrusted: "Checking <img>" } }, description: { untrusted: "Coffee" }, deleted: [{ entity: "transactions", id: 7 }] },
   },
   error_code: null, created_at: "2099-10-08T09:00:00", expires_at: "2099-10-08T09:10:00",
   decided_at: null, live: true,
@@ -346,6 +346,8 @@ describe("waiting for confirmation (TBD-664)", () => {
     expect(within(preview).getByRole("heading", { name: "Delete a transaction" })).toBeInTheDocument();
     expect(within(preview).getAllByText("Deleted")).toHaveLength(3);
     expect(within(preview).getByText("Balance")).toBeInTheDocument();
+    expect(within(preview).getByText("Checking <img>")).toBeInTheDocument();
+    expect(preview.querySelector("img")).toBeNull();
     expect(preview.textContent).toMatch(/\+€4\.50/);
     expect(fetchMock.mock.calls.some(([u]) => u === "/api/v1/agent/actions/p1/confirm")).toBe(false);
     await screen.findByText("Change a budget amount");
@@ -414,6 +416,30 @@ describe("waiting for confirmation (TBD-664)", () => {
     expect(within(preview).getAllByText("New transaction 2")).toHaveLength(3);
     expect(within(preview).getByText("account #4")).toBeInTheDocument();
     expect(within(preview).queryByText("None")).toBeNull();
+  });
+
+  it("keeps duplicate names distinct on both sides of a move and both balances", async () => {
+    const context = {
+      account_names: { 3: { untrusted: "Checking (#3)" }, 4: { untrusted: "Checking (#4)" } },
+      category_names: { 7: { untrusted: "Food (#7)" }, 8: { untrusted: "Food (#8)" } },
+    };
+    const changes = [
+      { entity: "transactions", id: 5, field: "account_id", before: 3, after: 4 },
+      { entity: "transactions", id: 5, field: "category_id", before: 7, after: 8 },
+      { entity: "accounts", id: 3, field: "balance_delta", before: null, after: "5.00", currency: "EUR" },
+      { entity: "accounts", id: 4, field: "balance_delta", before: null, after: "-5.00", currency: "EUR" },
+    ];
+    routes[pendingKey] = () => json(200, { items: [{
+      ...PENDING, tool: "transactions_update_money", preview: { ...PENDING.preview, context, changes },
+    }], limit: 20, offset: 0 });
+    renderWithSWR(<AgentTokensPage />);
+    const card = await screen.findByTestId("preview-card");
+    const values = within(card).getAllByRole("definition");
+    expect(values[0]).toHaveTextContent(/Checking \(#3\).*Checking \(#4\)/);
+    expect(values[1]).toHaveTextContent(/Food \(#7\).*Food \(#8\)/);
+    const labels = within(card).getAllByRole("term");
+    expect(labels[2]).toHaveTextContent("Checking (#3)");
+    expect(labels[3]).toHaveTextContent("Checking (#4)");
   });
 
   it("an expired row is not offered", async () => {

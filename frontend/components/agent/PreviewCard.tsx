@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { statementChanges } from "./StatementChanges";
 import { AlertTriangle, ArrowRight, Check } from "lucide-react";
 
 import { ApiResponseError, apiFetch, extractErrorMessage } from "@/lib/api";
@@ -177,7 +178,7 @@ export default function PreviewCard({
       className="grid gap-1 px-5 py-2.5 sm:grid-cols-[11rem_1fr] sm:gap-4"
     >
       <dt className="text-xs text-text-secondary sm:pt-0.5">
-        {named && <span className="block text-text-muted">{rowLabel(c)}</span>}
+        {named && <bdi className="block text-text-muted [overflow-wrap:anywhere]">{rowLabel(c, ctx)}</bdi>}
         {changeLabel(c)}
       </dt>
       <dd className="flex flex-wrap items-center gap-x-2 text-sm tabular-nums [overflow-wrap:anywhere]">
@@ -222,9 +223,11 @@ export default function PreviewCard({
         )}
       </div>
 
-      <dl className="mt-3 divide-y divide-border-subtle border-y border-border-subtle">
-        {action.changes.map((c, i) => changeRow(c, i, shape.named(c), shape.deleted(c)))}
-      </dl>
+      {(tool === "imports_confirm" ? statementChanges(action) : null) ?? (
+        <dl className="mt-3 divide-y divide-border-subtle border-y border-border-subtle">
+          {action.changes.map((c, i) => changeRow(c, i, shape.named(c), shape.deleted(c)))}
+        </dl>
+      )}
 
       {summaries.map((s, i) => {
         const id = `${headingId}-summary-${i}`;

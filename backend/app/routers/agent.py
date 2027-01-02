@@ -16,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.agent import registry, statement_preview
+from app.agent import registry
+from app.agent.browser_preview import browser_previews
 from app.agent.registry import ToolError, wrap_untrusted
 from app.auth.feature_deps import require_feature, require_meter_open
 from app.auth.pat import require_interactive_session
@@ -144,18 +145,19 @@ async def list_actions(
             ApiToken.id.in_(staged_by), ApiToken.created_by_user_id == user.id,
         )
     )).all()) if staged_by else {}
+    previews = await browser_previews(db, user.org_id, [r.preview_json for r in rows])
     return {
         "items": [
             wrap_untrusted({
                 "action_id": r.id, "tool": r.tool, "channel": r.channel.value,
                 "risk": r.risk.value, "mode": r.mode.value, "status": r.status.value,
                 "token_name": token_names.get(r.api_token_id),
-                "preview": statement_preview.expand(r.preview_json), "result": r.result_json, "error_code": r.error_code,
+                "preview": preview, "result": r.result_json, "error_code": r.error_code,
                 "created_at": r.created_at.isoformat(), "expires_at": r.expires_at.isoformat(),
                 "decided_at": r.decided_at.isoformat() if r.decided_at else None,
                 "live": r.status == ActionStatus.PENDING and r.expires_at > now,
             })
-            for r in rows
+            for r, preview in zip(rows, previews, strict=True)
         ],
         "limit": limit, "offset": offset,
     }

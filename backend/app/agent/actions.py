@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import rate_limit_db
 from app._time import utcnow_naive
 from app.agent import registry, statement_preview
+from app.agent.browser_preview import browser_previews
 from app.agent.registry import (
     AGENT_SCOPES, Preview, ToolContext, ToolError, ToolSpec,
 )
@@ -331,7 +332,7 @@ def _new_row(
     )
 
 
-def _staged(row: Action, channel: str) -> dict[str, Any]:
+async def _staged(db: AsyncSession, row: Action, channel: str) -> dict[str, Any]:
     p = row.preview_json
     # The browser reviews the full diff. MCP already pages through imports_preview.
     if channel == "mcp" and row.tool == "imports_confirm":
@@ -339,8 +340,8 @@ def _staged(row: Action, channel: str) -> dict[str, Any]:
             "summary": p["summary"], "warnings": p["warnings"],
             "row_count": p["context"]["row_count"], "skipped_count": p["context"]["skipped_count"],
         }
-    else:
-        p = statement_preview.expand(p)
+    elif channel == "in_app":
+        [p] = await browser_previews(db, row.org_id, [p])
     return {
         **p, "action_id": row.id,
         "expires_at": row.expires_at.isoformat(), "requires_confirmation": True,
@@ -449,7 +450,7 @@ async def propose(
         ActionMode.AUTO if auto else ActionMode.CONFIRM, expires_at=preview.expires_at,
     )
     action_id = row.id
-    staged = _staged(row, ctx.channel)
+    staged = await _staged(db, row, ctx.channel)
     db.add(row)
     await db.commit()
     if not auto:
@@ -611,7 +612,7 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
                 status, error_code = ActionStatus.STALE, "preview_stale"
                 raised = ToolError(
                     "preview_stale", "the data changed since the preview",
-                    data=_staged(fresh, ctx.channel),
+                    data=await _staged(db, fresh, ctx.channel),
                 )
             else:
                 out = await registry.call_mapped(spec.execute, ctx, args)

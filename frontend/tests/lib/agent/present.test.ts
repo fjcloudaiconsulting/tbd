@@ -26,6 +26,42 @@ describe("present (TBD-664)", () => {
     expect(changeValue(counter, "after", undefined, {})).toBe("−1");
   });
 
+  it("names both sides of any reference and the account behind each balance", () => {
+    const ctx = {
+      account_names: { "3": { untrusted: "Checking" } },
+      category_names: { "3": { untrusted: "Transport" }, "7": { untrusted: "Groceries" } },
+    };
+    const account = c({ field: "account_id", before: 3, after: 9 });
+    const category = c({ field: "category_id", before: 7, after: 3 });
+    expect(changeValue(account, "before", category, ctx)).toBe("Checking");
+    expect(changeValue(account, "after", category, ctx)).toBe("account #9");
+    expect(changeValue(category, "before", account, ctx)).toBe("Groceries");
+    expect(changeValue(category, "after", account, ctx)).toBe("Transport");
+    const balance = c({ entity: "accounts", field: "balance_delta", id: 3 });
+    expect(namedRows([balance])(balance)).toBe(true);
+    expect(rowLabel(balance, ctx)).toBe("Checking");
+    expect(rowLabel(balance, {})).toBe("Account #3");
+  });
+
+  it.each([
+    ["recurring_transactions", "to_account_id"],
+    ["accounts", "payment_source_account_id"],
+    ["scenarios", "funding_account_id"],
+  ])("names %s.%s and falls back to the account number", (entity, field) => {
+    const change = c({ entity, field, before: 3, after: 5 });
+    const ctx = { account_names: { "3": { untrusted: "Checking" } } };
+    expect(changeValue(change, "before", undefined, ctx)).toBe("Checking");
+    expect(changeValue(change, "after", undefined, ctx)).toBe("account #5");
+  });
+
+  it("names a master category and labels other numeric references by kind", () => {
+    const ctx = { category_names: { "5": { untrusted: "Food" } } };
+    const parent = c({ entity: "categories", field: "parent_id", after: 5 });
+    expect(changeValue(parent, "after", undefined, ctx)).toBe("Food");
+    expect(changeValue(c({ field: "account_type_id", after: 5 }), "after", undefined, ctx)).toBe("account type #5");
+    expect(changeValue(c({ field: "transaction_id", after: 5 }), "after", undefined, ctx)).toBe("transaction #5");
+  });
+
   it("names the bank link and the payment values saved for unbinding", () => {
     expect(toolLabel("imports_reconcile")).toBe("Reconcile imported transactions");
     expect(actionHeadline("transactions_unbind", "s", [])).toBe("Unbind a bank transaction from a recurring payment");
