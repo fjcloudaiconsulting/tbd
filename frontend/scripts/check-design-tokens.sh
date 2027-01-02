@@ -3,9 +3,14 @@
 #
 # Forbidden in app/, components/, lib/ (the runtime UI surface):
 #   - Raw Tailwind palette utilities (bg-red-500, text-amber-600, etc.).
-#   - text-white / text-black in .ts/.tsx (legitimate inline-style escape
-#     hatches `app/opengraph-image.tsx` and `app/global-error.tsx` are
-#     excluded — they cannot rely on Tailwind theme tokens at runtime).
+#   - text-white / text-black / bg-white / bg-black in .ts/.tsx. The one
+#     documented exception (the MFA QR quiet-zone frame, see
+#     docs/design/DESIGN.md, "The QR Quiet-Zone Exception") is let through
+#     by an inline `tokens-allow: <class>` marker on that line only; the
+#     marker exempts that class on that line and nothing else. Legitimate
+#     inline-style escape hatches `app/opengraph-image.tsx` and
+#     `app/global-error.tsx` are excluded — they cannot rely on Tailwind
+#     theme tokens at runtime.
 #   - Hard-coded hex literals in .ts/.tsx.
 #
 # This check is wired into CI (.github/workflows/ci.yml) and is expected to
@@ -56,7 +61,12 @@ PALETTES='(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emer
 PROPS='(bg|text|border|ring|fill|stroke|from|to|via|outline|divide|placeholder|caret|accent|shadow|decoration|hover:bg|hover:text|hover:border)'
 
 PALETTE_RE="${PROPS}-${PALETTES}-[0-9]+"
-WHITE_BLACK_RE='\b(text-white|text-black)\b'
+WHITE_BLACK_RE='\b(bg-white|bg-black|text-white|text-black)\b'
+# Inline, line-scoped exception marker (DESIGN.md, The QR Quiet-Zone
+# Exception): `tokens-allow: <class>` lets exactly that class through on that
+# one line. Another forbidden class on the same line, or the same class on
+# any other line of the file, still fails.
+ALLOW_MARKER_RE='tokens-allow: (bg-white|bg-black|text-white|text-black)'
 # Match 6-char hex literals only. The 3-char shorthand is too easily
 # confused with GitHub PR references (e.g. "PR #197") that pepper our
 # comments. If you ever need to catch shorthand, tighten this in Phase B
@@ -84,8 +94,40 @@ run_check() {
 run_check "Raw Tailwind palette utilities" "${PALETTE_RE}" \
   --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx'
 
-run_check "text-white / text-black (use tokens)" "${WHITE_BLACK_RE}" \
-  --include='*.ts' --include='*.tsx'
+# Raw white/black utilities, with the one documented inline exception. Each
+# grep match is judged on its own line: without a marker the line fails; with
+# a marker only the marked class(es) are dropped, so anything else forbidden
+# on that line still fails. Other checks are not affected by the marker.
+check_raw_white_black() {
+  local matches line content allowed scrubbed cls bad=""
+  matches=$(grep -rEnH "${WHITE_BLACK_RE}" --include='*.ts' --include='*.tsx' \
+    "${EXCLUDES[@]}" "${ROOTS[@]}" 2>/dev/null || true)
+  while IFS= read -r line; do
+    [ -z "${line}" ] && continue
+    content="${line#*:*:}"
+    if printf '%s\n' "${content}" | grep -qE "${ALLOW_MARKER_RE}"; then
+      allowed=$(printf '%s\n' "${content}" | grep -oE "${ALLOW_MARKER_RE}" | sed -E 's#^tokens-allow: ##')
+      scrubbed=$(printf '%s\n' "${content}" | sed -E 's#tokens-allow: (bg-white|bg-black|text-white|text-black)##g')
+      while IFS= read -r cls; do
+        [ -z "${cls}" ] && continue
+        scrubbed="${scrubbed//${cls}/}"
+      done <<< "${allowed}"
+      if printf '%s\n' "${scrubbed}" | grep -qE "${WHITE_BLACK_RE}"; then
+        bad+="${line}    (allow marker does not cover every white/black class on this line)"$'\n'
+      fi
+    else
+      bad+="${line}"$'\n'
+    fi
+  done <<< "${matches}"
+  if [ -n "${bad}" ]; then
+    fail=1
+    echo "── bg-white / bg-black / text-white / text-black (use tokens) ──"
+    printf '%s\n' "${bad}"
+    echo
+  fi
+}
+
+check_raw_white_black
 
 run_check "Hard-coded hex literals" "${HEX_RE}" \
   --include='*.ts' --include='*.tsx'

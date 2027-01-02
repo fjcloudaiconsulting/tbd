@@ -30,6 +30,8 @@ colors:
   warning-dim: "#F59E0B29"
   warning-text: "#0B1F3A"
   scrim: "#070D188C"
+  modal-scrim: "#00000066"
+  modal-scrim-strong: "#00000080"
   chart-1: "#f9699b"
   chart-2: "#6bc41d"
   chart-3: "#d78dfb"
@@ -215,7 +217,8 @@ The categorical chart palette is an 8-hue scale (`chart-1..8`) with light and da
 
 ### Overlay Chrome
 
-- **Scrim** (`scrim`, Night Navy at 55% on dark / Ledger Navy at 20% on light): The semi-opaque backdrop painted under the product tour overlay and modals. Use `bg-scrim`; it theme-switches so the page stays legible beneath.
+- **Scrim** (`scrim`, Night Navy at 55% on dark / Ledger Navy at 20% on light): The semi-opaque backdrop painted under the product tour overlay and the admin and activity overlays. Use `bg-scrim`; it theme-switches so the page stays legible beneath.
+- **Modal Scrim** (`modal-scrim`, pure black at 40%; `modal-scrim-strong`, pure black at 50%): The backdrop of the data-entry and forecast modals (budgets, import reconcile, forecast suggest and refine, rate-limit overrides). Same pure black in *both* themes, so a modal dims the page identically whether the user is in dark or light; unlike `scrim`, it does not theme-switch. Use `bg-modal-scrim` or `bg-modal-scrim-strong`. The two strengths coexist on purpose and are not to be unified.
 
 ### Named Rules
 
@@ -223,9 +226,11 @@ The categorical chart palette is an 8-hue scale (`chart-1..8`) with light and da
 
 **The Sidebar-Always-Navy Rule.** The product chrome (sidebar) stays the brand's deepest navy in both themes. Light theme adapts the data canvas, not the navigation frame. This carries the brand identity across themes without requiring a separate "brand mode."
 
-**The No Off-Token Rule.** Status, accent, danger, success, info, warning, surface, border — every color used in the app must come from the theme tokens in `globals.css`. Raw Tailwind palette colors (`amber-500`, `slate-700`, `gray-*`) are forbidden, and there are no surviving exceptions: the former `btnWarning`/`amber-500` violation was retired when the `warning` token family landed. `frontend/scripts/check-design-tokens.sh` enforces this at CI time.
+**The No Off-Token Rule.** Status, accent, danger, success, info, warning, surface, border — every color used in the app must come from the theme tokens in `globals.css`. Raw Tailwind palette colors (`amber-500`, `slate-700`, `gray-*`) and the raw `bg-white` / `bg-black` utilities are forbidden. The former `btnWarning`/`amber-500` violation was retired when the `warning` token family landed; the one surviving exception is the QR quiet-zone frame below. `frontend/scripts/check-design-tokens.sh` enforces this at CI time.
 
 **The Brand-Surface Lock Rule.** A small set of surfaces — the landing hero, the OG/social image, the email header, the OS app icon — must hold one navy/brass identity in *every* theme and every rendering context (server-side image generator, email client, OS chrome). These deliberately bypass the theme tokens, because theme is not a meaningful concept in a screenshot or an email. Their literals live in `frontend/lib/brand.ts` (`BRAND_INK`, `BRAND_BRASS`, …), allow-listed in the token check. Brand surfaces never theme-switch; app surfaces always do. Do not add hex literals anywhere else — bring them to `brand.ts`.
+
+**The QR Quiet-Zone Exception.** The one `bg-white` in the app is the frame behind the MFA setup QR code (`app/settings/security/page.tsx`): a scannable code needs a white quiet zone in either theme, so the frame cannot follow `surface`. It is the only site the token check lets through, via an inline `tokens-allow: bg-white` marker on that one line. The marker exempts that class on that line and nothing else: another `bg-white` or `bg-black` anywhere else in the file, another raw white/black class on the same line, or any other rule on that line still fails the check. Do not reuse the marker for a new surface; bring the surface to a theme token instead.
 
 ## 3. Typography
 
@@ -260,7 +265,7 @@ Shadows exist in the system but are reserved for **state**: a dropdown opening, 
 ### Shadow Vocabulary (state only)
 
 - **Dropdown / Popover** (`shadow-lg`): Floating menus that detach from a surface. Default for `<Menu>` and `<Combobox>` portals.
-- **Modal** (`shadow-xl` or `shadow-2xl`): Modal dialogs only. Always paired with a backdrop overlay (`bg-scrim`).
+- **Modal** (`shadow-xl` or `shadow-2xl`): Modal dialogs only. Always paired with a backdrop overlay (`bg-scrim`, or `bg-modal-scrim` / `bg-modal-scrim-strong` for the always-black modal backdrops).
 - **Toast / Notification** (`shadow-sm`): Lightweight floating notifications.
 - **Tour Card** (`shadow-card`, a named theme token backed by `--theme-card-shadow`; values in `globals.css`): The floating product-tour card. The only shadow that theme-switches, because it must stay legible over both a dark and a light page.
 
@@ -374,7 +379,7 @@ Removing that indicator (`outline-none`, `outline-hidden`) is allowed only where
 - **Don't** put `box-shadow` on a card at rest. Shadows are state, not decoration.
 - **Don't** use Fraunces for numbers, currency, or status text. Fraunces is for titles and selective emphasis only.
 - **Don't** introduce a new accent. The system has one. If a screen seems to call for a second, the answer is contrast through neutrals, not a second hue. (Warning Amber, coral, green, and blue are *status* tokens, not decorative accents.)
-- **Don't** use raw Tailwind palette colors (`amber-500`, `slate-700`, `gray-200`). There are no surviving exceptions; the old `btnWarning` carve-out is closed.
+- **Don't** use raw Tailwind palette colors (`amber-500`, `slate-700`, `gray-200`) or the raw `bg-white` / `bg-black` utilities. The old `btnWarning` carve-out is closed; the one surviving exception is the QR quiet-zone frame (The QR Quiet-Zone Exception).
 - **Don't** theme-switch a brand surface. Brand surfaces stay locked navy/brass; chart series are data, and their palette (disjoint from status and accent) is documented in the Data Visualization section.
 - **Don't** rely on color alone to convey state. Pair every color with text, icon, or shape — required for AA compliance.
 - **Don't** put a shadow on the sidebar to "separate" it from the content. The dark navy already does that work.
