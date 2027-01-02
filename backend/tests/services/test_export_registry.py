@@ -128,8 +128,8 @@ def test_table_count_is_what_the_spec_measured():
     drift (44 → 49 → "37 files" → 35). Not a correctness gate — legs 1 and 2
     are — but a loud signal when the surface moves.
     """
-    assert len(Base.metadata.tables) == 63
-    assert len(EXPORT_DISPOSITION) == 63
+    assert len(Base.metadata.tables) == 64
+    assert len(EXPORT_DISPOSITION) == 64
 
 
 # ══ Fixtures for the data-path legs ═══════════════════════════════════════
@@ -198,6 +198,7 @@ async def _seed_org(db: AsyncSession, *, marker: str) -> dict:
     from app.models.import_batch import (
         ImportBatch,
         ImportBatchStatus,
+        ImportPreview,
         ImportSourceFormat,
     )
     from app.models.invitation import Invitation
@@ -515,6 +516,11 @@ async def _seed_org(db: AsyncSession, *, marker: str) -> dict:
         )
     )
 
+    db.add(ImportPreview(
+        org_id=oid, user_id=uid, preview_id=f"REFERENCE-{marker}",
+        expires_at=_now, payload={"description": f"STATEMENT-{marker}"},
+    ))
+
     # transaction_batch_keys — org_id scoped; request_hash redacted (TBD-784).
     from app.models.transaction_batch_key import TransactionBatchKey
 
@@ -751,6 +757,8 @@ async def test_secrets_never_appear_in_the_export(two_orgs):
     text = await _export_text(two_orgs["factory"], two_orgs["a"]["org_id"])
 
     for sentinel in (
+        "REFERENCE-AAA",       # import_previews.preview_id
+        "STATEMENT-AAA",       # import_previews.payload
         "HASH-AAA",            # users.password_hash
         "TOTP-AAA",            # users.totp_secret
         "RECOVERY-AAA",        # users.recovery_codes
@@ -936,3 +944,20 @@ def test_invitations_carry_no_live_capability_column():
     org-join capability."""
     columns = set(Base.metadata.tables["invitations"].columns.keys())
     assert not {c for c in columns if "token" in c.lower()}
+
+@pytest.mark.asyncio
+async def test_statement_action_does_not_export_a_second_copy(two_orgs):
+    from app.models.agent_pending_action import AgentPendingAction
+
+    org = two_orgs["a"]["org_id"]
+    factory = two_orgs["factory"]
+    assert "AGENT-AAA" in await _export_text(factory, org)
+    async with factory() as db:
+        action = await db.get(AgentPendingAction, "a" * 32)
+        action.tool = "imports_confirm"
+        action.args_json = {"preview_id": "REFERENCE-AAA"}
+        action.preview_json = {"description": "STATEMENT-AAA"}
+        await db.commit()
+    text = await _export_text(factory, org)
+    assert "imports_confirm" in text
+    assert "REFERENCE-AAA" not in text and "STATEMENT-AAA" not in text

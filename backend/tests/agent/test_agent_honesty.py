@@ -254,6 +254,34 @@ def _unwrap(v):
     return v
 
 
+def _private_statement_fields(w, org_id, table, id_):
+    """Check private metadata against the consumed snapshot instead of sending it to the model."""
+    from app.schemas.import_schemas import ImportConfirmRequest, ImportConfirmResponse
+    from app.services.import_service import _confirm_request_hash
+
+    (key,) = w.pre["import_previews"].keys() - w.post["import_previews"].keys()
+    snapshot = w.pre["import_previews"][key]
+    assert snapshot["org_id"] == org_id
+    body = ImportConfirmRequest.model_validate(snapshot["payload"])
+    active = [r for r in body.rows if not r.skip]
+    if table == "transactions":
+        return {"fitid": active[int(id_.removeprefix("new:"))].fitid}
+    if table != "import_batches":
+        return {}
+    ((batch_id,),) = w.post[table].keys() - w.pre[table].keys()
+    response = ImportConfirmResponse(
+        imported_count=len(active), skipped_count=len(body.rows) - len(active),
+        error_count=0, errors=[], import_id=batch_id,
+    )
+    return {
+        "file_name": body.file_name, "idempotency_key": body.idempotency_key,
+        "confirm_state": json.dumps({
+            "request_hash": _confirm_request_hash(body), "completed": True,
+            "next_row": len(body.rows), "response": response.model_dump(mode="json"),
+        }, sort_keys=True),
+    }
+
+
 def check_execute(w: Window, changes: list[dict], org_id: int, risk: str, summaries=()) -> None:
     pre, post = w.pre, w.post
     # 9. a summary (TBD-786) is an allowlisted class; its sample rows are
@@ -338,6 +366,10 @@ def check_execute(w: Window, changes: list[dict], org_id: int, risk: str, summar
         for c in cs:
             assert c["before"] is None, f"rule 4: insert group {id_!r} names a before"
             named[c["field"]] = c["after"]
+        if w.tool == "imports_confirm":
+            private = _private_statement_fields(w, org_id, table, id_)
+            assert not named.keys() & private.keys()
+            named.update(private)
         assert set(named) <= set(tobj.c.keys()), f"rule 3: {table} has no column in {sorted(named)}"
         linked = {f: v for f, v in named.items()
                   if isinstance(v, str) and v.startswith("new:") and tobj.c[f].foreign_keys}
@@ -1955,8 +1987,23 @@ async def _bound_import(f, a):
         )
 
 
+async def _shared_statement(f, a):
+    from app.schemas.import_schemas import ImportConfirmRequest
+    from app.services.import_preview import stage
+
+    body = ImportConfirmRequest(
+        account_id=a["acct"], default_category_id=a["c1"], source_format="ofx",
+        file_name="private.ofx", idempotency_key="statement-test-key",
+        rows=[dict(row_number=1, date=P_START, description="STORE", type="expense",
+                   amount="10.00", fitid="ofx-id", category_id=a["c1"])],
+    )
+    async with f() as db:
+        a["preview"] = (await stage(db, a["org"], a["member"], body)).preview_id
+
+
 # id, tool args builder, setup, auto
 SCENARIOS = [
+    ("confirm-import", _tool("imports_confirm", preview_id="@preview"), _shared_statement, False),
     ("reconcile-import", _reconcile, _seq(_series, _bank_import), False),
     ("unbind-bank-row", _tool("transactions_unbind", transaction_id="@bank"), _bound_import, False),
     ("budget-in-app", _budget, _none, False),

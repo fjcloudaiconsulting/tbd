@@ -36,6 +36,8 @@ const TOOL_LABELS: Record<string, string> = {
   transactions_delete: "Delete a transaction",
   transactions_transfer: "Move money between accounts",
   transactions_pair: "Pair two transactions as a transfer",
+  imports_preview: "Read a shared statement",
+  imports_confirm: "Import a shared statement",
   imports_reconcile: "Reconcile imported transactions",
   transactions_unbind: "Unbind a bank transaction from a recurring payment",
   transactions_unpair: "Unpair two transfer transactions",
@@ -144,6 +146,14 @@ export function actionHeadline(tool: string, summary: string, changes: ActionCha
 }
 
 const FIELD_LABELS: Record<string, string> = {
+  "import_batches.row_count": "Statement rows",
+  "import_batches.accepted_count": "Accepted rows",
+  "import_batches.created_by_user_id": "Imported by",
+  "import_batches.account_id": "Destination account",
+  "import_batches.source_format": "File format",
+  "import_previews.user_id": "Remove shared preview for user",
+  "transactions.import_batch_id": "Statement",
+  "transactions.is_imported": "Imported",
   "budgets.amount": "Budget amount",
   "budgets.category_id": "Category",
   "budgets.period_start": "Period start",

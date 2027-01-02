@@ -28,7 +28,7 @@ from app.models.cc_cycle_payment import CcCyclePayment
 from app.models.feature_override import OrgFeatureOverride
 from app.models.limit_override import OrgLimitOverride
 from app.models.usage_counter import UsageCounter
-from app.models.import_batch import ImportBatch, ImportBatchStatus, ImportSourceFormat
+from app.models.import_batch import ImportBatch, ImportBatchStatus, ImportPreview, ImportSourceFormat
 from app.models.merchant_dictionary import MerchantDictionaryEntry, MerchantDictionaryVote
 from app.models.forecast_plan import (
     ForecastItemType, ForecastPlan, ForecastPlanItem, ItemSource, PlanStatus,
@@ -270,6 +270,9 @@ async def _seed_full_org(factory, *, name: str = "Acme") -> dict:
         ))
         # F-P9: an agent preview parked for the owner.
         now = utcnow_naive()
+        db.add(ImportPreview(
+            org_id=org.id, user_id=owner.id, expires_at=utcnow_naive(), preview_id="a" * 64, payload={},
+        ))
         db.add(AgentPendingAction(
             id=secrets.token_hex(16), org_id=org.id, user_id=owner.id, channel="in_app",
             tool="budgets_update_amount", risk="write", mode="confirm", args_json={},
@@ -318,9 +321,10 @@ async def test_wipe_clears_all_org_scoped_data(session_factory):
         "import_batches", "accounts", "account_types", "category_rules",
         "categories", "tags", "transaction_tags", "tag_dictionary_contributors",
         "merchant_dictionary_votes",
-        "cc_cycle_payments", "agent_pending_actions", "transaction_batch_keys", "usage_counters",
+        "cc_cycle_payments", "import_previews", "agent_pending_actions", "transaction_batch_keys", "usage_counters",
     }
     assert set(counts.keys()) == expected_keys
+    assert counts["import_previews"] == 1
     for key, n in counts.items():
         # transaction_tags is wiped by CASCADE when transactions are
         # deleted earlier in the same wipe pass, so the explicit DELETE
@@ -338,7 +342,7 @@ async def test_wipe_clears_all_org_scoped_data(session_factory):
         for model in (Transaction, ForecastPlanItem, Budget, RecurringTransaction,
                       ForecastPlan, BillingPeriod, ImportBatch, Account, AccountType,
                       CategoryRule, Category, Tag, AgentPendingAction,
-                      TransactionBatchKey, Scenario, PlanGoal):
+                      TransactionBatchKey, ImportPreview, Scenario, PlanGoal):
             assert await _count(db, model, org_id=seeded["org_id"]) == 0, (
                 f"{model.__name__} not wiped"
             )
@@ -540,10 +544,11 @@ async def test_reset_returns_counts_and_wipes_data(session_factory):
         "import_batches", "accounts", "account_types", "category_rules",
         "categories", "tags", "transaction_tags", "tag_dictionary_contributors",
         "merchant_dictionary_votes",
-        "cc_cycle_payments", "agent_pending_actions", "transaction_batch_keys",
+        "cc_cycle_payments", "import_previews", "agent_pending_actions", "transaction_batch_keys",
         "seeded_account_types", "seeded_categories",
     }
     assert set(counts.keys()) == expected_keys
+    assert counts["import_previews"] == 1
 
     async with session_factory() as db:
         # Org shell still alive (wrapper didn't accidentally call cascade).

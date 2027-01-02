@@ -5,6 +5,8 @@ import ImportPage from "@/app/import/page";
 import { apiFetch, ApiResponseError } from "@/lib/api";
 
 // Mock Next.js navigation hooks (same shape as import-page.test.tsx).
+vi.mock("@/lib/hooks/use-ai-status", () => ({ useAiStatus: () => ({ agent: { entitled: true } }) }));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => ({ get: () => null }),

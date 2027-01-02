@@ -529,7 +529,7 @@ def _add_chunk(acc: ImportConfirmResponse, chunk: _ChunkResult) -> ImportConfirm
     })
 
 
-async def _find_keyed_batch(
+async def find_keyed_batch(
     db: AsyncSession, org_id: int, key: str
 ) -> ImportBatch | None:
     return await db.scalar(
@@ -547,13 +547,14 @@ async def _claim_confirm(
     body: ImportConfirmRequest,
     key: str,
     request_hash: str,
+    atomic: bool = False,
 ) -> tuple[int, bool]:
     """Return ``(batch_id, attached)`` for this key, creating the header if new.
 
     ``attached`` is True when a header for the key already existed, i.e. this
     request repeats an earlier one.
     """
-    existing = await _find_keyed_batch(db, org_id, key)
+    existing = await find_keyed_batch(db, org_id, key)
     if existing is None:
         batch = ImportBatch(
             org_id=org_id,
@@ -577,14 +578,17 @@ async def _claim_confirm(
         try:
             await db.flush()
             batch_id = batch.id
-            await db.commit()
+            if not atomic:
+                await db.commit()
             return batch_id, False
         except IntegrityError:
             # A concurrent request with the same key claimed it first.
             await db.rollback()
-            existing = await _find_keyed_batch(db, org_id, key)
+            existing = await find_keyed_batch(db, org_id, key)
             if existing is None:
                 raise
+    if atomic:
+        raise ConflictError("This statement was already submitted.")
     state = existing.confirm_state or {}
     if state.get("request_hash") != request_hash:
         raise ConflictError(
@@ -823,6 +827,47 @@ def _row_body(body: ImportConfirmRequest, row: ImportConfirmRow, category_id: in
         account_id=body.account_id, category_id=category_id, description=row.description,
         amount=row.amount, type=row.type, date=row.date,
     )
+
+
+def statement_rows(body: ImportConfirmRequest) -> list[tuple[TransactionCreate, str | None]]:
+    """Only plain inserts have a complete, deterministic assistant preview."""
+    rows = []
+    for row in body.rows:
+        if row.skip:
+            continue
+        if row.action != "create":
+            raise ValidationError("Finish transfers, duplicates and recurring payments in the app.")
+        if not row.description.strip() or len(row.fitid or "") > 255:
+            raise ValidationError("Review the statement rows in the app.")
+        rows.append((_row_body(body, row, row.category_id or body.default_category_id), row.fitid))
+    if not rows:
+        raise ValidationError("Select at least one row.")
+    return rows
+
+
+async def apply_statement(
+    db: AsyncSession, org_id: int, user_id: int, body: ImportConfirmRequest,
+) -> ImportConfirmResponse:
+    """One action transaction. No chunk commits, fallback rows or implicit learning."""
+    rows = statement_rows(body)
+    batch_id, _ = await _claim_confirm(
+        db, org_id=org_id, user_id=user_id, body=body, key=body.idempotency_key,
+        request_hash=_confirm_request_hash(body), atomic=True,
+    )
+    for tx_body, fitid in rows:
+        tx = await _create_transaction_no_commit(db, org_id, tx_body, is_imported=True, fitid=fitid)
+        tx.import_batch_id = batch_id
+    response = ImportConfirmResponse(
+        imported_count=len(rows), skipped_count=len(body.rows) - len(rows),
+        error_count=0, errors=[], import_id=batch_id,
+    )
+    batch = await db.get(ImportBatch, batch_id)
+    batch.row_count = batch.accepted_count = len(rows)
+    batch.confirm_state = {
+        "request_hash": _confirm_request_hash(body), "completed": True,
+        "next_row": len(body.rows), "response": response.model_dump(mode="json"),
+    }
+    return response
 
 
 async def _fallback_create(

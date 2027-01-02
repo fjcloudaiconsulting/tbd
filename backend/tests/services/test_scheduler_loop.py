@@ -16,6 +16,7 @@ async def _patch_platform_job(monkeypatch):
     monkeypatch.setattr(L, "run_agent_action_purge", _noop)
     monkeypatch.setattr(L, "run_csp_audit_purge", _noop)
     monkeypatch.setattr(L, "run_batch_key_purge", _noop)
+    monkeypatch.setattr(L, "run_import_preview_purge", _noop)
 
 
 async def test_tick_runs_when_lock_acquired(monkeypatch):
@@ -152,7 +153,8 @@ async def test_csp_audit_purge_runs_once_under_the_tick_lock(monkeypatch):
     assert calls["n"] == 1
 
 
-async def test_batch_key_purge_runs_once_under_the_tick_lock(monkeypatch):
+@pytest.mark.parametrize("job", ["run_batch_key_purge", "run_import_preview_purge"])
+async def test_batch_key_purge_runs_once_under_the_tick_lock(monkeypatch, job):
     """FENCE (TBD-784): the 24h key retention is wired into the tick, and
     skipped with it when locked out."""
     async def _sweep(today, **k): pass
@@ -162,7 +164,7 @@ async def test_batch_key_purge_runs_once_under_the_tick_lock(monkeypatch):
     async def _job(*a, **k):
         calls["n"] += 1
         return 0
-    monkeypatch.setattr(L, "run_batch_key_purge", _job)
+    monkeypatch.setattr(L, job, _job)
     assert await L.run_one_tick(datetime.date(2026, 7, 4), lock_ttl=600) is True
     assert calls["n"] == 1
     assert await L.run_one_tick(datetime.date(2026, 7, 4), lock_ttl=600) is False

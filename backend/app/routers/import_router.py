@@ -9,9 +9,12 @@ spec at ``~/.claude/projects/-Users-fjorge-src-pfv/specs/2026-05-12-l3-2-import-
 from typing import Callable
 
 import logging
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import registry
+from app.auth.feature_deps import require_feature
+from app.auth.pat import require_interactive_session
 from app.deps import get_current_user, get_db
 from app.models.user import User
 from app.rate_limit import limiter
@@ -25,8 +28,9 @@ from app.schemas.import_schemas import (
     ImportConfirmRequest,
     ImportConfirmResponse,
     ImportPreviewResponse,
+    ImportReference,
 )
-from app.services import import_service, reconciliation_service
+from app.services import import_preview, import_service, reconciliation_service
 from app.services.exceptions import MissingCategoryTypeError, ValidationError
 from app.services.import_abn_tab import parse_tab
 from app.services.import_ofx_service import parse_ofx
@@ -206,6 +210,40 @@ async def preview_tab_import(
         parse=parse_tab,
         source_format="tab",
     )
+
+
+@router.post("/handoff", dependencies=[Depends(require_feature(registry.AGENT_FEATURE_KEY))])
+async def share_preview(
+    body: ImportConfirmRequest, user: User = Depends(require_interactive_session),
+    db: AsyncSession = Depends(get_db),
+) -> ImportReference:
+    """Opt in to sharing these reviewed rows with the assistant."""
+    return await import_preview.stage(db, user.org_id, user.id, body)
+
+
+@router.get("/handoff", dependencies=[Depends(require_feature(registry.AGENT_FEATURE_KEY))])
+async def read_preview(
+    response: Response, preview_id: str = Header(pattern=r"^[a-f0-9]{64}$"),
+    offset: int = Query(0, ge=0, le=10_000), user: User = Depends(require_interactive_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Keep the reference out of request URLs and the response out of caches."""
+    response.headers["Cache-Control"] = "no-store"
+    return await import_preview.page(db, user.org_id, user.id, preview_id, offset)
+
+
+@router.post("/handoff/propose")
+async def propose_import(
+    body: ImportReference, user: User = Depends(require_interactive_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stage only. The normal browser action endpoint owns the decision."""
+    from app.routers.agent import _http
+
+    try:
+        return (await registry.invoke(db, user, "imports_confirm", body.model_dump(), channel="in_app"))["data"]
+    except registry.ToolError as exc:
+        raise _http(exc) from None
 
 
 @router.post("/confirm", response_model=ImportConfirmResponse)

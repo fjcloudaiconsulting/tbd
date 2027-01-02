@@ -267,11 +267,16 @@ async def stream_org_export(
         async for row in result:
             emitted += 1
             total_rows += 1
+            data = dict(zip(columns, row))
+            if name == "agent_pending_actions" and data["tool"] == "imports_confirm":
+                # These contain the uploader's private reference and pre-import rows.
+                data.pop("args_json", None)
+                data.pop("preview_json", None)
             yield _emit(
                 {
                     "record": "row",
                     "table": name,
-                    "data": dict(zip(columns, row)),
+                    "data": data,
                 }
             )
         tables[name] = emitted

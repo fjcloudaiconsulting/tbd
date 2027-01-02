@@ -12,6 +12,7 @@ import ImportMarkAsTransferModal from "@/components/transactions/ImportMarkAsTra
 import CsvFormatHelp from "@/components/import/CsvFormatHelp";
 import { input, label, btnPrimary, btnSecondary, card, cardHeader, cardTitle, error as errorCls, pageTitle, badgeWarning, badgeError, badgeInfo } from "@/lib/styles";
 import { maskMoneyText } from "@/lib/format";
+import { useAiStatus } from "@/lib/hooks/use-ai-status";
 import { useMoney } from "@/lib/hooks/use-org-currency";
 import type {
   Account,
@@ -213,6 +214,10 @@ function ImportPageContent() {
   // TBD-737: one idempotency key per preview. A retried confirm of the same
   // preview reuses it, so the server resumes or replays instead of importing
   // twice; a new upload gets a new key.
+  const ai = useAiStatus();
+  const [sharedId, setSharedId] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const [sharing, setSharing] = useState(false);
   const [confirmKey, setConfirmKey] = useState("");
 
   // Pre-select account from URL param or default
@@ -238,7 +243,7 @@ function ImportPageContent() {
     formData.append("account_id", accountId.toString());
 
     // Route by file extension first, then content-sniff as a fallback.
-    // Rule: an explicit ``.tab``/``.csv`` extension is ALWAYS respected
+    // Rule: an explicit ``.ofx``/``.tab``/``.csv`` extension is ALWAYS respected
     // (no sniffing, no behavior change). Only for AMBIGUOUS names (``.txt``,
     // no extension, etc.) do we peek at the file head — a real ABN AMRO export
     // the browser/OS saved as ``.txt`` would otherwise hit the CSV parser and
@@ -249,7 +254,9 @@ function ImportPageContent() {
     // ImportPreviewResponse shape; confirm echoes ``source_format``.
     const lowerName = file.name.toLowerCase();
     let previewEndpoint: string;
-    if (lowerName.endsWith(".tab")) {
+    if (lowerName.endsWith(".ofx")) {
+      previewEndpoint = "/api/v1/import/ofx/preview";
+    } else if (lowerName.endsWith(".tab")) {
       previewEndpoint = "/api/v1/import/tab/preview";
     } else if (lowerName.endsWith(".csv")) {
       // Explicit CSV is always respected, even if the content contains tabs.
@@ -276,12 +283,16 @@ function ImportPageContent() {
         timeoutMs: IMPORT_REQUEST_TIMEOUT_MS,
       });
       setPreview(data);
+      setSharedId("");
       setConfirmKey(crypto.randomUUID());
 
       // Initialize row states from preview
       setRowStates(
         data.rows.map((r: ImportPreviewRow) => ({
           row_number: r.row_number,
+          fitid: r.fitid,
+          bank_id: r.bank_id,
+          account_type_ofx: r.account_type_ofx,
           date: r.date,
           description: r.description,
           amount: r.amount,
@@ -339,8 +350,9 @@ function ImportPageContent() {
   }, [file, accountId]);
 
   // ── Confirm handler ──────────────────────────────────────────────────────
-  const handleConfirm = useCallback(async () => {
+  const handleConfirm = useCallback(async (share = false) => {
     if (!preview || defaultCategoryId === "") return;
+    setSharing(share);
     setErrorMsg("");
     setLoading(true);
 
@@ -362,28 +374,31 @@ function ImportPageContent() {
     });
 
     try {
-      const data = await apiFetch<ImportConfirmResponse>("/api/v1/import/confirm", {
+      const options = {
         method: "POST",
         body: JSON.stringify({
           account_id: preview.account_id,
           default_category_id: defaultCategoryId,
           rows: payloadRows,
-          // L3.2 Wave 2B (PR #247 P0 fix): backend now REQUIRES these
-          // so every confirm creates an ``import_batches`` row. We
-          // echo what the preview returned (``source_format`` defaults
-          // to ``"csv"`` for legacy preview responses that pre-date
-          // the field).
           file_name: preview.file_name,
           source_format: preview.source_format ?? "csv",
           idempotency_key: confirmKey,
         }),
         timeoutMs: IMPORT_REQUEST_TIMEOUT_MS,
-      });
+      };
+      if (share) {
+        const { preview_id } = await apiFetch<{ preview_id: string }>("/api/v1/import/handoff", options);
+        setSharedId(preview_id);
+        setCopyStatus("");
+        return;
+      }
+      const data = await apiFetch<ImportConfirmResponse>("/api/v1/import/confirm", options);
       setResults(data);
       setStep("results");
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err, "Import failed"));
+      setErrorMsg(extractErrorMessage(err, share ? "Could not share the preview" : "Import failed"));
     } finally {
+      setSharing(false);
       setLoading(false);
     }
   }, [preview, defaultCategoryId, rowStates, transferUi, bindPick, confirmKey]);
@@ -517,11 +532,11 @@ function ImportPageContent() {
               </select>
             </div>
             <div>
-              <label htmlFor="import-csv-file" className={label}>CSV or ABN AMRO .TAB File</label>
+              <label htmlFor="import-csv-file" className={label}>CSV, OFX or ABN AMRO .TAB File</label>
               <input
                 id="import-csv-file"
                 type="file"
-                accept=".csv,.tab,.TAB"
+                accept=".csv,.ofx,.OFX,.tab,.TAB"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="block w-full text-sm text-text-secondary file:mr-4 file:rounded-md file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-medium file:text-accent-text hover:file:bg-accent-hover"
               />
@@ -1079,17 +1094,52 @@ function ImportPageContent() {
               Start Over
             </button>
             <button
-              onClick={handleConfirm}
+              onClick={() => handleConfirm()}
               disabled={
                 defaultCategoryId === "" || activeRows.length === 0 || bindPicksNeeded > 0 || loading
               }
               className={btnPrimary + " w-full sm:order-1 sm:min-h-0 sm:w-auto"}
             >
-              {loading
+              {loading && !sharing
                 ? "Importing..."
                 : `Import ${activeRows.length} transaction${activeRows.length === 1 ? "" : "s"}`}
             </button>
           </div>
+
+          {ai?.agent?.entitled && (
+            <section aria-label="Share with assistant" className={card + " space-y-3 p-4 text-sm"}>
+              <h2 className="font-medium text-text-primary">Review with your assistant</h2>
+              <p className="text-text-muted">
+                Share a copy of the selected rows for 15 minutes. Your assistant can read dates,
+                descriptions and amounts. You still confirm any import in the app.
+              </p>
+              {sharedId && (
+                <div className="space-y-2">
+                  <p role="status">Paste this preview ID into chat or your connected assistant.
+                    Later edits need a new ID.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="select-all break-all">{sharedId}</code>
+                    <button className={btnSecondary} onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(sharedId);
+                        setCopyStatus("Copied");
+                      } catch {
+                        setCopyStatus("Select the ID above and copy it manually.");
+                      }
+                    }}>Copy ID</button>
+                    <span role="status">{copyStatus}</span>
+                  </div>
+                </div>
+              )}
+              <button
+                className={btnSecondary}
+                disabled={defaultCategoryId === "" || activeRows.length === 0 || bindPicksNeeded > 0 || loading}
+                onClick={() => handleConfirm(true)}
+              >
+                {sharing ? "Sharing..." : sharedId ? "Replace shared preview" : "Share preview"}
+              </button>
+            </section>
+          )}
 
           {/* Mark-as-transfer modal (manual flag for un-detected rows). */}
           {markTransferModalRow && currentImportAccount && (
