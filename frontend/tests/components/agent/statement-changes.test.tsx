@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 
 import PreviewCard from "@/components/agent/PreviewCard";
 import type { StagedAction, Wire } from "@/lib/agent/types";
@@ -47,7 +47,7 @@ it("masks statement amounts and blocks blind confirmation", () => {
     expect(screen.getByTestId("preview-card")).not.toHaveTextContent(/12\.34|1,234\.00/);
     expect(screen.getByRole("button", { name: "Apply change" })).toHaveAttribute("aria-disabled", "true");
   } finally {
-    setBalancesHidden(false);
+    act(() => setBalancesHidden(false));
   }
 });
 
