@@ -504,15 +504,17 @@ jobs:
       - name: Combine shard coverage and report
         if: ${{ needs.changes.outputs.backend == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
+        # Runs in backend/ because the shards record paths relative to it
+        # (`relative_files` in pyproject.toml). Keep the version equal to uv.lock's.
+        working-directory: backend
         run: |
-          pip install coverage==7.6.10
-          mkdir -p cov && cd cov
-          find . -name '.coverage.*' -exec mv {} . \; 2>/dev/null || true
-          coverage combine --rcfile=/dev/null . || true
+          pip install coverage==7.16.2
+          coverage combine ../cov/coverage-*
+          coverage report > /tmp/coverage.txt
           {
             echo "## Backend coverage"
             echo '```'
-            coverage report --rcfile=/dev/null 2>&1 | tail -25 || echo "no data"
+            tail -25 /tmp/coverage.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -524,11 +526,10 @@ jobs:
         continue-on-error: true
         env:
           GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        working-directory: backend
         run: |
-          cd cov
-          PCT=$(coverage report --rcfile=/dev/null 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d '%')
-          cd ..
-          ./scripts/ci/update-coverage-badge.sh backend "$PCT"
+          PCT=$(coverage report --format=total)
+          ../scripts/ci/update-coverage-badge.sh backend "$PCT"
 
   # ── Backend Migrations (TBD-212) ───────────────────────────────────────────
   # The ONLY place CI executes migrations against MySQL 8.

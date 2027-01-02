@@ -76,5 +76,7 @@ package = false
 default-groups = ["app", "dev"]
 
 # pytest-cov 7 dropped its own subprocess measurement; the OFX parser runs in a child process.
+# relative_files: shards record on the homelab runners, the report is built on a GitHub runner with other paths.
 [tool.coverage.run]
 patch = ["subprocess"]
+relative_files = true
