@@ -11,8 +11,8 @@ import { AlertTriangle, ArrowRight, Check } from "lucide-react";
 
 import { ApiResponseError, apiFetch, extractErrorMessage } from "@/lib/api";
 import {
-  actionHeadline, changeLabel, changeValue, drillDown, isDelta, isNew, rowLabel, summaryChange,
-  summaryLabel, summaryTotal, text, utcDate,
+  actionHeadline, changeLabel, changeValue, drillDown, isDelta, isNew, namedRows, rowLabel,
+  summaryChange, summaryLabel, summaryTotal, text, utcDate,
 } from "@/lib/agent/present";
 import type { ActionChange, DriftRow, StagedAction } from "@/lib/agent/types";
 import { maskMoneyText } from "@/lib/format";
@@ -71,12 +71,9 @@ const rowKey = (c: { entity: string; id: unknown }) => `${c.entity}:${JSON.strin
 function shapes(changes: ActionChange[], ctx: Record<string, unknown>) {
   const stated = Array.isArray(ctx.deleted) ? (ctx.deleted as { entity: string; id: unknown }[]) : [];
   const deleted = new Set(stated.map(rowKey));
-  // Name the row only when the preview touches several rows of one kind.
-  const kinds = new Map<string, number>();
-  for (const k of new Set(changes.map(rowKey))) kinds.set(k.split(":")[0], (kinds.get(k.split(":")[0]) ?? 0) + 1);
   return {
     deleted: (c: ActionChange) => deleted.has(rowKey(c)),
-    named: (c: ActionChange) => (kinds.get(c.entity) ?? 0) > 1,
+    named: namedRows(changes),
   };
 }
 

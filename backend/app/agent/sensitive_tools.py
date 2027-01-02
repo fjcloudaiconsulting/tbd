@@ -873,6 +873,9 @@ async def _convert_preview(ctx: ToolContext, args) -> Preview:
     else:
         source, changes = await _convert_create_plan(ctx, args.transaction_id, body)
         from_id, to_id = source.account_id, body.destination_account_id
+    if source.type == TransactionType.INCOME:
+        # An income source receives the money: the other account funds it.
+        from_id, to_id = to_id, from_id
     names = dict((await ctx.db.execute(
         select(Account.id, Account.name).where(
             Account.org_id == ctx.org_id, Account.id.in_({from_id, to_id}),

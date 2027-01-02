@@ -4,8 +4,8 @@
  * on when a preview touches several rows of one kind (a transfer's two legs).
  */
 import {
-  actionHeadline, changeLabel, changeValue, drillDown, isDelta, isNew, rowLabel, summaryChange,
-  summaryLabel, summaryTotal, toolLabel,
+  actionHeadline, changeLabel, changeValue, drillDown, isDelta, isNew, namedRows, rowLabel,
+  summaryChange, summaryLabel, summaryTotal, toolLabel,
 } from "@/lib/agent/present";
 import type { ActionChange, ActionSummary } from "@/lib/agent/types";
 import { BALANCE_MASK, setBalancesHidden } from "@/lib/format";
@@ -58,6 +58,27 @@ describe("present (TBD-664)", () => {
     expect(changeValue(c({ field: "account_id", after: 3 }), "after", undefined, {})).toBe("account #3");
   });
 
+  it("a series card labels the counted frontier and its new template by name (TBD-820)", () => {
+    expect(changeLabel(c({ entity: "recurring_transactions", field: "last_spent_date" })))
+      .toBe("Last occurrence counted");
+    expect(changeValue(c({ field: "recurring_id", after: "new:1" }), "after", undefined, {}))
+      .toBe("the new recurring transaction");
+    expect(changeValue(c({ field: "recurring_id", after: 5 }), "after", undefined, {}))
+      .toBe("recurring transaction #5");
+  });
+
+  it("namedRows names a row on a multi-row card or a cross-entity label collision (TBD-820)", () => {
+    const series = [
+      c({ id: 1, field: "amount" }), c({ id: 2, field: "date" }), c({ id: 3, field: "amount" }),
+      c({ entity: "recurring_transactions", id: 4, field: "amount" }),
+    ];
+    const named = namedRows(series);
+    expect(named(series[3])).toBe(true); // the template, on the same "Amount" label
+    expect(named(series[0])).toBe(true); // several transaction rows anyway
+    const lone = c({ entity: "recurring_transactions", id: 4, field: "amount" });
+    expect(namedRows([lone])(lone)).toBe(false); // one row, no collision
+  });
+
   it("TBD-669: report layouts read by their size, the tools have headlines", () => {
     const layout = { untrusted: JSON.stringify({ version: 1, widgets: [{ id: "k1" }, { id: "k2" }] }) };
     const ch = c({ entity: "reports", id: 4, field: "layout_json", before: { untrusted: "{}" }, after: layout });
@@ -98,6 +119,7 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_create", "s", [])).toBe("Add a transaction");
     expect(actionHeadline("transactions_delete", "s", [])).toBe("Delete a transaction");
     expect(actionHeadline("transactions_transfer", "s", [])).toBe("Move money between accounts");
+    expect(actionHeadline("transactions_update_series", "s", [])).toBe("Change this and later occurrences");
   });
 
   it("a multi-row change names its rules by description and its new tags by number (TBD-671)", () => {
