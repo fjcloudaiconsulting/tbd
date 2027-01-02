@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.319.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.318.1...v0.319.0) (2027-01-02)
+
+
+### Features
+
+* **agent:** reconcile imported transactions and unbind recurring payments (TBD-670) ([#1339](https://github.com/fjcloudaiconsulting/tbd/issues/1339)) ([a63596e](https://github.com/fjcloudaiconsulting/tbd/commit/a63596e5d6dc4c4c39fae708441ebf8980b1877f))
+* **agent:** review app statement uploads by preview ID (TBD-670) ([#1342](https://github.com/fjcloudaiconsulting/tbd/issues/1342)) ([ef44058](https://github.com/fjcloudaiconsulting/tbd/commit/ef44058bdaad4f6bad87e733769efb45b183458e))
+* **agent:** the last transaction actions as agent tools (TBD-820) ([#1341](https://github.com/fjcloudaiconsulting/tbd/issues/1341)) ([c13eed5](https://github.com/fjcloudaiconsulting/tbd/commit/c13eed5ba350b1e9bbd18d4c6016e1d536ac25ac))
+
+
+### Bug Fixes
+
+* **agent:** cap statement confirmation expiry and limit sharing (TBD-670) ([#1346](https://github.com/fjcloudaiconsulting/tbd/issues/1346)) ([d138792](https://github.com/fjcloudaiconsulting/tbd/commit/d138792788713c89ae008e9fd31d5e727715fb78))
+* **recurring:** stop a 500 when a series is edited while it generates transactions (TBD-926) ([#1323](https://github.com/fjcloudaiconsulting/tbd/issues/1323)) ([cb9fb76](https://github.com/fjcloudaiconsulting/tbd/commit/cb9fb7674d103f1550457f0bbbe127032b17dc65))
+
 ## [0.318.1](https://github.com/fjcloudaiconsulting/tbd/compare/v0.318.0...v0.318.1) (2027-01-01)
 
 
