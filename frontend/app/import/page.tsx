@@ -380,6 +380,8 @@ function ImportPageContent() {
           account_id: preview.account_id,
           default_category_id: defaultCategoryId,
           rows: payloadRows,
+          // Each confirm creates an import batch, so echo the filename and format
+          // from preview. Legacy CSV responses predate the format field.
           file_name: preview.file_name,
           source_format: preview.source_format ?? "csv",
           idempotency_key: confirmKey,

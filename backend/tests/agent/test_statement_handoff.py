@@ -51,7 +51,11 @@ async def test_sensitive_statement(factory, w, channel, log_lines):
     assert (await _refused(_invoke(factory, a["member"], "imports_confirm", injected))).code == "invalid_arguments"
     proposed = await _invoke(factory, a["member"], "imports_confirm", args, **kw)
     assert "private" not in json.dumps(proposed)
-    assert next(c for c in proposed["changes"] if c["field"] == "description")["after"] == {"untrusted": HOSTILE}
+    if kw:
+        assert proposed["row_count"] == proposed["skipped_count"] == 1
+        assert "changes" not in proposed and HOSTILE not in json.dumps(proposed)
+    else:
+        assert next(c for c in proposed["changes"] if c["field"] == "description")["after"] == {"untrusted": HOSTILE}
     action = proposed["action_id"]
     if kw:
         assert proposed["requires_browser_confirmation"]
@@ -115,13 +119,19 @@ async def test_scoped_replaced_and_expired(factory, w):
         assert await db.scalar(select(ImportBatch)) is None
 
 
-async def test_changed_private_fields_invalidate_pending_action(factory, w):
+@pytest.mark.parametrize("field", ["file_name", "amount"])
+async def test_changed_fields_invalidate_pending_action(factory, w, field):
     a = w["A"]
     args = await _stage(factory, a, _body(a))
     pending = await _invoke(factory, a["member"], "imports_confirm", args)
     async with factory() as db:
         row = await db.get(ImportPreview, a["member"])
-        row.payload = {**row.payload, "body": {**row.payload["body"], "file_name": "changed.csv"}}
+        payload = json.loads(json.dumps(row.payload))
+        if field == "file_name":
+            payload["body"]["file_name"] = "changed.csv"
+        else:
+            payload["body"]["rows"][1]["amount"] = "99.99"
+        row.payload = payload
         await db.commit()
     assert (await _refused(_confirm(factory, a["member"], pending["action_id"]))).code == "not_found"
     async with factory() as db:
@@ -133,18 +143,51 @@ async def test_monthly_statement_lists_every_row(factory, w, client):
     _as(factory, a["member"])
     body = _body(a, 100)
     for i, row in enumerate(body.rows):
-        row.description = f"Corner Market Amsterdam {i}"
+        row.description = f"Corner Market Amsterdam {i}".ljust(60, ".")
     args = await _stage(factory, a, body)
     assert (await _invoke(factory, a["member"], "imports_preview", args))["can_propose"]
-    staged = await _invoke(factory, a["member"], "imports_confirm", args)
-    assert "summaries" not in staged
-    assert [c["after"]["untrusted"] for c in staged["changes"] if c["field"] == "description"] == [
+    from app.agent.actions import MAX_PREVIEW_BYTES
+    from app.mcp_main import _content
+
+    staged = await _invoke(factory, a["member"], "imports_confirm", args, **AUTO, api_token_id=a["t1"])
+    wire = json.dumps(_content({"data": staged}, False)).encode()
+    assert len(wire) < MAX_PREVIEW_BYTES
+    assert b"Corner Market" not in wire and "changes" not in staged
+    assert staged["row_count"] == 100 and staged["skipped_count"] == 0
+    listed = (await client.get("/api/v1/agent/actions")).json()["items"][0]
+    assert listed["action_id"] == staged["action_id"]
+    assert "summaries" not in listed["preview"]
+    assert [c["after"]["untrusted"] for c in listed["preview"]["changes"] if c["field"] == "description"] == [
         r.description for r in body.rows
     ]
-    listed = (await client.get("/api/v1/agent/actions")).json()["items"][0]
-    assert listed["preview"]["changes"] == staged["changes"]
     done = await _confirm(factory, a["member"], staged["action_id"])
-    assert done["changes"] == staged["changes"] and done["result"]["imported_count"] == 100
+    assert done["changes"] == listed["preview"]["changes"] and done["result"]["imported_count"] == 100
+
+
+async def test_browser_stale_replacement_keeps_rows_and_mcp_view_omits_them(factory, w):
+    from app.agent import actions
+    from tests.agent.test_actions import _row
+
+    a = w["A"]
+    args = await _stage(factory, a, _body(a))
+    proposal = await _invoke(factory, a["member"], "imports_confirm", args, **AUTO, api_token_id=a["t1"])
+    async with factory() as db:
+        (await db.get(Account, a["acct"])).currency = "USD"
+        await db.commit()
+    stale = await _refused(_confirm(factory, a["member"], proposal["action_id"]))
+    assert stale.code == "preview_stale"
+    assert [c["currency"] for c in stale.data["changes"] if c["field"] == "amount"] == ["USD", "USD"]
+    mcp = actions._staged(await _row(factory, stale.data["action_id"]), "mcp")
+    assert mcp["row_count"] == 2 and "changes" not in mcp and HOSTILE not in json.dumps(mcp)
+
+
+async def test_invalid_category_blocks_proposal_on_read(factory, w):
+    a = w["A"]
+    body = _body(a)
+    body.rows[1].category_id = w["B"]["c1"]
+    args = await _stage(factory, a, body)
+    page = await _invoke(factory, a["member"], "imports_preview", args)
+    assert not page["can_propose"] and "category" in page["reason"]
 
 
 async def test_pages_and_caps(factory, w, monkeypatch):

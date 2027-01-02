@@ -117,6 +117,7 @@ async def _read_statement(ctx: ToolContext, args: ImportPage) -> dict:
             raise ValidationError("Review the account in the app.")
         preview = _project_statement(body, ctx.user.id, currencies[body.account_id])
         statement_storage(_preview_dict(preview))
+        await _check_categories(ctx, body)
     except (ValidationError, ToolError) as exc:
         return {**page, "can_propose": False, "reason": exc.detail}
     return {**page, "can_propose": True}
@@ -126,9 +127,13 @@ async def _statement_preview(ctx: ToolContext, args: ImportReference) -> Preview
     body = await import_preview.load(ctx.db, ctx.org_id, ctx.user.id, args.preview_id, lock=True)
     account = await transaction_service.get_account_for_update(ctx.db, body.account_id, ctx.org_id)
     preview = _project_statement(body, ctx.user.id, account.currency)
+    await _check_categories(ctx, body)
+    return preview
+
+
+async def _check_categories(ctx: ToolContext, body: ImportConfirmRequest) -> None:
     for category_id, kind in {(r.category_id or body.default_category_id, r.type) for r in body.rows if not r.skip}:
         await transaction_service.validate_category_for_type(ctx.db, category_id, ctx.org_id, TransactionType(kind))
-    return preview
 
 
 def _project_statement(body: ImportConfirmRequest, user_id: int, currency: str) -> Preview:
@@ -162,6 +167,7 @@ def _project_statement(body: ImportConfirmRequest, user_id: int, currency: str) 
     return Preview(
         f"Import {len(rows)} settled transaction(s) and skip {skipped} row(s)",
         changes, [MONEY, "This uses up the shared preview. No category rules will be learned."],
+        context={"row_count": len(rows), "skipped_count": skipped},
     )
 
 

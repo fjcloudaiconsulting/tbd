@@ -326,12 +326,18 @@ def _new_row(
     )
 
 
-def _staged(row: Action) -> dict[str, Any]:
-    p = statement_preview.expand(row.preview_json)
+def _staged(row: Action, channel: str) -> dict[str, Any]:
+    p = row.preview_json
+    # The browser reviews the full diff. MCP already pages through imports_preview.
+    if channel == "mcp" and row.tool == "imports_confirm":
+        p = {
+            "summary": p["summary"], "warnings": p["warnings"],
+            "row_count": p["context"]["row_count"], "skipped_count": p["context"]["skipped_count"],
+        }
+    else:
+        p = statement_preview.expand(p)
     return {
-        "action_id": row.id, "summary": p["summary"], "changes": p["changes"],
-        "warnings": p["warnings"], "context": p["context"],
-        **({"summaries": p["summaries"]} if "summaries" in p else {}),
+        **p, "action_id": row.id,
         "expires_at": row.expires_at.isoformat(), "requires_confirmation": True,
         # TBD-664: only the person, in the app, confirms a sensitive action.
         **({"requires_browser_confirmation": True} if row.risk == ActionRisk.SENSITIVE else {}),
@@ -437,7 +443,7 @@ async def propose(
         ActionMode.AUTO if auto else ActionMode.CONFIRM,
     )
     action_id = row.id
-    staged = _staged(row)
+    staged = _staged(row, ctx.channel)
     db.add(row)
     await db.commit()
     if not auto:
@@ -596,7 +602,7 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
                 status, error_code = ActionStatus.STALE, "preview_stale"
                 raised = ToolError(
                     "preview_stale", "the data changed since the preview",
-                    data=_staged(fresh),
+                    data=_staged(fresh, ctx.channel),
                 )
             else:
                 out = await registry.call_mapped(spec.execute, ctx, args)

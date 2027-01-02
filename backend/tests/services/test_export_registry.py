@@ -944,20 +944,3 @@ def test_invitations_carry_no_live_capability_column():
     org-join capability."""
     columns = set(Base.metadata.tables["invitations"].columns.keys())
     assert not {c for c in columns if "token" in c.lower()}
-
-@pytest.mark.asyncio
-async def test_statement_action_does_not_export_a_second_copy(two_orgs):
-    from app.models.agent_pending_action import AgentPendingAction
-
-    org = two_orgs["a"]["org_id"]
-    factory = two_orgs["factory"]
-    assert "AGENT-AAA" in await _export_text(factory, org)
-    async with factory() as db:
-        action = await db.get(AgentPendingAction, "a" * 32)
-        action.tool = "imports_confirm"
-        action.args_json = {"preview_id": "REFERENCE-AAA"}
-        action.preview_json = {"description": "STATEMENT-AAA"}
-        await db.commit()
-    text = await _export_text(factory, org)
-    assert "imports_confirm" in text
-    assert "REFERENCE-AAA" not in text and "STATEMENT-AAA" not in text

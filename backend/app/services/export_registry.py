@@ -274,8 +274,8 @@ EXPORT_DISPOSITION: dict[str, Disposition] = {
     "forecast_plan_items": Include(OrgColumn(), "the subject's plan line items"),
     "forecast_plans": Include(OrgColumn(), "the subject's forecast plans"),
     "import_batches": Include(OrgColumn(), "the subject's import history"),
-    # The user initiated the handoff. Its contents and reference are private,
-    # including the copy in an imports_confirm action (see org_export_service).
+    # Export handoff activity without the temporary selection or its lookup ID.
+    # Proposals remain part of the ordinary agent_pending_actions export.
     "import_previews": Include(
         OrgColumn(), "statement handoff activity without the private preview or its reference",
         redact=frozenset({"preview_id", "payload"}),
