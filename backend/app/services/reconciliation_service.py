@@ -540,10 +540,20 @@ class ReconciliationPreview:
     def __init__(self) -> None:
         self.rows: dict[Transaction | ImportBatch | Account, Transaction | ImportBatch | Account] = {}
 
-    def project(self, row):
-        if row not in self.rows:
-            self.rows[row] = type(row)(**{c.key: getattr(row, c.key) for c in row.__table__.columns})
-        return self.rows[row]
+    def project(self, row: Transaction | ImportBatch | Account):
+        if row in self.rows:
+            return self.rows[row]
+        if isinstance(row, Transaction):
+            copy = Transaction(**{c.key: getattr(row, c.key) for c in Transaction.__table__.columns})
+        elif isinstance(row, ImportBatch):
+            copy = ImportBatch(
+                id=row.id, status=row.status, pending_count=row.pending_count,
+                accepted_count=row.accepted_count,
+            )
+        else:
+            copy = Account(balance=row.balance)
+        self.rows[row] = copy
+        return copy
 
 
 async def _apply_edits(
