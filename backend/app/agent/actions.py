@@ -34,7 +34,7 @@ import itertools
 import json
 import secrets
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -302,7 +302,7 @@ def statement_storage(preview: dict) -> dict:
 
 def _new_row(
     ctx: ToolContext, user_id: int, spec: ToolSpec, args_json: dict[str, Any],
-    preview: dict[str, Any], mode: ActionMode,
+    preview: dict[str, Any], mode: ActionMode, *, expires_at: datetime | None = None,
 ) -> Action:
     if len(_canonical(args_json).encode()) > MAX_ARGS_BYTES:
         raise ToolError("payload_too_large", "arguments exceed the size limit")
@@ -316,13 +316,18 @@ def _new_row(
     if len(_canonical(stored).encode()) > MAX_PREVIEW_BYTES:
         raise ToolError("payload_too_large", "preview exceeds the size limit")
     now = utcnow_naive()
+    deadline = now + PENDING_TTL
+    if expires_at is not None:
+        deadline = min(deadline, expires_at)
+        if deadline <= now:
+            raise ToolError("action_expired")
     return Action(
         id=secrets.token_hex(16), org_id=ctx.org_id, user_id=user_id,
         channel=ActionChannel(ctx.channel), api_token_id=ctx.api_token_id, tool=spec.name,
         risk=ActionRisk(spec.risk), mode=mode, args_json=args_json,
         args_sha256=_sha256(_canonical(args_json)),
         fingerprint=_fingerprint(spec.name, args_json, preview), preview_json=stored,
-        status=ActionStatus.PENDING, created_at=now, expires_at=now + PENDING_TTL,
+        status=ActionStatus.PENDING, created_at=now, expires_at=deadline,
     )
 
 
@@ -434,13 +439,14 @@ async def propose(
     await _hit(f"agent:org:{org_id}:preview:day", 1000, DAY, "preview_rate_limited")
     await _check_ceiling(ctx, user_id)
 
-    pv = _preview_dict(await registry.call_mapped(spec.preview, ctx, args))
+    preview = await registry.call_mapped(spec.preview, ctx, args)
+    pv = _preview_dict(preview)
     if reverts is not None:
         pv["context"]["reverts"] = reverts
     # keep only the fields the caller set, so a confirm never writes an omitted field as null
     row = _new_row(
         ctx, user_id, spec, args.model_dump(mode="json", exclude_unset=True), pv,
-        ActionMode.AUTO if auto else ActionMode.CONFIRM,
+        ActionMode.AUTO if auto else ActionMode.CONFIRM, expires_at=preview.expires_at,
     )
     action_id = row.id
     staged = _staged(row, ctx.channel)
@@ -591,14 +597,17 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
                 args = spec.args.model_validate(args_json)
             except Exception:
                 raise ToolError("invalid_arguments", "stored arguments no longer validate") from None
-            new_preview = _preview_dict(await registry.call_mapped(spec.preview, ctx, args))
+            preview = await registry.call_mapped(spec.preview, ctx, args)
+            new_preview = _preview_dict(preview)
             if reverts is not None:
                 new_preview["context"]["reverts"] = reverts
             if _fingerprint(tool, args_json, new_preview) != fingerprint:
                 # The world moved since the preview: nothing runs. A fresh
                 # preview replaces this row (exempt from the live ceiling: this
                 # row has left pending, so the count does not grow).
-                fresh = _new_row(ctx, user_id, spec, args_json, new_preview, ActionMode.CONFIRM)
+                fresh = _new_row(
+                    ctx, user_id, spec, args_json, new_preview, ActionMode.CONFIRM, expires_at=preview.expires_at,
+                )
                 status, error_code = ActionStatus.STALE, "preview_stale"
                 raised = ToolError(
                     "preview_stale", "the data changed since the preview",

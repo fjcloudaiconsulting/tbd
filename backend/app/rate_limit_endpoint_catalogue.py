@@ -112,8 +112,8 @@ OVERRIDABLE_ENDPOINT_PATTERNS: frozenset[str] = frozenset({
     "auth.sso_stepup_initiate",
     # feedback router
     "feedback.submit",
-    # import router (BE-07): the three file-preview routes, no path params,
-    # so a plain ``limit`` each.
+    # Import previews and the statement handoff each have their own limit.
+    "import.handoff",
     "import.ofx_preview",
     "import.preview",
     "import.tab_preview",

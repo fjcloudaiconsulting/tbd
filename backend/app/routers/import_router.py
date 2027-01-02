@@ -212,8 +212,13 @@ async def preview_tab_import(
     )
 
 
-@router.post("/handoff", dependencies=[Depends(require_feature(registry.AGENT_FEATURE_KEY))])
+@router.post(
+    "/handoff",
+    dependencies=[Depends(require_feature(registry.AGENT_FEATURE_KEY)), Depends(load_rate_limit_overrides)],
+)
+@limiter.limit(dynamic_limit("import.handoff", "30/minute"))
 async def share_preview(
+    request: Request,
     body: ImportConfirmRequest, user: User = Depends(require_interactive_session),
     db: AsyncSession = Depends(get_db),
 ) -> ImportReference:
