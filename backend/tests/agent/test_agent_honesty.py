@@ -1923,8 +1923,42 @@ async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory
         assert (await _snap(await db.connection()))["transactions"] == before
 
 
+async def _bank_import(f, a):
+    [a["batch"]] = await _ids(f, _batch(a, row_count=3, accepted_count=0, pending_count=3))
+    a["bank"], a["edit"], a["skip"] = await _ids(
+        f, *(_import_row(a, a["batch"], "pending_review") for _ in range(3)),
+    )
+
+
+def _reconcile(a):
+    return "imports_reconcile", {"import_id": a["batch"], "transitions": [
+        {"transaction_id": a["bank"], "to_state": "matched", "match_with_transaction_id": a["rec_next"]},
+        {"transaction_id": a["edit"], "to_state": "edited", "edits": {
+            "description": "Revised", "amount": "120.50", "category_id": a["c2"],
+            "date": (P_START + DAY).isoformat(),
+        }},
+        {"transaction_id": a["edit"], "to_state": "accepted"},
+        {"transaction_id": a["skip"], "to_state": "skipped"},
+    ]}
+
+
+async def _bound_import(f, a):
+    await _series(f, a)
+    await _bank_import(f, a)
+    from app.schemas.import_reconciliation import ReconcileBatchRequest
+    from app.services.reconciliation_service import reconcile_request
+
+    async with f() as db:
+        await reconcile_request(
+            db, org_id=a["org"], batch_id=a["batch"],
+            request=ReconcileBatchRequest(transitions=_reconcile(a)[1]["transitions"]),
+        )
+
+
 # id, tool args builder, setup, auto
 SCENARIOS = [
+    ("reconcile-import", _reconcile, _seq(_series, _bank_import), False),
+    ("unbind-bank-row", _tool("transactions_unbind", transaction_id="@bank"), _bound_import, False),
     ("budget-in-app", _budget, _none, False),
     ("budget-auto", _budget, _none, True),
     ("category-updates-an-existing-rule", _category, _rule_to_c1, False),
