@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import update
 
 from app.agent import actions
-from app.models import Transaction
+from app.models import ImportBatch, Transaction
 from app.models.transaction import TransactionStatus
 from tests.agent.test_actions import (  # noqa: F401
     AUTO,
@@ -129,3 +129,45 @@ async def test_skipping_an_old_match_then_binding_its_target_is_atomic(factory, 
     ]}
     changes = await honest_run(factory, windows, a["member"], "imports_reconcile", args, a["org"])
     assert any(c["field"] == "bound_bank_tx_id" and c["after"] == a["bank"] for c in changes)
+
+
+async def test_plain_link_in_same_request_blocks_a_second_bank_row(factory, w):
+    from app.schemas.import_reconciliation import ReconcileBatchRequest
+    from app.services.exceptions import ConflictError
+    from app.services.reconciliation_service import preview_reconciliation, reconcile_request
+
+    a = w["A"]
+    await _series(factory, a)
+    await _bank_import(factory, a)
+    async with factory() as db:
+        first = await db.get(Transaction, a["bank"])
+        first.status, first.settled_date = TransactionStatus.PENDING, None
+        await db.commit()
+    request = ReconcileBatchRequest(transitions=[
+        {"transaction_id": a[key], "to_state": "matched", "match_with_transaction_id": a["rec_settled"]}
+        for key in ("bank", "edit")
+    ])
+    for run, kwargs in [(reconcile_request, {"request": request}),
+                        (preview_reconciliation, {"transitions": request.transitions})]:
+        async with factory() as db:
+            with pytest.raises(ConflictError) as err:
+                await run(db, org_id=a["org"], batch_id=a["batch"], **kwargs)
+            assert err.value.code == "occurrence_already_bound"
+
+
+async def test_recount_includes_reopened_row_when_pending_counter_has_drifted(factory, w, windows):
+    a = w["A"]
+    await _bank_import(factory, a)
+    async with factory() as db:
+        batch = await db.get(ImportBatch, a["batch"])
+        batch.pending_count, batch.accepted_count = 0, 1
+        (await db.get(Transaction, a["bank"])).reconciliation_state = "accepted"
+        await db.commit()
+    args = {"import_id": a["batch"], "transitions": [
+        {"transaction_id": a["bank"], "to_state": "pending_review"},
+        {"transaction_id": a["edit"], "to_state": "accepted"},
+        {"transaction_id": a["skip"], "to_state": "accepted"},
+    ]}
+    changes = await honest_run(factory, windows, a["member"], "imports_reconcile", args, a["org"])
+    assert any(c["field"] == "pending_count_delta" and c["after"] == "1" for c in changes)
+    assert not any(c["field"] == "status" for c in changes)

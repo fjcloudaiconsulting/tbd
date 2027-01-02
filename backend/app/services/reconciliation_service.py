@@ -938,21 +938,21 @@ async def _settle_occurrence_from_bank(
         )
         .limit(1)
     )
-    # Only execution has inserted the link. Never take the gap lock before that insert.
+    # Only execution has flushed links. In preview, projected rows replace
+    # their stored versions, including links just created or released.
+    projected_match = False
     if projection is None:
         referrers = referrers.with_for_update()
     else:
-        # Earlier transitions may have skipped or repointed a legacy referrer.
-        released = [
-            old.id for old, new in projection.rows.items()
-            if isinstance(old, Transaction) and old.linked_transaction_id == occurrence.id
-            and (new.linked_transaction_id != occurrence.id
-                 or new.reconciliation_state in REVERTED_RECONCILIATION_STATES)
-        ]
-        if released:
-            referrers = referrers.where(Transaction.id.notin_(released))
-    other = await db.scalar(referrers)
-    if other is not None:
+        projected = [row for row in projection.rows.values() if isinstance(row, Transaction)]
+        projected_match = any(
+            row.org_id == org_id and row.id != bank_tx.id
+            and row.linked_transaction_id == occurrence.id
+            and row.reconciliation_state not in REVERTED_RECONCILIATION_STATES
+            for row in projected
+        )
+        referrers = referrers.where(Transaction.id.notin_([row.id for row in projected]))
+    if projected_match or await db.scalar(referrers) is not None:
         raise ConflictError(
             "Another bank transaction is already matched to that recurring occurrence.",
             code="occurrence_already_bound",
