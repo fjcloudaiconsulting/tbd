@@ -592,6 +592,43 @@ async def _drifted_batch(f, a):
         await db.commit()
 
 
+async def _bulk_delete_set(f, a):
+    """The mixed set ``transactions_bulk_delete`` meets: ``tx`` (settled),
+    ``tag_tx`` (tagged, pending), ``leg`` (its partner rides the cascade),
+    ``canon`` (demotes the matched import row pointing at it) and
+    ``batch_row`` (moves its batch's counters); ``adj`` is skipped as a
+    manual adjustment, and one requested id simply does not exist."""
+    await _savings(f, a)
+    exp, inc = await _ids(
+        f,
+        _tx_row(a, description="LEG", amount=Decimal("7.00")),
+        _tx_row(a, description="LEG", amount=Decimal("7.00"), account_id=a["savings"],
+                type=TransactionType.INCOME),
+    )
+    async with f() as db:
+        await db.execute(update(Transaction).where(Transaction.id == exp).values(
+            linked_transaction_id=inc))
+        await db.execute(update(Transaction).where(Transaction.id == inc).values(
+            linked_transaction_id=exp))
+        await db.commit()
+    a["leg"], a["partner"] = exp, inc
+    [tag] = await _ids(f, Tag(org_id=a["org"], name="kept", name_normalized="kept"))
+    a["tag_tx"], a["canon"], a["adj"] = await _ids(
+        f,
+        _tx_row(a, description="PENDING", amount=Decimal("3.00"), status=PENDING, settled_date=None),
+        _tx_row(a, description="CANON", amount=Decimal("8.00")),
+        _tx_row(a, description="ADJ", amount=Decimal("1.00"), is_manual_adjustment=True),
+    )
+    await _add(f, TransactionTag(transaction_id=a["tag_tx"], tag_id=tag))
+    [bid] = await _ids(f, _batch(a, row_count=3, accepted_count=1, pending_count=2))
+    a["batch_row"], a["matched"], a["batch_kept"] = await _ids(
+        f,
+        _import_row(a, bid, "pending_review", amount=Decimal("4.00")),
+        _import_row(a, bid, "accepted", linked_transaction_id=a["canon"]),
+        _import_row(a, bid, "pending_review", amount=Decimal("6.00")),
+    )
+
+
 def _seq(*setups):
     async def run(f, a):
         for s in setups:
@@ -1782,6 +1819,23 @@ _UNPAIR_TOOL = _tool(
 _SKIP_TOOL = _tool("transactions_skip", transaction_id="@rec_next")
 
 
+def _convert(**over):
+    return _tool("transactions_convert_to_transfer", transaction_id="@tx",
+                 destination_account_id="@savings", **over)
+
+
+def _promote(**over):
+    args = {"transaction_id": "@tx", "frequency": "monthly",
+            "next_due_date": (P_START + 10 * DAY).isoformat(), **over}
+    return _tool("transactions_promote_to_recurring", **args)
+
+
+def _bulk_delete(a):
+    return "transactions_bulk_delete", {
+        "ids": [a["tx"], a["tag_tx"], a["leg"], a["canon"], a["batch_row"], a["adj"], 999999],
+    }
+
+
 async def _match_to_pair_leg(f, a, *, bound=False):
     [imported] = await _ids(f, Transaction(
         org_id=a["org"], account_id=a["acct"], category_id=a["c1"], description="Matched import",
@@ -1908,6 +1962,155 @@ async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noq
     }]
 
 
+@pytest.mark.parametrize("branch,case,code", [
+    ("create", "foreign", "not_found"),
+    ("create", "linked", "invalid_arguments"),
+    ("create", "recurring", "invalid_arguments"),
+    ("create", "manual_adjustment", "invalid_arguments"),
+    ("create", "reverted", "invalid_arguments"),
+    ("create", "same_account", "invalid_arguments"),
+    ("create", "destination_missing", "not_found"),
+    ("create", "currency_mismatch", "invalid_arguments"),
+    ("create", "bound", "conflict"),
+    ("create", "matched", "conflict"),
+    ("create", "incoming_match", "conflict"),
+    ("create", "no_transfer_category", "unsupported_in_v1"),
+    ("pair", "partner_missing", "not_found"),
+    ("pair", "account_mismatch", "invalid_arguments"),
+    ("pair", "foreign", "not_found"),
+    ("pair", "linked", "invalid_arguments"),
+    ("pair", "bound", "conflict"),
+    ("pair", "matched", "conflict"),
+    ("pair", "no_transfer_category", "unsupported_in_v1"),
+])
+async def test_transaction_convert_refusal_writes_nothing(factory, w, branch, case, code):  # noqa: F811
+    """Every refusal of ``_convert_preview`` in both branches persists nothing."""
+    a = w["A"]
+    await _unlinked_transactions(factory, a)
+    args = {"transaction_id": a["tx"], "destination_account_id": a["savings"]}
+    if branch == "pair":
+        args["pair_with_transaction_id"] = a["income_tx"]
+    other = None
+    if case == "linked":
+        [other] = await _ids(factory, _tx_row(a, description="OTHER"))
+    if case == "recurring":
+        [a["rec"]] = await _ids(factory, _template(a))
+    if case == "currency_mismatch":
+        async with factory() as db:
+            type_id = (await db.get(Account, a["acct"])).account_type_id
+        [usd] = await _ids(factory, Account(
+            org_id=a["org"], name="USD pot", account_type_id=type_id,
+            balance=Decimal("0.00"), currency="USD", is_default=False))
+        args["destination_account_id"] = usd
+    async with factory() as db:
+        tx = await db.get(Transaction, a["tx"])
+        if case == "linked":
+            tx.linked_transaction_id = other
+        elif case == "recurring":
+            tx.recurring_id = a["rec"]
+        elif case == "manual_adjustment":
+            tx.is_manual_adjustment = True
+        elif case == "reverted":
+            tx.reconciliation_state = "skipped"
+        elif case == "bound":
+            tx.bind_prev_status = TransactionStatus.PENDING
+        elif case == "matched":
+            tx.reconciliation_state = "matched"
+        elif case == "incoming_match":
+            (await db.get(Transaction, a["income_tx"])).linked_transaction_id = a["tx"]
+        elif case == "no_transfer_category":
+            (await db.get(Category, a["transfer_cat"])).slug = "other"
+        await db.commit()
+    if case == "same_account":
+        args["destination_account_id"] = a["acct"]
+    elif case == "destination_missing":
+        args["destination_account_id"] = 999999
+    elif case == "partner_missing":
+        args["pair_with_transaction_id"] = 999999
+    elif case == "account_mismatch":
+        args["destination_account_id"] = a["acct"]
+    elif case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_convert_to_transfer", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("case,code", [
+    ("foreign", "not_found"),
+    ("linked", "invalid_arguments"),
+    ("reverted", "invalid_arguments"),
+    ("manual_adjustment", "invalid_arguments"),
+    ("already_recurring", "invalid_arguments"),
+    ("bound", "conflict"),
+    ("before_the_cycle", "invalid_arguments"),
+])
+async def test_transaction_promote_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """Every refusal of ``_promote_preview``, the frontier included, persists nothing."""
+    a = w["A"]
+    args = {
+        "transaction_id": a["tx"], "frequency": "monthly",
+        "next_due_date": (P_START + 10 * DAY).isoformat(),
+    }
+    other = None
+    if case == "linked":
+        [other] = await _ids(factory, _tx_row(a, description="OTHER"))
+    if case == "already_recurring":
+        [a["rec"]] = await _ids(factory, _template(a))
+    async with factory() as db:
+        tx = await db.get(Transaction, a["tx"])
+        if case == "linked":
+            tx.linked_transaction_id = other
+        elif case == "already_recurring":
+            tx.recurring_id = a["rec"]
+        elif case == "reverted":
+            tx.reconciliation_state = "skipped"
+        elif case == "manual_adjustment":
+            tx.is_manual_adjustment = True
+        elif case == "bound":
+            tx.bind_prev_status = TransactionStatus.PENDING
+        await db.commit()
+    if case == "before_the_cycle":
+        args["next_due_date"] = (P_START - DAY).isoformat()
+    elif case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_promote_to_recurring", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("case,code", [
+    ("bound", "conflict"),
+    ("all_missing", "not_found"),
+    ("only_adjustments", "not_found"),
+])
+async def test_transactions_bulk_delete_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """A bound row refuses whole; an empty delete set is a not_found, not a no-op."""
+    a = w["A"]
+    ids = [a["tx"]]
+    if case == "bound":
+        async with factory() as db:
+            (await db.get(Transaction, a["tx"])).bind_prev_status = TransactionStatus.PENDING
+            await db.commit()
+    elif case == "all_missing":
+        ids = [999999]
+    elif case == "only_adjustments":
+        [adj] = await _ids(factory, _tx_row(a, description="ADJ", is_manual_adjustment=True))
+        ids = [adj]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids}))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
 async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
     a = w["A"]
     await _linked_transactions(factory, a)
@@ -1942,6 +2145,16 @@ SCENARIOS = [
      _unlinked_transactions, False),
     ("unpair-existing-transactions", _UNPAIR_TOOL, _linked_transactions, False),
     ("skip-occurrence", _SKIP_TOOL, _series, False),
+    ("convert-creates-a-settled-leg", _convert(), _savings, False),
+    ("convert-creates-a-pending-leg", _convert(), _seq(_savings, _pending), False),
+    ("convert-without-recategorizing", _convert(recategorize=False), _savings, False),
+    ("convert-pairs-with-an-existing-row", _convert(pair_with_transaction_id="@income_tx"),
+     _unlinked_transactions, False),
+    ("promote-after-the-rows-date-spends-an-occurrence", _promote(), _none, False),
+    ("promote-on-the-rows-date-spends-none", _promote(next_due_date=P_START.isoformat()), _none, False),
+    ("promote-with-auto-settle-and-a-count", _promote(auto_settle=True, occurrence_count=12),
+     _none, False),
+    ("bulk-delete-a-mixed-set", _bulk_delete, _bulk_delete_set, False),
     *SENSITIVE_SCENARIOS,
     *RECURRING_SCENARIOS,
     *ACCOUNT_SCENARIOS,

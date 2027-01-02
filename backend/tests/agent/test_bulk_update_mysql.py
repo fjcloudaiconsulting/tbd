@@ -5,8 +5,9 @@ database already at ``alembic upgrade head``. Under REPEATABLE READ a plain
 read answers from the snapshot the confirm's first query took, while its row
 locks and writes see the latest data. SQLite has neither, so only this shows
 that a tag another session adds in between survives the merge, and that two
-confirms do not deadlock on their accounts. The fixture deletes the rows it
-writes.
+confirms do not deadlock on their accounts. It also covers the TBD-820 tools:
+overlapping bulk deletes, a convert confirm racing a REST amount edit, and two
+promote confirms of one row. The fixture deletes the rows it writes.
 """
 from __future__ import annotations
 
@@ -24,9 +25,11 @@ from app.agent import registry
 from app.models import Account, AccountType, Organization
 from app.models.category import Category, CategoryType
 from app.models.feature_override import OrgFeatureOverride
+from app.models.recurring import RecurringTransaction
 from app.models.tag import Tag, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
 from app.models.user import Role, User
+from app.schemas.transaction import TransactionUpdate
 from app.services import transaction_service
 from tests.agent.test_actions import P_START, _confirm, _invoke
 
@@ -48,7 +51,8 @@ async def factory():
     finally:
         async with eng.begin() as conn:
             for org_id in f.orgs:
-                for table in ("transactions", "tags", "category_rules", "accounts", "account_types", "categories",
+                for table in ("transactions", "recurring_transactions", "tags", "category_rules",
+                              "accounts", "account_types", "categories",
                               "agent_pending_actions", "users", "org_feature_overrides"):
                     await conn.execute(text(f"DELETE FROM {table} WHERE org_id = :o"), {"o": org_id})
                 await conn.execute(text("DELETE FROM organizations WHERE id = :o"), {"o": org_id})
@@ -83,7 +87,8 @@ async def _seed(factory) -> dict:
             db.add(tx)
             await db.flush()
         await db.commit()
-        return {"user": user.id, "c2": c2.id, "other": other.id, "accts": [x.id for x in accts],
+        return {"user": user.id, "org": org.id, "c1": c1.id, "c2": c2.id, "other": other.id,
+                "accts": [x.id for x in accts],
                 "txs": [t.id for t in txs[:2]], "crossed": [t.id for t in txs[2:]]}
 
 
@@ -143,3 +148,133 @@ async def test_a_tag_added_after_the_confirms_snapshot_survives(factory, monkeyp
             Transaction.id.in_(s["txs"])))).all()) == {s["c2"]}
     first, second = s["txs"]
     assert sorted(rows) == [(first, "added elsewhere"), (first, "new tag"), (second, "new tag")]
+
+
+async def _outcome(factory, uid, action_id) -> str:
+    """Confirm, reporting a stale or refused end as its code instead of raising.
+    An ``internal`` failure is the signal this file exists for, so it raises."""
+    try:
+        return (await _confirm(factory, uid, action_id))["status"]
+    except registry.ToolError as exc:
+        assert exc.code != "internal"
+        return exc.code
+
+
+async def test_two_bulk_deletes_over_one_transfer_do_not_deadlock(factory):
+    """FENCE. Wrong implementation: locking the halves of a transfer in
+    request order, so two confirms each hold one leg and wait on the other's.
+    One ascending FOR UPDATE per plan means one confirm waits cleanly, then
+    re-plans or goes stale -- never a 1213."""
+    s = await _seed(factory)
+    async with factory() as db:
+        exp = Transaction(
+            org_id=s["org"], account_id=s["accts"][0], category_id=s["c1"],
+            description="MOVE OUT", amount=Decimal("5.00"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START,
+        )
+        inc = Transaction(
+            org_id=s["org"], account_id=s["accts"][1], category_id=s["c1"],
+            description="MOVE IN", amount=Decimal("5.00"), type=TransactionType.INCOME,
+            status=TransactionStatus.SETTLED, date=P_START, settled_date=P_START,
+        )
+        db.add_all([exp, inc])
+        await db.flush()
+        exp.linked_transaction_id = inc.id
+        inc.linked_transaction_id = exp.id
+        await db.commit()
+        pair = (exp.id, inc.id)
+    staged = [
+        await _invoke(factory, s["user"], "transactions_bulk_delete",
+                      {"ids": [pair[0], s["txs"][0]]}),
+        await _invoke(factory, s["user"], "transactions_bulk_delete",
+                      {"ids": [pair[1], s["txs"][1]]}),
+    ]
+    outcomes = await asyncio.gather(
+        *(_outcome(factory, s["user"], x["action_id"]) for x in staged)
+    )
+    assert "done" in outcomes
+    assert all(o in {"done", "preview_stale", "not_found", "conflict", "invalid_arguments"}
+               for o in outcomes)
+    async with factory() as db:
+        survivors = set((await db.scalars(
+            select(Transaction.id).where(Transaction.org_id == s["org"]))).all())
+        balances = dict((await db.execute(
+            select(Account.id, Account.balance).where(Account.id.in_(s["accts"])))).all())
+    gone = {pair[0], pair[1], *s["txs"], *s["crossed"]} - survivors
+    # The transfer halves can only go together, in one plan's cascade, and at
+    # least one confirm applied; nothing outside the union vanished.
+    assert {pair[0], pair[1]} <= gone
+    assert gone <= {pair[0], pair[1], s["txs"][0], s["txs"][1]}
+    assert set(s["crossed"]) <= survivors
+    # Reverts ran exactly once per deleted settled row.
+    reverts = {pair[0]: (s["accts"][0], Decimal("5.00")),
+               pair[1]: (s["accts"][1], Decimal("-5.00")),
+               s["txs"][0]: (s["accts"][0], Decimal("5.00")),
+               s["txs"][1]: (s["accts"][1], Decimal("5.00"))}
+    expected = {s["accts"][0]: Decimal("100.00"), s["accts"][1]: Decimal("100.00")}
+    for tid, (aid, delta) in reverts.items():
+        if tid in gone:
+            expected[aid] += delta
+    assert balances == expected
+
+
+async def test_a_convert_confirm_racing_a_rest_amount_edit_stays_consistent(factory):
+    """FENCE. Wrong implementation: the staged partner amount executed as
+    previewed while a REST edit moved the source's amount, leaving the legs
+    unequal. Re-preview under the row lock keeps the pair consistent or the
+    confirm goes stale with no partner written."""
+    s = await _seed(factory)
+    src = s["txs"][0]
+    staged = await _invoke(
+        factory, s["user"], "transactions_convert_to_transfer",
+        {"transaction_id": src, "destination_account_id": s["accts"][1],
+         "recategorize": False},
+    )
+
+    async def rest_edit():
+        async with factory() as db:
+            await asyncio.sleep(0.2)
+            await transaction_service.update_transaction(
+                db, s["org"], src, TransactionUpdate(amount=Decimal("8.00")))
+
+    confirm, _ = await asyncio.gather(
+        _outcome(factory, s["user"], staged["action_id"]), rest_edit())
+    assert confirm in {"done", "preview_stale", "not_found", "conflict", "invalid_arguments"}
+    async with factory() as db:
+        source = await db.get(Transaction, src)
+        partner = (await db.scalars(
+            select(Transaction).where(
+                Transaction.org_id == s["org"], Transaction.linked_transaction_id == src,
+            )
+        )).one_or_none()
+    if partner is None:
+        assert source.linked_transaction_id is None
+    else:
+        assert source.linked_transaction_id == partner.id
+        assert partner.amount == source.amount
+        assert partner.account_id == s["accts"][1]
+
+
+async def test_two_promote_confirms_of_one_row_create_one_template(factory):
+    """FENCE. Wrong implementation: the already-recurring guard outside the
+    row lock, so both confirms insert a template. The loser's re-preview or
+    its locked candidate check refuses; exactly one template may exist."""
+    s = await _seed(factory)
+    src = s["txs"][0]
+    args = {"transaction_id": src, "frequency": "monthly",
+            "next_due_date": P_START.isoformat()}
+    staged = [
+        await _invoke(factory, s["user"], "transactions_promote_to_recurring", args),
+        await _invoke(factory, s["user"], "transactions_promote_to_recurring", args),
+    ]
+    outcomes = await asyncio.gather(
+        *(_outcome(factory, s["user"], x["action_id"]) for x in staged)
+    )
+    assert sorted(outcomes) == ["done", "invalid_arguments"]
+    async with factory() as db:
+        templates = (await db.scalars(
+            select(RecurringTransaction).where(RecurringTransaction.org_id == s["org"])
+        )).all()
+        source = await db.get(Transaction, src)
+    assert len(templates) == 1
+    assert source.recurring_id == templates[0].id

@@ -129,6 +129,9 @@ const TOOL_LABELS: Record<string, string> = {
   transactions_skip: "Skip a recurring occurrence",
   transactions_batch_create: "Add several transactions",
   transactions_bulk_update: "Edit several transactions",
+  transactions_convert_to_transfer: "Turn a transaction into a transfer",
+  transactions_promote_to_recurring: "Make a transaction recurring",
+  transactions_bulk_delete: "Delete several transactions",
 };
 
 export function toolLabel(name: string): string {

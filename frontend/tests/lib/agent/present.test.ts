@@ -103,6 +103,9 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_bulk_update", "s", [])).toBe("Edit several transactions");
     expect(actionHeadline("transactions_pair", "s", [])).toBe("Pair two transactions as a transfer");
     expect(actionHeadline("transactions_unpair", "s", [])).toBe("Unpair two transfer transactions");
+    expect(actionHeadline("transactions_convert_to_transfer", "s", [])).toBe("Turn a transaction into a transfer");
+    expect(actionHeadline("transactions_promote_to_recurring", "s", [])).toBe("Make a transaction recurring");
+    expect(actionHeadline("transactions_bulk_delete", "s", [])).toBe("Delete several transactions");
   });
 
   it("the recurring and billing-period tools read by their rows (TBD-667)", () => {

@@ -30,15 +30,17 @@ from sqlalchemy import select
 
 from app.agent.actions import listed_in_full
 from app.agent.registry import Change, Preview, ToolContext, ToolError, ToolSpec, register
-from app.agent.route_tool import _disclose, _session_factory, refusals
+from app.agent.route_tool import _disclose, _session_factory, refusals, route_tool
 from app.agent.sensitive_tools import (
     CONFIRM,
     MONEY,
+    ROUTER,
     SETTLED,
     _add,
     _add_edit,
     _balance_changes,
     _currencies,
+    _delete_plan_cascade,
     _lock_rows,
     _money_after,
     _priced,
@@ -370,4 +372,82 @@ register(ToolSpec(
         f"{CONFIRM}"
     ),
     preview=_bulk_preview, execute=_bulk_execute,
+))
+
+
+# ── transactions_bulk_delete ───────────────────────────────────────────────
+#
+# Route-bound like the single delete's sibling tools: ``plan_bulk_delete``
+# decides on the same ascending lock set ``bulk_delete_transactions`` takes,
+# and ``_delete_plan_cascade`` renders it the way ``transactions_delete``
+# renders its plan — every deleted row named (the single delete names its own
+# through ``describe``), plus tags, demotions, unlinks, reverts and counters.
+
+
+async def _bulk_delete_preview(ctx: ToolContext, args) -> Preview:
+    ids = list(dict.fromkeys(args.ids))
+    plan = await transaction_service.plan_bulk_delete(ctx.db, ctx.org_id, ids)
+    if plan is None or not plan.deleted:
+        raise ToolError(
+            "not_found",
+            f"No deletable transactions in: {', '.join(map(str, ids))}",
+            data={"ids": ids},
+        )
+    changes = await _delete_plan_cascade(ctx, plan, named=set())
+    accounts = {c.id: c.before for c in changes if c.entity == "transactions" and c.field == "account_id"}
+    cur = await _currencies(ctx, set(accounts.values()))
+    changes = _priced(changes, {rid: cur.get(aid) for rid, aid in accounts.items()})
+    gone = sorted(plan.deleted)
+    cascaded = sorted(set(gone) - set(ids))
+    warnings = ["A delete cannot be undone."]
+    if missing := [i for i in plan.skipped_ids if i not in plan.skipped_adjustment_ids]:
+        warnings.append(
+            f"{len(missing)} transaction id(s) not found and skipped: {', '.join(map(str, missing))}"
+        )
+    if plan.skipped_adjustment_ids:
+        warnings.append(
+            f"{len(plan.skipped_adjustment_ids)} manual balance adjustment(s) cannot be deleted "
+            f"and are skipped: {', '.join(map(str, plan.skipped_adjustment_ids))}"
+        )
+    if cascaded:
+        warnings.append(
+            f"{len(cascaded)} transfer leg(s) are deleted too: {', '.join(map(str, cascaded))}"
+        )
+    if demoted := len(plan.settlement.demoted):
+        warnings.append(
+            f"{demoted} matched import row(s) pointing at them will be marked rejected, "
+            "which cannot be undone."
+        )
+    if any(c.field == "balance_delta" for c in changes):
+        warnings.append(MONEY)
+    deleted_ctx = [{"entity": "transactions", "id": rid} for rid in gone] + [
+        {"entity": "transaction_tags", "id": c.id} for c in changes if c.entity == "transaction_tags"
+    ]
+    n = len(set(gone) & set(ids))
+    return Preview(
+        summary=(
+            f"Delete {n} transaction{'s' if n != 1 else ''}"
+            + (f" and {len(cascaded)} transfer leg{'s' if len(cascaded) != 1 else ''}" if cascaded else "")
+        ),
+        changes=changes,
+        warnings=warnings,
+        context={
+            "deleted": deleted_ctx,
+            "description": _described([plan.deleted[i] for i in gone]),
+        },
+    )
+
+
+register(route_tool(
+    name="transactions_bulk_delete", risk="sensitive",
+    router=ROUTER, method="POST", path="/api/v1/transactions/bulk-delete",
+    fields=("ids",), required=("ids",),
+    product_area=None, min_role=Role.MEMBER,
+    description=(
+        "Delete several transactions at once, all or none. A settled one gives its amount back to "
+        "its account; one leg of a transfer deletes the other; matched import rows pointing at a "
+        "deleted row are marked rejected. Missing ids and manual balance adjustments are skipped "
+        f"and named. Cannot be undone. {CONFIRM}"
+    ),
+    preview=_bulk_delete_preview,
 ))

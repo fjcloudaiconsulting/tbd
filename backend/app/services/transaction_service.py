@@ -1534,6 +1534,94 @@ async def update_transaction(
     return result.scalar_one()
 
 
+def _validate_promote_candidate(tx: Transaction | None) -> Transaction:
+    """Every refusal of ``promote_to_recurring`` on the locked row, so an
+    agent preview refuses exactly what the service would."""
+    if tx is None:
+        raise NotFoundError("Transaction")
+    # TBD-295: the refusal STAYS, and it deliberately does NOT get the
+    # mutuality treatment the rest of this ticket applies. This guard is
+    # not asking "is this a transfer leg?" -- it is asking "may this row
+    # seed a repeating template?", and a row that asserts *I am the same
+    # event as another row* must not, whichever writer made the link.
+    # Only the MESSAGE changes: it was a lie on a reconcile-matched row,
+    # a self-linked row and a chain hop, none of which is a transfer leg.
+    if tx.linked_transaction_id is not None:
+        raise ValidationError(
+            "Cannot make a linked transaction recurring: this row is tied "
+            "to another transaction. Unlink it first."
+        )
+    # TBD-295: a SKIPPED or REJECTED row -- including one demoted by
+    # TBD-294's orphan handling -- had its balance contribution reverted
+    # and sits outside every reportable aggregate. Seeding a repeating
+    # series from it would manufacture money the ledger says was never
+    # there.
+    if tx.reconciliation_state in REVERTED_RECONCILIATION_STATES:
+        raise ValidationError(
+            "Cannot make a skipped or rejected transaction recurring."
+        )
+    # Track E: manual adjustments are one-shot delta corrections; a
+    # repeating "set my balance to X every month" template would
+    # silently rewrite real balances on every cycle.
+    if tx.is_manual_adjustment:
+        raise ValidationError(
+            "Cannot promote a manual balance adjustment to recurring"
+        )
+    if tx.recurring_id is not None:
+        raise ValidationError(
+            "Transaction is already linked to a recurring template"
+        )
+    # TBD-755: a bound occurrence whose series was stopped keeps its
+    # back-pointer; seeding a new series from it would let unbind write the
+    # old series' snapshot onto the new series' row.
+    if tx.bound_bank_tx_id is not None or tx.bind_prev_status is not None:
+        raise ConflictError(
+            "This transaction is bound to a bank row as a recurring payment. "
+            "Unbind it first.",
+            code="transaction_bound",
+        )
+    return tx
+
+
+def promotion_seed(
+    tx: Transaction, next_due_date: datetime.date
+) -> tuple[int, datetime.date | None]:
+    """``(occurrences_elapsed, last_spent_date)`` the promoted template is
+    seeded with."""
+    # TBD-275: THE SOURCE TRANSACTION IS INSTALMENT 1 -- but only when
+    # ``next_due_date`` is genuinely instalment 2.
+    #
+    # ``tx.recurring_id`` makes the source row part of this
+    # series, so when the caller schedules the frontier AFTER the
+    # source row's date the series has already delivered one
+    # occurrence and 1 is right: seeding 0 there would give a "12
+    # instalments" plan 13 of them. The direct ``POST /recurring``
+    # path correctly seeds 0, because nothing has been delivered.
+    #
+    # ⚠ ``next_due_date <= tx.date`` is NOT a hypothetical. It is what
+    # the Add-Transaction FAB sent for every same-day entry until
+    # TBD-275 -- next-due default ``max(date, today)`` against a date
+    # defaulting to today -- i.e. the default path. Generation's
+    # idempotency probe (``recurring_id == r.id AND date == due``, no
+    # status term, no lower bound) MATCHES the source row at that
+    # frontier, takes the ``exists`` branch and spends an instalment
+    # for it -- so seeding 1 as well double-counts instalment 1, and a
+    # 4-instalment plan delivers 3 rows while the UI reads "4 of 4".
+    # Seeding 0 lets the ``exists`` branch do the counting exactly
+    # once.
+    #
+    # The FAB now sends ``max(advanceISO(date, frequency), today)`` and
+    # so normally lands in the ``else 1`` arm. This comparison stays
+    # regardless: the endpoint is public, the today-floor still
+    # produces the equal case for a back-dated row whose advanced date
+    # is also in the past, and a client is not where this invariant
+    # belongs.
+    if next_due_date <= tx.date:
+        return 0, None
+    # TBD-509: the source row is the spent instalment 1 in that arm.
+    return 1, tx.date
+
+
 async def promote_to_recurring(
     db: AsyncSession,
     org_id: int,
@@ -1597,50 +1685,8 @@ async def promote_to_recurring(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        tx = result.scalar_one_or_none()
-        if tx is None:
-            raise NotFoundError("Transaction")
-        # TBD-295: the refusal STAYS, and it deliberately does NOT get the
-        # mutuality treatment the rest of this ticket applies. This guard is
-        # not asking "is this a transfer leg?" -- it is asking "may this row
-        # seed a repeating template?", and a row that asserts *I am the same
-        # event as another row* must not, whichever writer made the link.
-        # Only the MESSAGE changes: it was a lie on a reconcile-matched row,
-        # a self-linked row and a chain hop, none of which is a transfer leg.
-        if tx.linked_transaction_id is not None:
-            raise ValidationError(
-                "Cannot make a linked transaction recurring: this row is tied "
-                "to another transaction. Unlink it first."
-            )
-        # TBD-295: a SKIPPED or REJECTED row -- including one demoted by
-        # TBD-294's orphan handling -- had its balance contribution reverted
-        # and sits outside every reportable aggregate. Seeding a repeating
-        # series from it would manufacture money the ledger says was never
-        # there.
-        if tx.reconciliation_state in REVERTED_RECONCILIATION_STATES:
-            raise ValidationError(
-                "Cannot make a skipped or rejected transaction recurring."
-            )
-        # Track E: manual adjustments are one-shot delta corrections; a
-        # repeating "set my balance to X every month" template would
-        # silently rewrite real balances on every cycle.
-        if tx.is_manual_adjustment:
-            raise ValidationError(
-                "Cannot promote a manual balance adjustment to recurring"
-            )
-        if tx.recurring_id is not None:
-            raise ValidationError(
-                "Transaction is already linked to a recurring template"
-            )
-        # TBD-755: a bound occurrence whose series was stopped keeps its
-        # back-pointer; seeding a new series from it would let unbind write the
-        # old series' snapshot onto the new series' row.
-        if tx.bound_bank_tx_id is not None or tx.bind_prev_status is not None:
-            raise ConflictError(
-                "This transaction is bound to a bank row as a recurring payment. "
-                "Unbind it first.",
-                code="transaction_bound",
-            )
+        tx = _validate_promote_candidate(result.scalar_one_or_none())
+        elapsed, last_spent = promotion_seed(tx, body.next_due_date)
 
         template = RecurringTransaction(
             org_id=org_id,
@@ -1654,37 +1700,8 @@ async def promote_to_recurring(
             auto_settle=body.auto_settle,
             is_active=True,
             occurrence_count=body.occurrence_count,
-            # TBD-275: THE SOURCE TRANSACTION IS INSTALMENT 1 -- but only when
-            # ``next_due_date`` is genuinely instalment 2.
-            #
-            # ``tx.recurring_id`` below makes the source row part of this
-            # series, so when the caller schedules the frontier AFTER the
-            # source row's date the series has already delivered one
-            # occurrence and 1 is right: seeding 0 there would give a "12
-            # instalments" plan 13 of them. The direct ``POST /recurring``
-            # path correctly seeds 0, because nothing has been delivered.
-            #
-            # ⚠ ``next_due_date <= tx.date`` is NOT a hypothetical. It is what
-            # the Add-Transaction FAB sent for every same-day entry until
-            # TBD-275 -- next-due default ``max(date, today)`` against a date
-            # defaulting to today -- i.e. the default path. Generation's
-            # idempotency probe (``recurring_id == r.id AND date == due``, no
-            # status term, no lower bound) MATCHES the source row at that
-            # frontier, takes the ``exists`` branch and spends an instalment
-            # for it -- so seeding 1 as well double-counts instalment 1, and a
-            # 4-instalment plan delivers 3 rows while the UI reads "4 of 4".
-            # Seeding 0 lets the ``exists`` branch do the counting exactly
-            # once.
-            #
-            # The FAB now sends ``max(advanceISO(date, frequency), today)`` and
-            # so normally lands in the ``else 1`` arm. This comparison stays
-            # regardless: the endpoint is public, the today-floor still
-            # produces the equal case for a back-dated row whose advanced date
-            # is also in the past, and a client is not where this invariant
-            # belongs.
-            occurrences_elapsed=0 if body.next_due_date <= tx.date else 1,
-            # TBD-509: the source row is the spent instalment 1 in that arm.
-            last_spent_date=None if body.next_due_date <= tx.date else tx.date,
+            occurrences_elapsed=elapsed,
+            last_spent_date=last_spent,
         )
         db.add(template)
         await db.flush()
@@ -2043,7 +2060,7 @@ async def _settle_batch_counters_and_demote_orphans(
     TBD-664: it is ``plan_batch_settlement`` (the decision, pure) then
     ``apply_batch_settlement`` (the writes), so a preview can state what a
     delete will do. A delete path calls this function, or both halves on the
-    same locked rows (only ``plan_transaction_delete`` /
+    same locked rows (only ``plan_transaction_delete`` / ``plan_bulk_delete`` /
     ``apply_transaction_delete`` and ``recurring_service.plan_pending_removal``
     do, so a preview can render the plan).
 
@@ -2074,6 +2091,26 @@ class TransactionDeletePlan:
     deleted: dict[int, Transaction]
     reverts: list[Transaction]
     settlement: BatchSettlementPlan
+
+
+@dataclass(frozen=True)
+class BulkDeletePlan:
+    """What ``apply_transaction_delete`` writes for a bulk delete.
+
+    ``requested`` is the deduped input; ``rows`` the lock set (a superset of
+    ``deleted``: partners and inbound referrers ride the same ascending FOR
+    UPDATE); ``deleted`` the delete set; ``reverts`` the settled rows whose
+    amount comes back; ``settlement`` the demotions and batch counters;
+    ``skipped_ids``/``skipped_adjustment_ids`` the reported leftovers.
+    """
+
+    requested: list[int]
+    rows: dict[int, Transaction]
+    deleted: dict[int, Transaction]
+    reverts: list[Transaction]
+    settlement: BatchSettlementPlan
+    skipped_ids: list[int]
+    skipped_adjustment_ids: list[int]
 
 
 async def plan_transaction_delete(
@@ -2228,7 +2265,7 @@ async def plan_transaction_delete(
 
 
 async def apply_transaction_delete(
-    db: AsyncSession, org_id: int, plan: TransactionDeletePlan
+    db: AsyncSession, org_id: int, plan: TransactionDeletePlan | BulkDeletePlan
 ) -> list[int]:
     """Perform ``plan`` and commit. Returns the demoted ids."""
     to_revert, to_delete = plan.reverts, plan.deleted
@@ -2247,6 +2284,9 @@ async def apply_transaction_delete(
         # the link.
         demoted_ids = await apply_batch_settlement(db, org_id, plan.settlement)
 
+        # The Transaction.linked_transaction relationship has post_update=True,
+        # so SQLAlchemy emits the necessary UPDATEs to clear the self-referential
+        # FK before the DELETEs and the flush won't trip on a topological cycle.
         for r in to_delete.values():
             await db.delete(r)
 
@@ -2267,28 +2307,13 @@ async def delete_transaction(
     return await apply_transaction_delete(db, org_id, plan)
 
 
-async def bulk_delete_transactions(
+async def plan_bulk_delete(
     db: AsyncSession, org_id: int, ids: list[int]
-) -> tuple[int, list[int], list[int], list[int]]:
-    """Delete multiple transactions in one atomic commit.
-
-    Returns (deleted_count, skipped_ids, demoted_ids, skipped_adjustment_ids)
-    -- the third element is TBD-294's match-orphan demotion, see
-    ``_settle_batch_counters_and_demote_orphans``. ``skipped_ids`` is every
-    requested id that was not deleted; ``skipped_adjustment_ids`` is the
-    subset refused because it is a manual balance adjustment (TBD-491), so
-    the rest of ``skipped_ids`` is rows that are not there.
-    Cross-org IDs are silently
-    skipped. TRANSFER-pair halves cascade: deleting one half also deletes
-    the linked half -- but only when the link is MUTUAL (TBD-280). A one-way
-    link is a reconcile match, not a transfer, and its target is an unrelated
-    canonical row that must survive. Balance reverts applied per transaction
-    for settled rows under SELECT FOR UPDATE locks acquired in sorted-ID
-    order to prevent lost updates and deadlocks.
-    """
-    if not ids:
-        return (0, [], [], [])
-
+) -> BulkDeletePlan | None:
+    """The read half of ``bulk_delete_transactions`` (TBD-820): locks the
+    rows, refuses a bound row, and returns the plan the apply half writes.
+    ``None`` when no requested row exists. Writes nothing, so a preview can
+    state it."""
     # Dedupe input — caller may select both halves of a transfer
     requested = list(dict.fromkeys(ids))
 
@@ -2325,7 +2350,7 @@ async def bulk_delete_transactions(
         )
 
     if not all_ids_to_lock:
-        return (0, list(requested), [], [])
+        return None
 
     # populate_existing=True refreshes the preview's ORM instances with the
     # locked DB state — otherwise SQLAlchemy returns the identity-map copy
@@ -2406,32 +2431,50 @@ async def bulk_delete_transactions(
             else None,
         )
     ]
-    account_ids_to_lock = sorted({r.account_id for r in to_revert})
 
-    async with db.begin_nested():
-        # Lock each affected account in sorted order to prevent deadlocks
-        accounts: dict[int, Account] = {}
-        for aid in account_ids_to_lock:
-            accounts[aid] = await get_account_for_update(db, aid, org_id)
-
-        for r in to_revert:
-            revert_balance(accounts[r.account_id], r.amount, r.type)
-
-        # TBD-294: demote before the delete, same reason as delete_transaction.
+    return BulkDeletePlan(
+        requested=requested,
+        rows=locked_rows,
+        deleted=delete_set,
+        reverts=to_revert,
         # A batch that contains BOTH M and T demotes nothing -- M is in
         # ``deleted_ids`` and skipped by the helper's first clause.
-        demoted_ids = await _settle_batch_counters_and_demote_orphans(
-            db, org_id, locked_rows=locked_rows, deleted_ids=set(delete_set)
-        )
+        settlement=plan_batch_settlement(
+            org_id, locked_rows=locked_rows, deleted_ids=set(delete_set)
+        ),
+        skipped_ids=skipped_ids,
+        skipped_adjustment_ids=skipped_adjustments,
+    )
 
-        # The Transaction.linked_transaction relationship has post_update=True,
-        # so SQLAlchemy emits the necessary UPDATEs to clear the self-referential
-        # FK before the DELETEs and the flush won't trip on a topological cycle.
-        for r in delete_set.values():
-            await db.delete(r)
 
-    await db.commit()
-    return (len(delete_set), skipped_ids, demoted_ids, skipped_adjustments)
+async def bulk_delete_transactions(
+    db: AsyncSession, org_id: int, ids: list[int]
+) -> tuple[int, list[int], list[int], list[int]]:
+    """Delete multiple transactions in one atomic commit.
+
+    Returns (deleted_count, skipped_ids, demoted_ids, skipped_adjustment_ids)
+    -- the third element is TBD-294's match-orphan demotion, see
+    ``_settle_batch_counters_and_demote_orphans``. ``skipped_ids`` is every
+    requested id that was not deleted; ``skipped_adjustment_ids`` is the
+    subset refused because it is a manual balance adjustment (TBD-491), so
+    the rest of ``skipped_ids`` is rows that are not there.
+    Cross-org IDs are silently
+    skipped. TRANSFER-pair halves cascade: deleting one half also deletes
+    the linked half -- but only when the link is MUTUAL (TBD-280). A one-way
+    link is a reconcile match, not a transfer, and its target is an unrelated
+    canonical row that must survive. Balance reverts applied per transaction
+    for settled rows under SELECT FOR UPDATE locks acquired in sorted-ID
+    order to prevent lost updates and deadlocks.
+    """
+    if not ids:
+        return (0, [], [], [])
+
+    plan = await plan_bulk_delete(db, org_id, ids)
+    if plan is None:
+        return (0, list(dict.fromkeys(ids)), [], [])
+
+    demoted_ids = await apply_transaction_delete(db, org_id, plan)
+    return (len(plan.deleted), plan.skipped_ids, demoted_ids, plan.skipped_adjustment_ids)
 
 
 @dataclass(frozen=True)
