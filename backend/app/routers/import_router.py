@@ -221,9 +221,9 @@ async def confirm_import(
     imported rows under a fresh batch header.
 
     TBD-737: rows commit in chunks. A repeat with the same
-    ``idempotency_key`` resumes an interrupted confirm or returns the
-    stored result with ``replayed=true``; the same key with different
-    content is a 409.
+    ``idempotency_key`` (required) resumes an interrupted confirm or
+    returns the stored result with ``replayed=true``; the same key with
+    different content is a 409.
     """
     return await import_service.execute_import(
         db,

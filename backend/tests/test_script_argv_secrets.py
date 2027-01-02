@@ -42,6 +42,11 @@ def _script(relpath: str) -> Path:
     raise FileNotFoundError(f"scripts/{relpath} not found (needs ./scripts:/app/repo-scripts:ro)")
 
 
+# TBD-949: smoke-test.sh ships inside the backend image, so it lives under
+# backend/scripts on a checkout (/app/scripts in the dev container).
+_SMOKE = Path(__file__).resolve().parents[1] / "scripts" / "smoke-test.sh"
+
+
 PASSWORD = "pw-INFRA95-do-not-leak"
 USERNAME = "smoke-INFRA95@example.test"
 TOKEN = "tok-INFRA95-access-token-do-not-leak"
@@ -92,7 +97,7 @@ def _assert_not_in_argv(calls: list[dict], *secrets: str) -> None:
 
 
 def test_smoke_test_keeps_password_and_token_out_of_argv(tmp_path: Path) -> None:
-    r, calls = _run(tmp_path, _script("smoke-test.sh"), [], {
+    r, calls = _run(tmp_path, _SMOKE, [], {
         "SMOKE_BASE_URL": "https://smoke.invalid/",
         "SMOKE_USERNAME": USERNAME, "SMOKE_PASSWORD": PASSWORD,
     })
@@ -115,7 +120,7 @@ def test_smoke_test_keeps_password_and_token_out_of_argv(tmp_path: Path) -> None
 def test_smoke_test_exit_codes_unchanged(tmp_path: Path, env: dict, code: int) -> None:
     full = {"SMOKE_BASE_URL": "https://smoke.invalid", "SMOKE_USERNAME": USERNAME,
             "SMOKE_PASSWORD": PASSWORD, **env}
-    r = subprocess.run(["bash", str(_script("smoke-test.sh"))], capture_output=True,
+    r = subprocess.run(["bash", str(_SMOKE)], capture_output=True,
                        text=True, timeout=180, env={**os.environ, **full})
     assert r.returncode == code, r.stdout + r.stderr
 

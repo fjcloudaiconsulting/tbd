@@ -662,6 +662,41 @@ async def test_cc_synth_real_payment_nets_once(db_session: AsyncSession):
     assert cc_row["cc_payments"] == [{"amount": "700.00", "date": "2026-05-01"}]
 
 
+async def test_pending_card_charges_lower_the_card_month_end(
+    db_session: AsyncSession,
+):
+    """Pending card charges are owed before they are spent: 302.46 booked
+    ahead on the card (like recurring rows generated for the period) shows as
+    pending outflow on the card's row and drops its expected month-end, while
+    the balance itself does not include them yet. Their statement closes this
+    period (the 25th) but is paid the 1st of NEXT month, so this period's
+    forecast bills nothing on either side."""
+    seed = await _seed_cc(db_session)
+    cc, source = seed["cc"], seed["source"]
+    db_session.add_all([
+        _charge(seed, cc, amount="12.99", on=datetime.date(2026, 5, 18), settled=False),
+        _charge(seed, cc, amount="289.47", on=datetime.date(2026, 5, 25), settled=False),
+    ])
+    await db_session.commit()
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    by_id = {a["account_id"]: a for a in result["accounts"]}
+    cc_row, src_row = by_id[cc.id], by_id[source.id]
+
+    # Pending, not balance: the card owes them but has not "spent" them.
+    assert cc_row["balance"] == "0.00"
+    assert cc_row["pending_out"] == "302.46"
+    assert cc_row["pending_delta"] == "-302.46"
+    # Close 25th -> paid on the 1st of next month: this period's card
+    # month-end carries the debt and neither side is billed yet.
+    assert cc_row["cc_payments"] == []
+    assert cc_row["expected_month_end_balance"] == "-302.46"
+    assert src_row["payments_out"] == []
+
+    _all_rows_add_up(result)
+
+
 async def test_cc_synth_two_due_dates_s_prev(db_session: AsyncSession):
     """(i) a two-month horizon bills carried debt once."""
     seed = await _seed_cc(db_session)
@@ -2254,3 +2289,202 @@ async def test_legacy_currency_spellings_share_a_total_and_pay_the_card(db_sessi
     eur = result["totals"][0]
     assert eur["expected_month_end_balance"] == str(
         sum(Decimal(a["expected_month_end_balance"]) for a in result["accounts"]).quantize(Decimal("0.01")))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# TBD-944 — the row adds up: pending split + payments the account funds
+#
+# The card used to print one netted "Includes +€3,437.77 pending", which hid a
+# 5,000.00 pending income behind 1,562.23 of pending expenses, and the checking
+# row never reconciled because the 435.66 it pays toward its credit card was
+# printed only on the card's row. ``pending_in`` / ``pending_out`` /
+# ``payments_out`` close both gaps; ``_adds_up`` is the fence that every row
+# reconciles from exactly the fields the wire carries.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def _adds_up(row) -> None:
+    """TBD-944: an account row must reconcile from the lines printed under it.
+
+    balance + pending_in - pending_out + Σrecurring + Σcc + Σloan
+        - Σpayments_out  ==  expected_month_end_balance
+    """
+    pending_in = Decimal(row["pending_in"])
+    pending_out = Decimal(row["pending_out"])
+    assert pending_in - pending_out == Decimal(row["pending_delta"])
+    expected = (
+        Decimal(row["balance"])
+        + pending_in
+        - pending_out
+        + sum(Decimal(line["amount"]) for line in row["recurring_lines"])
+        + sum(Decimal(line["amount"]) for line in row["cc_payments"])
+        + sum(Decimal(line["amount"]) for line in row["loan_payments"])
+        - sum(Decimal(line["amount"]) for line in row["payments_out"])
+    )
+    assert expected == Decimal(row["expected_month_end_balance"])
+
+
+def _all_rows_add_up(result) -> None:
+    for row in result["accounts"]:
+        _adds_up(row)
+    for tot in result["totals"]:
+        assert sum(
+            Decimal(a["expected_month_end_balance"])
+            for a in result["accounts"]
+            if a["currency"] == tot["currency"]
+        ) == Decimal(tot["expected_month_end_balance"])
+
+
+async def test_tbd944_pending_split_and_payment_out_owner_case(
+    db_session: AsyncSession,
+):
+    """The owner's row: 7,478.95 + 5,000.00 pending income - 1,562.23 pending
+    expenses - 435.66 it pays toward the card = 10,481.06, with every figure
+    named on the wire."""
+    seed = await _seed_cc(db_session)
+    cc, source = seed["cc"], seed["source"]
+    source.balance = Decimal("7478.95")
+    db_session.add_all([
+        _charge(seed, cc, amount="435.66", on=datetime.date(2026, 4, 10)),
+        _new_tx(
+            org_id=seed["org_id"], account_id=source.id,
+            category_id=seed["cat_income"], amount=Decimal("5000.00"),
+            type=TransactionType.INCOME, status=TransactionStatus.PENDING,
+            date=IN_PERIOD,
+        ),
+        _new_tx(
+            org_id=seed["org_id"], account_id=source.id,
+            category_id=seed["cat_expense"], amount=Decimal("1500.00"),
+            type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+            date=IN_PERIOD,
+        ),
+        _new_tx(
+            org_id=seed["org_id"], account_id=source.id,
+            category_id=seed["cat_expense"], amount=Decimal("62.23"),
+            type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+            date=IN_PERIOD,
+        ),
+    ])
+    cc.balance = Decimal("-435.66")
+    await db_session.commit()
+
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    by_id = {a["account_id"]: a for a in result["accounts"]}
+    row = by_id[source.id]
+
+    assert row["pending_in"] == "5000.00"
+    assert row["pending_out"] == "1562.23"
+    assert row["pending_delta"] == "3437.77"
+    assert row["payments_out"] == [
+        {
+            "date": "2026-05-01",
+            "amount": "435.66",
+            "account_id": cc.id,
+            "account_name": cc.name,
+        }
+    ]
+    assert row["expected_month_end_balance"] == "10481.06"
+
+    _all_rows_add_up(result)
+
+
+async def test_tbd944_zero_net_still_splits(db_session: AsyncSession):
+    """pending_delta "0.00" must not hide the two sides: a netted note reads
+    'nothing pending', the split prints both."""
+    seed = await _seed(db_session)
+    primary = seed["accounts"]["primary"]
+    db_session.add_all([
+        _new_tx(
+            org_id=seed["org_id"], account_id=primary.id,
+            category_id=seed["cat_income"], amount=Decimal("100.00"),
+            type=TransactionType.INCOME, status=TransactionStatus.PENDING,
+            date=IN_PERIOD,
+        ),
+        _new_tx(
+            org_id=seed["org_id"], account_id=primary.id,
+            category_id=seed["cat_expense"], amount=Decimal("100.00"),
+            type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+            date=IN_PERIOD,
+        ),
+    ])
+    await db_session.commit()
+
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    row = next(a for a in result["accounts"] if a["account_id"] == primary.id)
+
+    assert row["pending_delta"] == "0.00"
+    assert row["pending_in"] == "100.00"
+    assert row["pending_out"] == "100.00"
+    _all_rows_add_up(result)
+
+
+async def test_tbd944_pending_transfer_pair_splits_by_direction(
+    db_session: AsyncSession,
+):
+    """A pending transfer's two legs land on opposite sides: out of checking,
+    into savings, each as its own line."""
+    seed = await _seed(db_session)
+    src = seed["accounts"]["primary"]
+    dst = seed["accounts"]["secondary"]
+
+    expense_leg = _new_tx(
+        org_id=seed["org_id"], account_id=src.id,
+        category_id=seed["cat_transfer"], amount=Decimal("200.00"),
+        type=TransactionType.EXPENSE, status=TransactionStatus.PENDING,
+        date=IN_PERIOD,
+    )
+    income_leg = _new_tx(
+        org_id=seed["org_id"], account_id=dst.id,
+        category_id=seed["cat_transfer"], amount=Decimal("200.00"),
+        type=TransactionType.INCOME, status=TransactionStatus.PENDING,
+        date=IN_PERIOD,
+    )
+    db_session.add_all([expense_leg, income_leg])
+    await db_session.flush()
+    expense_leg.linked_transaction_id = income_leg.id
+    income_leg.linked_transaction_id = expense_leg.id
+    await db_session.commit()
+
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    by_id = {a["account_id"]: a for a in result["accounts"]}
+
+    assert by_id[src.id]["pending_out"] == "200.00"
+    assert by_id[src.id]["pending_in"] == "0.00"
+    assert by_id[dst.id]["pending_in"] == "200.00"
+    assert by_id[dst.id]["pending_out"] == "0.00"
+    _all_rows_add_up(result)
+
+
+async def test_tbd944_loan_payment_lists_on_funding_source(
+    db_session: AsyncSession,
+):
+    """The checking row names the loan payment it funds, with the loan's own
+    id and name, at the amount the loan row prints."""
+    seed = await _seed_loan(db_session)
+    loan, source = seed["loan"], seed["source"]
+    await db_session.commit()
+
+    result = await compute_account_balance_forecast(
+        db_session, seed["org_id"], period_start=PERIOD_START
+    )
+    by_id = {a["account_id"]: a for a in result["accounts"]}
+    src_row, loan_row = by_id[source.id], by_id[loan.id]
+
+    assert src_row["payments_out"] == [
+        {
+            "date": "2026-05-15",
+            "amount": str(_LOAN_PMT),
+            "account_id": loan.id,
+            "account_name": "Car Loan",
+        }
+    ]
+    assert src_row["payments_out"][0]["amount"] == loan_row["loan_payments"][0]["amount"]
+    # The loan row itself funds nothing; loan interest is not a payment.
+    assert loan_row["payments_out"] == []
+    _all_rows_add_up(result)

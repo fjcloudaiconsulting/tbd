@@ -15,6 +15,7 @@ Covers Task 7 of L3.10.
                     smart_rules.miss once per UNIQUE missed token.
 """
 import datetime
+import uuid
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -97,7 +98,7 @@ async def _seed(db: AsyncSession, *, share: bool = False) -> dict:
 
 async def test_accept_learns_user_pick_and_bumps_shared(db_session: AsyncSession) -> None:
     seed = await _seed(db_session, share=True)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -122,7 +123,7 @@ async def test_accept_learns_user_pick_and_bumps_shared(db_session: AsyncSession
 
 async def test_override_learns_user_edit_no_shared_bump(db_session: AsyncSession) -> None:
     seed = await _seed(db_session, share=True)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -147,7 +148,7 @@ async def test_override_learns_user_edit_no_shared_bump(db_session: AsyncSession
 
 async def test_accept_without_opt_in_does_not_bump_shared(db_session: AsyncSession) -> None:
     seed = await _seed(db_session, share=False)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -174,7 +175,7 @@ def _row(n: int, category_id: int, **suggestion) -> ImportConfirmRow:
 
 
 async def _confirm(db: AsyncSession, seed: dict, rows: list[ImportConfirmRow]) -> None:
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -330,7 +331,7 @@ async def test_transfer_row_does_not_learn(db_session: AsyncSession) -> None:
     db_session.add(partner)
     await db_session.commit()
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=transfer_cat.id,
         file_name="test.csv",
@@ -367,7 +368,7 @@ async def test_aggregate_metric_emitted_with_correct_shape(db_session: AsyncSess
         overridden_count, source_split, miss_count
     """
     seed = await _seed(db_session, share=False)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -439,7 +440,7 @@ async def test_learn_failure_does_not_fail_the_import(
     only the savepoint, not the outer commit.
     """
     seed = await _seed(db_session, share=False)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -486,7 +487,7 @@ async def test_default_category_fallthrough_records_miss(
     record the missed normalized token. This was a pre-merge review fix.
     """
     seed = await _seed(db_session, share=False)
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=seed["restaurants_id"],
         file_name="test.csv",
@@ -547,7 +548,7 @@ async def test_create_transfer_pair_does_not_learn(
     db_session.add(transfer_cat)
     await db_session.commit()
 
-    body = ImportConfirmRequest(
+    body = ImportConfirmRequest(idempotency_key=uuid.uuid4().hex,
         account_id=seed["account_id"],
         default_category_id=transfer_cat.id,
         file_name="test.csv",

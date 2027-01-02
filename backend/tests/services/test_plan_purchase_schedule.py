@@ -448,6 +448,119 @@ async def test_a_payment_since_start_lowers_what_is_needed_and_a_paid_one_takes_
     assert [(p.status, p.needed) for p in s.purchases] == [("fits", D(600)), ("paid", D(0))]
 
 
+async def _settle_later(home, date_field, settled_field, amount, category, account, **kw):
+    """A settled row whose two dates differ; ``home.row`` stamps both."""
+    await home.row(settled_field, amount, category, account, **kw)
+    row = (await home.db.scalars(select(Transaction).where(
+        Transaction.account_id == account.id).order_by(Transaction.id.desc()))).first()
+    row.date, row.settled_date = date_field, settled_field
+    await home.db.commit()
+
+
+async def _spent(home, plan):
+    [p] = [g["spent"] for g in await plan_lifecycle_service.progress(home.db, plan=plan)]
+    return p
+
+
+async def test_a_card_purchase_settled_after_start_is_paid(db):
+    """Progress and the schedule bucket a card row the same way: dated before
+    Start but settled after it, the €300 is spent AND paid."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 1), DAY(2026, 5, 3), "300", sofa.category_id,
+                        home.card, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(300), D(600))]
+    assert await _spent(home, plan) == D("300.00")
+
+
+async def test_a_card_purchase_settled_before_start_is_not_paid(db):
+    """The same row fully before Start: nothing spent, nothing paid."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 4))
+    plan.started_at = datetime.datetime(2026, 5, 4)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 2), DAY(2026, 5, 3), "300", sofa.category_id,
+                        home.card, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(0), D(900))]
+    assert await _spent(home, plan) == D("0.00")
+
+
+async def test_a_card_purchase_dated_after_start_is_paid(db):
+    """Dated and settled after Start on the card: spent and paid."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 3), DAY(2026, 5, 5), "300", sofa.category_id,
+                        home.card, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(300), D(600))]
+    assert await _spent(home, plan) == D("300.00")
+
+
+async def test_a_card_row_settled_before_its_date_and_start_is_not_paid(db):
+    """The reverse straddle, dated after Start but settled before it. The
+    product refuses settled_date < date, so it is built on the row; both views
+    still follow the settlement date."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 3), DAY(2026, 5, 1), "300", sofa.category_id,
+                        home.card, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(0), D(900))]
+    assert await _spent(home, plan) == D("0.00")
+
+
+async def test_a_checking_purchase_dated_before_start_is_not_paid(db):
+    """A settled checking row is effective on its transaction date: dated
+    before Start it counts on neither view, even settled after it."""
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 1), DAY(2026, 5, 3), "300", sofa.category_id,
+                        home.main, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(0), D(900))]
+    assert await _spent(home, plan) == D("0.00")
+
+
+async def test_a_checking_purchase_dated_after_start_is_paid(db):
+    home = await Home.make(db)
+    await home.series("1000", DAY(2026, 5, 15))
+    plan = await home.plan(_buy("900", DAY(2026, 9, 1), name="Sofa"))
+    await plan_lifecycle_service.start(db, plan=plan, today=DAY(2026, 5, 2))
+    plan.started_at = datetime.datetime(2026, 5, 2)
+    await db.commit()
+    [sofa] = await plan_draft_service.list_goals(db, plan=plan)
+    await _settle_later(home, DAY(2026, 5, 3), DAY(2026, 5, 5), "300", sofa.category_id,
+                        home.main, moves=True)
+    s = await home.schedule(plan)
+    assert [(p.paid, p.needed) for p in s.purchases] == [(D(300), D(600))]
+    assert await _spent(home, plan) == D("300.00")
+
+
 # ── fits, tight, not yet ─────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("price,by,answer,code", [

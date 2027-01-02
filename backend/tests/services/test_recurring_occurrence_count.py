@@ -913,14 +913,13 @@ def test_fg_every_recurring_read_site_carries_the_series_filter():
     ``select(<... RecurringTransaction ...>)``, inside one of the modules
     named in ``_GATED_MODULES``. It is structurally BLIND to:
 
-      * **join-shaped reads.** ``recurring_service._settle_due_auto`` selects
-        ``Transaction`` and JOINs ``RecurringTransaction``;
-        ``_is_recurring_select`` inspects only the ``select()`` args, so that
-        site is invisible here. It is CORRECTLY ungated -- it promotes rows
-        that generation already created, and filtering it would strand
-        already-materialised pending rows of a finished plan forever -- but
-        the exemption is a fact about the code, not something this test
-        checked;
+      * **column-shaped reads.** ``recurring_service.due_auto_settle_units``
+        selects ``RecurringTransaction.id``, which ``_selects_single_template``
+        takes for a single-row lookup, so that site is waved through here. It
+        is CORRECTLY ungated -- it finds rows that generation already created
+        to settle, and filtering it would strand already-materialised pending
+        rows of a finished plan forever -- but the exemption is a fact about
+        the code, not something this test checked;
       * **every other module.** ``reports/sources/recurring.py`` reads
         templates and is not in ``_GATED_MODULES``; nothing here would notice
         it, or a module added tomorrow. The set is a hand-maintained list, and

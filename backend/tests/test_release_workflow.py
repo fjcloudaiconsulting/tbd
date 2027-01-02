@@ -95,6 +95,14 @@ def test_release_promotes_exactly_the_images_ci_yml_publishes():
     }
 
 
+def test_every_image_build_passes_the_signing_key():
+    """TBD-937. Without the secret the shared workflow skips signing and stays green."""
+    builds = {n: j for n, j in _yaml(CI_WORKFLOW)["jobs"].items() if "/build-image.yml@" in j.get("uses", "")}
+    assert set(builds) == {"backend-images", "frontend-image"}
+    for name, job in builds.items():
+        assert job.get("secrets") == {"COSIGN_PRIVATE_KEY": "${{ secrets.COSIGN_PRIVATE_KEY }}"}, name
+
+
 def test_version_txt_matches_the_release_please_manifest():
     """build-image bakes version.txt; promote checks the label against the
     tag release-please derives from the manifest. Out of step, every release

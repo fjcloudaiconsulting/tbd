@@ -455,7 +455,7 @@ export interface ImportConfirmRequest {
   source_format: "csv" | "ofx" | "tab";
   // TBD-737: one key per preview; a repeated confirm with it resumes or
   // replays instead of importing twice.
-  idempotency_key?: string;
+  idempotency_key: string;
 }
 
 export interface ImportRowError {
@@ -1202,4 +1202,19 @@ export interface MintTokenResponse {
   scope: string;
   created_at: string;
   expires_at: string;
+}
+
+// TBD-191 — admin-triggered password reset ------------------------------------
+//
+// Mirrors `backend/app/schemas/admin_users.py`'s AdminPasswordReset* pair.
+// The response carries only the destination address: the reset link is a
+// credential and reaches only the mailbox, never the operator's screen.
+
+export interface AdminPasswordResetRequest {
+  reason: string;
+}
+
+export interface AdminPasswordResetResponse {
+  user_id: number;
+  email: string;
 }

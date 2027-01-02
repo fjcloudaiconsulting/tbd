@@ -51,7 +51,7 @@ from decimal import Decimal
 from typing import Any
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import delete, event, func, or_, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -74,7 +74,6 @@ from app.services import (
     plan_draft_service,
     plan_projection_service,
     recurring_service,
-    spending_service,
     tag_service,
     transaction_service,
 )
@@ -82,6 +81,7 @@ from app.services.account_balance_forecast_service import LIABILITY_SLUGS
 from app.services.date_utils import occurrences_in_window
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.transaction_filters import (
+    effective_period_date_expr,
     non_reverted_transaction_filter,
     reportable_transaction_filter,
     signed_amount_expr,
@@ -518,9 +518,11 @@ def _has_budget(plan: Scenario, goals: list) -> bool:
 def _amount(plan: Scenario, goals: list, start: datetime.date, end: datetime.date) -> Decimal:
     """A period's Budget: the cap plus each spend goal's payments in the
     window (a lump is a one-payment series), following the series if its date
-    is moved. The master's Budget counts its children
+    is moved — at the GOAL's own amount, so a price edited on the Recurring
+    page shows against the plan as over- or under-budget (TBD-906). The
+    master's Budget counts its children
     (``budget_service._compute_spent``), so a goal's spend lands against it.
-    A lump paid by card counts on the purchase day."""
+    A lump paid by card counts once settled, on the settlement date."""
     total = plan.monthly_budget or Decimal(0)
     for goal, series in goals:
         each = goal.target_amount if goal.kind == PlanGoalKind.LUMP.value else goal.monthly_amount
@@ -593,6 +595,69 @@ async def budget_changed(db: AsyncSession, *, plan: Scenario) -> None:
     period = await billing_service.find_open_period(db, plan.org_id)
     if period is not None:
         await _ensure_budgets(db, plan, period.start_date, recompute=True)
+
+
+# The scheduling fields ``_payments`` reads; a snapshot of them as they stood
+# before a series edit is ``series_moved``'s ``before``.
+_SCHEDULE_FIELDS = ("next_due_date", "last_spent_date", "occurrence_count", "occurrences_elapsed")
+
+
+async def _spend_funders(db: AsyncSession, org_id: int, recurring_id: int) -> list[tuple[Scenario, PlanGoal]]:
+    """The (plan, goal) pairs of every ACTIVE plan whose enabled spend goal
+    ``recurring_id`` funds: the plans a schedule edit re-budgets (TBD-906)."""
+    return list((await db.execute(select(Scenario, PlanGoal).join(
+        PlanGoal, PlanGoal.scenario_id == Scenario.id).where(
+        Scenario.org_id == org_id, Scenario.status == _ACTIVE,
+        PlanGoal.enabled.is_(True), PlanGoal.kind.in_(_SPEND_KINDS),
+        PlanGoal.funding_recurring_id == recurring_id).order_by(Scenario.id))).all())
+
+
+def _budget_deltas(goal: PlanGoal, after, before, periods: list[BillingPeriod],
+                   cycle_day: int) -> dict[datetime.date, Decimal]:
+    """Each period's change to ``goal``'s Budget contribution when its series'
+    schedule moved from ``before`` to ``after``; both need only the
+    ``_SCHEDULE_FIELDS`` (a row or a namespace)."""
+    each = goal.target_amount if goal.kind == PlanGoalKind.LUMP.value else goal.monthly_amount
+    return {period.start_date: each * (
+        _payments(after, period.start_date, _window_end(periods, i, cycle_day))
+        - _payments(before, period.start_date, _window_end(periods, i, cycle_day)))
+        for i, period in enumerate(periods)}
+
+
+async def series_moved(db: AsyncSession, series: RecurringTransaction, before) -> None:
+    """A started plan's Budget follows its funding series' date (TBD-906).
+
+    ``before`` is a snapshot of the series' ``_SCHEDULE_FIELDS`` taken before
+    the edit; nothing date-relevant changed, no open period and no active
+    plan's spend goal funding the series are each a no-op. The caller holds
+    the org's plan locks — taken before its own row lock, the order every
+    plan write keeps — and commits. A period with a Budget takes the delta,
+    clamped at 0: a Budget the user raised keeps the raise as an offset, but
+    one the user lowered can return to the goal's amount when the payment
+    moves back, the clamp dropping the below-zero shortfall. A period without
+    one gets the whole row from ``_ensure_budgets``. Past periods keep what
+    they had."""
+    pairs = await _spend_funders(db, series.org_id, series.id)
+    if not pairs or all(getattr(before, f) == getattr(series, f) for f in _SCHEDULE_FIELDS):
+        return
+    period = await billing_service.find_open_period(db, series.org_id)
+    if period is None:
+        return
+    periods = (await db.scalars(select(BillingPeriod).where(
+        BillingPeriod.org_id == series.org_id, BillingPeriod.start_date >= period.start_date)
+        .order_by(BillingPeriod.start_date))).all()
+    cycle_day = (await db.get(Organization, series.org_id)).billing_cycle_day
+    for plan, goal in pairs:
+        plan = await lock(db, plan)
+        budgets = {b.period_start: b for b in (await db.scalars(select(Budget).where(
+            Budget.org_id == plan.org_id, Budget.category_id == plan.category_id,
+            Budget.period_start >= period.start_date).with_for_update())).all()}
+        deltas = _budget_deltas(goal, series, before, periods, cycle_day)
+        for p in periods:
+            b = budgets.get(p.start_date)
+            if b is not None and (delta := deltas[p.start_date]):
+                b.amount = max(b.amount + delta, Decimal(0))
+        await _ensure_budgets(db, plan, period.start_date)
 
 
 async def _owed(db: AsyncSession, org_id: int, current_start: datetime.date) -> list[int]:
@@ -690,9 +755,15 @@ async def delete_plan(db: AsyncSession, *, plan: Scenario) -> None:
 
 
 async def _wind_down(db: AsyncSession, plan: Scenario) -> None:
-    for goal in await plan_draft_service.list_goals(db, plan=plan):
-        series = goal.funding_recurring_id and await db.get(RecurringTransaction, goal.funding_recurring_id)
-        if series and series.org_id == plan.org_id and series.is_active:
+    # Start made an off goal no series, and a started plan cannot switch a goal
+    # off: what an off goal links to is the household's own.
+    goals = [g for g in await plan_draft_service.list_goals(db, plan=plan) if g.enabled]
+    # All of them before the first stop, which locks transaction rows.
+    templates = {t.id: t for t in await transaction_service.lock_templates(
+        db, plan.org_id, (g.funding_recurring_id for g in goals))}
+    for goal in goals:
+        series = templates.get(goal.funding_recurring_id)
+        if series and series.is_active:
             await recurring_service.stop_recurring_no_commit(db, plan.org_id, series.id)
     # Read-only: a Finish must not create a period. Every started plan's org has one.
     period = await billing_service.find_open_period(db, plan.org_id)
@@ -745,6 +816,18 @@ async def attention(db: AsyncSession, plan: Scenario) -> list[str]:
         series = await _live(db, RecurringTransaction, g.funding_recurring_id, plan.org_id)
         if series is None:
             out.append(f"{goal}: its funding series is gone or stopped")
+        elif g.kind in _SPEND_KINDS:
+            # A spend goal's Budget follows the series wherever it pays from:
+            # moved to another account (a card included) is not a broken
+            # link, only another category or another currency is (TBD-906).
+            if series.category_id != g.category_id:
+                out.append(f"{goal}: its funding series was moved to another category")
+            else:
+                account = await _live(db, Account, series.account_id, plan.org_id)
+                if (account is not None and plan.currency is not None
+                        and account.currency != plan.currency):
+                    out.append(f"{goal}: its funding series pays from an account in "
+                               f"another currency")
         elif (series.category_id, series.account_id, series.to_account_id) != (
                 g.category_id, (spec or {}).get("account_id", series.account_id),
                 (spec or {}).get("to_account_id", series.to_account_id)):
@@ -757,26 +840,22 @@ async def progress(
 ) -> list[dict[str, Any]]:
     """Per goal, ``saved`` (its account's balance less its start balance) and,
     for a spend goal, ``spent`` (settled spending in its category since Start,
-    up to Finish, plus pending card purchases due by the end of the current
-    period: one planned for a later month is not spent yet, TBD-860). Keyed on
-    category and account only (module docstring)."""
+    up to Finish, on the effective date: the settlement date for a card row,
+    the transaction date for any other row). Keyed on category and account
+    only (module docstring)."""
     out = []
-    window_end = None
     for g in await plan_draft_service.list_goals(db, plan=plan):
         saved = spent = None
         account = await _live(db, Account, g.account_id, plan.org_id)
         if account is not None and g.start_balance is not None:
             saved = (account.balance - g.start_balance).quantize(_CENTS)
         if g.kind in _SPEND_KINDS and g.category_id is not None and plan.started_at is not None:
-            if window_end is None:
-                _start, window_end = await spending_service.resolve_spend_window(
-                    db, plan.org_id, None, today=today or datetime.date.today())
+            eff = effective_period_date_expr()
             spent = Decimal(str(await db.scalar(select(func.coalesce(func.sum(-signed_amount_expr()), 0)).where(
                 Transaction.org_id == plan.org_id, Transaction.category_id == g.category_id,
                 spent_status_filter(plan.org_id), reportable_transaction_filter(),
-                or_(Transaction.status == TransactionStatus.SETTLED, Transaction.date <= window_end),
-                Transaction.date >= plan.started_at.date(),
-                *([Transaction.date <= plan.finished_at.date()] if plan.finished_at else []),
+                eff >= plan.started_at.date(),
+                *([eff <= plan.finished_at.date()] if plan.finished_at else []),
             )))).quantize(_CENTS)
         out.append({"goal_id": g.id, "saved": saved, "spent": spent})
     return out

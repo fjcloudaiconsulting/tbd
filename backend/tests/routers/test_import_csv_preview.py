@@ -225,6 +225,7 @@ def _confirm(session_factory, seed, rows):
             json={
                 "account_id": seed["account_id"], "default_category_id": 1,
                 "file_name": "bank.csv", "source_format": "csv", "rows": rows,
+                "idempotency_key": "9a8b7c6d-5e4f-4a3b-2c1d-0f9e8d7c6b5a",
             },
         )
 

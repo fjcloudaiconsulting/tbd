@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       - name: Run backend tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         working-directory: backend
@@ -234,6 +234,19 @@ jobs:
       - name: Build the prod target
         run: docker build --target prod -t "tbd-backend:${GITHUB_SHA}" backend
 
+      # The post-deploy smoke copies this file out of the prod image and runs it with bash.
+      - name: The prod image carries the smoke script
+        run: |
+          cid="$(docker create "tbd-backend:${GITHUB_SHA}")"
+          docker cp "$cid:/app/scripts/smoke-test.sh" "$RUNNER_TEMP/smoke-from-image.sh"
+          docker rm "$cid"
+          f="$RUNNER_TEMP/smoke-from-image.sh"
+          # One list ending in ||: under bash -e a failure before the last && would not stop the step.
+          [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ -r "$f" ] \
+            || { echo "the prod image's /app/scripts/smoke-test.sh is not a regular, non-empty, readable file" >&2; exit 1; }
+          cmp "$f" backend/scripts/smoke-test.sh
+          bash -n "$f"
+
       - name: Build the migrations target
         run: docker build --target migrations -t "tbd-migrations:${GITHUB_SHA}" backend
 
@@ -290,12 +303,15 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
     with:
       image: ${{ matrix.image }}
       context: backend
       file: ${{ matrix.file }}
       target: ${{ matrix.target }}
+    # Signs the pushed image; the key lives in the `release` environment. Not set: built, not signed (TBD-937).
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
 
   frontend-image:
     name: Image (frontend)
@@ -306,10 +322,12 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+    uses: fjcloudaiconsulting/.github/.github/workflows/build-image.yml@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
     with:
       image: frontend
       context: frontend
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
 
   # Stable aggregate gate. Branch protection / required-check config can
   # point at this single "Backend Checks" context; it passes only when
@@ -486,15 +504,17 @@ jobs:
       - name: Combine shard coverage and report
         if: ${{ needs.changes.outputs.backend == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
+        # Runs in backend/ because the shards record paths relative to it
+        # (`relative_files` in pyproject.toml). Keep the version equal to uv.lock's.
+        working-directory: backend
         run: |
-          pip install coverage==7.6.10
-          mkdir -p cov && cd cov
-          find . -name '.coverage.*' -exec mv {} . \; 2>/dev/null || true
-          coverage combine --rcfile=/dev/null . || true
+          pip install coverage==7.16.2
+          coverage combine ../cov/coverage-*
+          coverage report > /tmp/coverage.txt
           {
             echo "## Backend coverage"
             echo '```'
-            coverage report --rcfile=/dev/null 2>&1 | tail -25 || echo "no data"
+            tail -25 /tmp/coverage.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -506,11 +526,10 @@ jobs:
         continue-on-error: true
         env:
           GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        working-directory: backend
         run: |
-          cd cov
-          PCT=$(coverage report --rcfile=/dev/null 2>/dev/null | tail -1 | awk '{print $NF}' | tr -d '%')
-          cd ..
-          ./scripts/ci/update-coverage-badge.sh backend "$PCT"
+          PCT=$(coverage report --format=total)
+          ../scripts/ci/update-coverage-badge.sh backend "$PCT"
 
   # ── Backend Migrations (TBD-212) ───────────────────────────────────────────
   # The ONLY place CI executes migrations against MySQL 8.
@@ -601,7 +620,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       # Guards the "from empty" claim. If a future change seeds the database
       # before this point, `upgrade head` would be exercising a partial path
@@ -759,6 +778,23 @@ jobs:
           python -m pytest tests/migrations/test_087_schema_convergence_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/schema-convergence.log
           if grep -q '^SKIPPED' /tmp/schema-convergence.log; then
             echo "a schema convergence fence did not run"
+            exit 1
+          fi
+
+      # TBD-917. MySQL-only tests that nothing ran: the migrated schema's types,
+      # defaults and indexes, and the races on agent tokens, OAuth, tag sharing
+      # and merchant sharing. A skip is red, as above.
+      - name: Run the schema, token, OAuth and sharing fences against MySQL
+        working-directory: backend
+        env:
+          PFV_RUN_MYSQL_TESTS: "1"
+          TAG_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+          MERCHANT_DICTIONARY_MYSQL_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -o pipefail
+          python -m pytest tests/migrations/test_head_schema_mysql.py tests/agent/test_agent_token_mint_race_mysql.py tests/agent/test_oauth_race_mysql.py tests/services/test_tag_dictionary_mysql.py tests/services/test_merchant_vote_sharing_mysql.py -q -rs -p no:cacheprovider 2>&1 | tee /tmp/other-mysql-fences.log
+          if grep -q '^SKIPPED' /tmp/other-mysql-fences.log; then
+            echo "a schema, token, OAuth or sharing fence did not run"
             exit 1
           fi
 

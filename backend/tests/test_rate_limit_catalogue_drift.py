@@ -70,6 +70,7 @@ DECORATOR_PATTERNS: dict[tuple[str, str], tuple[str, str]] = {
     ("admin_orgs", "set_limit_override"): ("admin_orgs.limit_override_set", "60/hour"),
     ("admin_orgs", "revoke_limit_override"): ("admin_orgs.limit_override_delete", "60/hour"),
     ("admin_users", "trigger_email_change"): ("admin_users.email_change", "10/hour"),
+    ("admin_users", "trigger_password_reset"): ("admin_users.password_reset", "10/hour"),
     ("admin_users", "cancel_admin_pending_email"): (
         "admin_users.pending_email_cancel",
         "10/hour",
@@ -396,6 +397,7 @@ _KNOWN_PATH_PARAM_LIMITED: frozenset = frozenset({
     "app.routers.admin_orgs.set_limit_override",
     "app.routers.admin_orgs.revoke_limit_override",
     "app.routers.admin_users.trigger_email_change",
+    "app.routers.admin_users.trigger_password_reset",
     "app.routers.admin_users.cancel_admin_pending_email",
     "app.routers.org_members.remove_member",
     "app.routers.orgs.rename_org_endpoint",

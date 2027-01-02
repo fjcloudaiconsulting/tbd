@@ -100,7 +100,6 @@ function setAuth(forecast: boolean) {
     features: {
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast,
       // Budgets stays ON: this file is about the cross-feature affordances.
       budgets: true,

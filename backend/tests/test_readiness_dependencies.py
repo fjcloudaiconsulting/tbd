@@ -387,7 +387,7 @@ def test_f18_ready_reports_503_with_its_frozen_body_when_the_database_is_down(
     F10 pins the 200 body; this diff CHANGED ``/ready`` (the query now runs
     under ``asyncio.wait_for``) and its 503 half had no fence at all. The body
     is asserted by strict equality because a rotation gate's contract is what
-    ``scripts/smoke-test.sh`` reads.
+    ``backend/scripts/smoke-test.sh`` reads.
     """
     _break_db(monkeypatch)
 

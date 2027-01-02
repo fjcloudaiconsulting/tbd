@@ -82,6 +82,9 @@ frontend/tests/act-guard/.run*.json
 # TBD-498: local vitest coverage output, regenerated on every run.
 frontend/coverage/
 
+# Playwright output of a local e2e run
+e2e/test-results/
+
 # INFRA-60: local wrangler dev state for frontend/apex-worker
 .wrangler/
 

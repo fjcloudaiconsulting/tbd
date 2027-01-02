@@ -184,7 +184,13 @@ export default async function DashboardDocsPage() {
               </li>
               <li>
                 <strong>Month-End Forecast.</strong> The projected balance
-                for each account at the end of the period.
+                for each account at the end of the period. Under each
+                account the card prints the lines that make up the
+                number: Pending income and transfers in, Pending
+                expenses and transfers out, one Recurring line per
+                upcoming recurring amount, and one Payment to line per
+                card or loan payment the account funds (&#34;was
+                due&#34; when the date has passed).
               </li>
               <li>
                 <strong>Spending by Category.</strong> A donut of where this
@@ -313,9 +319,9 @@ export default async function DashboardDocsPage() {
               </li>
               <li>
                 <strong>Settlement date.</strong> Card purchases count as spent
-                on the purchase date, even while pending. Edit the settlement
-                date to put a purchase on the right statement. Other transactions
-                use the settlement date or expected date when available.
+                once they settle, on the settlement date. Edit it to move a
+                purchase to another period or onto the right statement. Other
+                transactions count on the transaction date.
               </li>
               <li>
                 <strong>Sort.</strong> Click a column header (Date,

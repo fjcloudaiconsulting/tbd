@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.318.1](https://github.com/fjcloudaiconsulting/tbd/compare/v0.318.0...v0.318.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **agent:** show every budget and forecast suggestion before confirmation (TBD-910) ([#1314](https://github.com/fjcloudaiconsulting/tbd/issues/1314)) ([db7f6f7](https://github.com/fjcloudaiconsulting/tbd/commit/db7f6f7617691572902ed82cfa7fbd033f4d5aa4))
+* **auth:** check the captcha before the first database read at sign-up (TBD-355) ([#1320](https://github.com/fjcloudaiconsulting/tbd/issues/1320)) ([888866b](https://github.com/fjcloudaiconsulting/tbd/commit/888866b74b657353770751fcab1d70bbbf8a290e))
+* **ci:** use a random step output delimiter in the branch protection probe (TBD-480) ([#1330](https://github.com/fjcloudaiconsulting/tbd/issues/1330)) ([9e48bf5](https://github.com/fjcloudaiconsulting/tbd/commit/9e48bf507d273ba1545fa9c64f29e0facafaf215))
+* **dashboard:** delete the legacy dashboard and refresh the forecast on every page (TBD-341) ([#1328](https://github.com/fjcloudaiconsulting/tbd/issues/1328)) ([6b25b24](https://github.com/fjcloudaiconsulting/tbd/commit/6b25b249ae90926d5a5739440b1eac206216a1d3))
+* **dashboard:** show both sides of pending and the payments an account funds (TBD-944) ([#1326](https://github.com/fjcloudaiconsulting/tbd/issues/1326)) ([7dd9011](https://github.com/fjcloudaiconsulting/tbd/commit/7dd9011bea9b4875c4518c73d4b341327267ff61))
+* **frontend:** drop a rejected request on every page load, found by a new browser smoke test (TBD-359) ([#1321](https://github.com/fjcloudaiconsulting/tbd/issues/1321)) ([0755319](https://github.com/fjcloudaiconsulting/tbd/commit/075531914005683b2dd87901b8bda01480b2dbb7))
+* **import:** require the idempotency key on import confirm (TBD-752) ([#1327](https://github.com/fjcloudaiconsulting/tbd/issues/1327)) ([de3195d](https://github.com/fjcloudaiconsulting/tbd/commit/de3195d51ad17c63f8666b96b0cc0ace29c4b3d0))
+* **orgs:** keep the last owner when two member changes run at once (TBD-916) ([#1309](https://github.com/fjcloudaiconsulting/tbd/issues/1309)) ([9bec572](https://github.com/fjcloudaiconsulting/tbd/commit/9bec5720cc0293c5ff256c817b3127307025d57e))
+* **plans:** a moved or card-paid purchase keeps its plan's Budgets (TBD-906) ([#1307](https://github.com/fjcloudaiconsulting/tbd/issues/1307)) ([542a605](https://github.com/fjcloudaiconsulting/tbd/commit/542a6055a9d92914fc71b5eb812e4444acc1597a))
+* **plans:** count a salary once when it only just became recurring (TBD-931) ([#1311](https://github.com/fjcloudaiconsulting/tbd/issues/1311)) ([e8864ec](https://github.com/fjcloudaiconsulting/tbd/commit/e8864ec1da547965c7d2c6117534d02df59fb716))
+* **plans:** count pending card purchases once in the monthly budget (TBD-913) ([#1313](https://github.com/fjcloudaiconsulting/tbd/issues/1313)) ([804e062](https://github.com/fjcloudaiconsulting/tbd/commit/804e0628181e0ea7358b2d9e80efce8cd01b75f9))
+* **plans:** keep a household bill that a switched-off goal is linked to (TBD-921) ([#1322](https://github.com/fjcloudaiconsulting/tbd/issues/1322)) ([83580e2](https://github.com/fjcloudaiconsulting/tbd/commit/83580e2229199e6514fd7f511756ae7442c99f56))
+* **recurring:** leave older payments pending when auto-settle is turned on (TBD-512) ([#1308](https://github.com/fjcloudaiconsulting/tbd/issues/1308)) ([f948253](https://github.com/fjcloudaiconsulting/tbd/commit/f948253a21083ea20d305ea9a98bb6a0f11cb71f))
+* **recurring:** settle auto-settle payments on their due date (TBD-927) ([#1318](https://github.com/fjcloudaiconsulting/tbd/issues/1318)) ([d380b57](https://github.com/fjcloudaiconsulting/tbd/commit/d380b57b50d50cebf2d9e62e48f1ff38d0f4c2e2))
+* **spending:** count card purchases once settled, other accounts on the expense date (TBD-942) ([#1325](https://github.com/fjcloudaiconsulting/tbd/issues/1325)) ([71866bd](https://github.com/fjcloudaiconsulting/tbd/commit/71866bd7cf3ca1ad8beb018288011a8ebdcf10f5))
+* **tags:** refuse tags on a manual balance adjustment (TBD-490) ([#1334](https://github.com/fjcloudaiconsulting/tbd/issues/1334)) ([6e8f2a6](https://github.com/fjcloudaiconsulting/tbd/commit/6e8f2a6fae636a379fd3719eee2f5bb86e77f161))
+
 ## [0.318.0](https://github.com/fjcloudaiconsulting/tbd/compare/v0.317.0...v0.318.0) (2026-12-30)
 
 

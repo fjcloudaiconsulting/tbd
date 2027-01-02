@@ -7,7 +7,7 @@
  * `buildNavItems` passes the whole rest of the suite while shipping a nav
  * link straight to a 404.
  *
- * F16 pins the polarity split in DEFAULT_FEATURES: reports/plans/customDashboard
+ * F16 pins the polarity split in DEFAULT_FEATURES: reports/plans
  * are opt-in (ship OFF), forecast/budgets are table stakes (ship ON). Three
  * hand-maintained copies of that literal existed before this ticket; the split
  * is exactly the kind of thing a later reader "corrects".
@@ -202,7 +202,6 @@ describe("AppShell — planning-tool nav gating (TBD-197)", () => {
     expect(DEFAULT_FEATURES.budgets).toBe(true);
     expect(DEFAULT_FEATURES.reports).toBe(false);
     expect(DEFAULT_FEATURES.plans).toBe(false);
-    expect(DEFAULT_FEATURES.customDashboard).toBe(false);
   });
 
   // F16b — the wire → flags parser. AuthProvider hand-rolled this block three
@@ -219,10 +218,14 @@ describe("AppShell — planning-tool nav gating (TBD-197)", () => {
     const off = parseFeatures({ forecast: false, budgets: false });
     expect(off.forecast).toBe(false);
     expect(off.budgets).toBe(false);
-    // ...while the opt-in flags are plain truthiness, and snake_case maps over.
-    const on = parseFeatures({ reports: true, custom_dashboard: true });
+    // ...while the opt-in flags are plain truthiness.
+    const on = parseFeatures({ reports: true });
     expect(on.reports).toBe(true);
-    expect(on.customDashboard).toBe(true);
     expect(on.plans).toBe(false);
+    // TBD-341: the wire still carries the deleted flag for one release so old
+    // bundles don't lose it; the new parser must simply ignore it.
+    expect(
+      parseFeatures({ custom_dashboard: true } as never),
+    ).toEqual(DEFAULT_FEATURES);
   });
 });

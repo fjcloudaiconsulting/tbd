@@ -67,7 +67,7 @@ describe("Tour overlay theming", () => {
   it("paints the backdrop and card via theme tokens, not raw hex", () => {
     render(
       <TourProvider>
-        <Starter steps={["dashboard.header", "dashboard.import-cta"]} />
+        <Starter steps={["dashboard.header", "dashboard.period-nav"]} />
       </TourProvider>,
     );
     startTour();
@@ -103,7 +103,7 @@ describe("Tour overlay theming", () => {
   it("Escape closes the tour for keyboard users", () => {
     render(
       <TourProvider>
-        <Starter steps={["dashboard.header", "dashboard.import-cta"]} />
+        <Starter steps={["dashboard.header", "dashboard.period-nav"]} />
       </TourProvider>,
     );
     startTour();
@@ -120,7 +120,7 @@ describe("Tour overlay theming", () => {
     document.documentElement.setAttribute("data-theme", "light");
     render(
       <TourProvider>
-        <Starter steps={["dashboard.header", "dashboard.import-cta"]} />
+        <Starter steps={["dashboard.header", "dashboard.period-nav"]} />
       </TourProvider>,
     );
     startTour();

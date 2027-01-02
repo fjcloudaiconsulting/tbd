@@ -503,10 +503,11 @@ def test_b3_reportable_composes_with_the_drilldown_query(rollup):
     assert body["total"] == len(body["items"]) == 1
 
 
-async def test_spent_drilldown_lists_the_pending_card_purchase_in_its_slice(rollup, session_factory):
-    """TBD-860, over HTTP: the slice counts a pending card purchase, so the
-    list it opens must show it. Kills ``spent`` not passed on by the route: the
-    pending checking row would then be listed too (5 + 30 + 40)."""
+async def test_spent_drilldown_lists_only_the_settled_rows_in_its_slice(rollup, session_factory):
+    """Over HTTP: pending rows are not spent, on a card either, so the slice
+    is settled only and the list it opens shows settled rows only. Kills
+    ``spent`` not passed on by the route: the pending rows would then be
+    listed too (5 + 30 + 40)."""
     client, seed = rollup
     async with session_factory() as db:
         misc = await db.get(Category, seed["misc_id"])
@@ -535,8 +536,8 @@ async def test_spent_drilldown_lists_the_pending_card_purchase_in_its_slice(roll
     spending = client.get(
         f"/api/v1/transactions/spending-by-category?period_start={P_START}").json()
     [slice_] = [c for c in spending["categories"] if c["category_id"] == seed["misc_id"]]
-    assert sum(Decimal(r["amount"]) for r in body["items"]) == Decimal(slice_["executed"]) == Decimal("35.00")
-    assert body["total"] == 2
+    assert sum(Decimal(r["amount"]) for r in body["items"]) == Decimal(slice_["executed"]) == Decimal("5.00")
+    assert body["total"] == 1
 
 
 # ── B3b — fence: reportable WITHOUT a category filter (review fold) ────────

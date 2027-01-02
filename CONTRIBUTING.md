@@ -98,6 +98,7 @@ Full pipeline detail (path filters, gating logic, smoke tests, apex deploy) live
 PR push (any branch):
 
 - `.github/workflows/ci.yml` runs on **every** push, deliberately with no `paths:` filter (TBD-347) — an in-workflow `changes` job diffs the PR instead and skips the backend/frontend shards for an unrelated change, so a docs-only PR still always produces a `Test` run. Backend: `pytest` + compileall syntax smoke. Frontend: lint, design-token check, `vitest`/`jest`, production build.
+- `.github/workflows/e2e.yml` (`Browser Smoke`) builds the production images and opens the app in a real browser. Advisory: a red run does not block the merge, but find out why.
 - Nothing deploys. Nothing reaches production.
 
 Merge to `main`:
@@ -432,7 +433,7 @@ The MCP component is its own image and process and never imports `app.main`, so 
 ### Platform-gated endpoints (authorization, not just authentication)
 
 Authentication says *who you are*; the set above is where that stops being
-required. This section is the other axis: **66** `(method, path)` pairs are
+required. This section is the other axis: **67** `(method, path)` pairs are
 reachable only by a platform operator, and being signed in is not enough.
 
 Two gate mechanisms are in live use, and neither can be matched by name:
@@ -452,7 +453,7 @@ The 17-descriptor vocabulary in use: `admin.view`, `analytics.view`,
 `subscriptions.view`, `users.delete`, `users.reset_credentials`, `users.view`,
 plus superadmin gates from the six modules above.
 
-**10 of the 66 sit outside `/api/v1/admin/`** — six `plans.manage` routes under
+**10 of the 67 sit outside `/api/v1/admin/`** — six `plans.manage` routes under
 `/api/v1/plans` and four superadmin routes under `/api/v1/system/api-tokens`.
 `/api/v1/admin/` is a routing convention, not a security boundary, and the fence
 enumerates by *gate* rather than by path so those are covered.
@@ -472,7 +473,7 @@ has two independent legs:
   directions. This catches an ungated route, an unreviewed one, a stale entry,
   and a *downgraded* gate.
 - **behavioural** — an authenticated org OWNER holding no platform role must get
-  **403** from all 66, with a refusal message from a closed allow-list. This is
+  **403** from all 67, with a refusal message from a closed allow-list. This is
   the leg that survives a gate which is wired in but no longer denies.
 
 Adding a platform-gated route without adding it to that file's
@@ -599,9 +600,15 @@ CI runs the same check in the `Frontend Build` job on every PR that touches
 the frontend area. It covers test files, which `next build` does not, so a type error
 in a test can no longer merge green.
 
+### Browser smoke test (Playwright)
+
+`e2e/smoke.spec.ts` signs in to the production build in Chromium and fails on any console or hydration error, which
+neither Vitest nor `next build` can see. It is one spec on purpose: test user journeys in the backend and Vitest suites.
+It runs in CI only (`.github/workflows/e2e.yml` holds the steps), has no retries, and is advisory for now.
+
 ### Manual smoke testing
 
-Swagger UI at http://localhost/api/docs is the fastest way to poke a single endpoint. The browser covers UI flows; `curl` or `httpie` cover scripted checks. The production smoke test is `scripts/smoke-test.sh`, post-deploy smoke runs from cloud-infra `post-deploy-smoke.yml` (INFRA-114); credentials per infra private ops notes (owner-held).
+Swagger UI at http://localhost/api/docs is the fastest way to poke a single endpoint. The browser covers UI flows; `curl` or `httpie` cover scripted checks. The production smoke test is `backend/scripts/smoke-test.sh`, post-deploy smoke runs from cloud-infra `post-deploy-smoke.yml` (INFRA-114); credentials per infra private ops notes (owner-held).
 
 ## Branching and pull requests
 

@@ -1,0 +1,85 @@
+name: Browser Smoke
+
+# ADVISORY: this check is not required on `main`, so a red run does not block a merge. It is new, and it depends on a
+# full image build and a browser download, so it first has to show that it only goes red for a real defect. Making it
+# required is a change to branch protection, which only the owner makes (.github/branch-protection/README.md).
+#
+# Its own workflow, not a job in ci.yml: every job there must hang off a required gate, and ci.yml's result on `main`
+# gates the release and the apex deploy.
+#
+# No `paths:` filter, for the reason in ci.yml's header: a required check that never reports blocks its PR forever.
+#
+# What it proves: e2e/smoke.spec.ts. Every password and key is made here, per run, and dies with the runner.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Browser Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Playwright
+        uses: fjcloudaiconsulting/.github/actions/pnpm-install@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        with:
+          working-directory: e2e
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: pnpm exec playwright install --only-shell chromium
+
+      # The last value of a repeated name wins. Production refuses every secret and database password in .env.example.
+      - name: Write a throwaway .env
+        run: |
+          secret() { openssl rand -hex 32; }
+          db_password="$(secret)"
+          cp .env.example .env
+          cat >> .env <<EOF
+
+          MYSQL_ROOT_PASSWORD=$(secret)
+          MYSQL_PASSWORD=${db_password}
+          DATABASE_URL=mysql+aiomysql://pfv2:${db_password}@mysql:3306/pfv2
+          JWT_SECRET_KEY=$(secret)
+          API_TOKEN_HMAC_KEY=$(secret)
+          MCP_JWT_SECRET_KEY=$(secret)
+          MCP_MFA_RECOVERY_HMAC_KEY=$(secret)
+          EOF
+
+      - name: Build the production images
+        run: docker compose build
+
+      # On its first start MySQL passes its healthcheck while it is still setting itself up without a TCP port.
+      # `migrate` runs once and does not wait, so wait for TCP here.
+      - name: Start the stack
+        run: |
+          docker compose up -d --wait mysql
+          timeout 120 docker compose exec -T mysql sh -c 'until mysqladmin ping -h 127.0.0.1 --silent; do sleep 1; done'
+          docker compose up -d
+          timeout 120 sh -c 'until curl -fs -o /dev/null http://localhost/ready && curl -fs -o /dev/null http://localhost/login; do sleep 1; done'
+
+      - name: Run the browser smoke spec
+        working-directory: e2e
+        run: pnpm test
+
+      - name: Show the stack's logs
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail 200

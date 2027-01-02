@@ -40,6 +40,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import JSON, delete, func, select, update
 
+from app._time import utcnow_naive
 from app.agent import actions, registry
 from app.config import settings as app_settings
 from app.agent.registry import Change, Preview, ToolSpec
@@ -966,6 +967,7 @@ SENSITIVE_SCENARIOS = [
 # ── the budget and category tools (TBD-666) ───────────────────────────────
 
 NEXT = P_START + relativedelta(months=1)
+LATER = NEXT + relativedelta(months=1)
 
 
 async def _rent(f, a):
@@ -1193,6 +1195,38 @@ async def _owner_missing_some(f, a):
         await db.commit()
 
 
+async def _lump_plan(f, a):
+    """A started plan whose lump goal is funded by a one-payment series due in
+    NEXT: the Budget on the plan's master category is in NEXT, and LATER is a
+    stub with none — moving the series' due date re-budgets it (TBD-906)."""
+    [a["plan_cat"]] = await _ids(f, Category(org_id=a["org"], name="Trip",
+                                             type=CategoryType.EXPENSE))
+    [a["lump_cat"]] = await _ids(f, Category(org_id=a["org"], name="Flights",
+                                             type=CategoryType.EXPENSE, parent_id=a["plan_cat"]))
+    [a["lump_series"]] = await _ids(f, RecurringTransaction(
+        org_id=a["org"], account_id=a["acct"], category_id=a["lump_cat"], description="Flights",
+        amount=Decimal("600.00"), type="expense", frequency=Frequency("monthly"),
+        next_due_date=NEXT, occurrence_count=1))
+    [a["plan"]] = await _ids(f, Scenario(
+        org_id=a["org"], user_id=a["member"], name="Trip", scenario_type=ScenarioType.TRIP,
+        params_json={}, status=ScenarioStatus.ACTIVE, currency="EUR",
+        category_id=a["plan_cat"], started_at=utcnow_naive()))
+    await _add(
+        f,
+        PlanGoal(org_id=a["org"], scenario_id=a["plan"], name="Flights",
+                 tier=PlanGoalTier.ESSENTIAL, kind=PlanGoalKind.LUMP, enabled=True,
+                 category_id=a["lump_cat"], funding_recurring_id=a["lump_series"],
+                 target_amount=Decimal("600.00")),
+        BillingPeriod(org_id=a["org"], start_date=NEXT,
+                      end_date=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
+        BillingPeriod(org_id=a["org"], start_date=LATER,
+                      end_date=LATER + relativedelta(months=1) - datetime.timedelta(days=1)),
+        Budget(org_id=a["org"], category_id=a["plan_cat"], amount=Decimal("600.00"),
+               period_start=NEXT,
+               period_end=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
+    )
+
+
 PLANNING_SCENARIOS = [
     ("budget-create-in-the-open-period", _tool("budgets_create", category_id="@rent", amount="900.00"), _rent, False),
     ("budget-create-over-a-plans-empty-budget", _tool("budgets_create", category_id="@rent", amount="900.00"),
@@ -1246,6 +1280,11 @@ PLANNING_SCENARIOS = [
     ("category-delete-in-use-migrates", _tool("categories_delete", category_id="@c1", target_category_id="@c2"),
      _seq(_floor, _in_use), False),
     ("category-restore-recommended", _tool("categories_restore_recommended"), _owner_missing_some, False),
+    # TBD-906: a moved purchase re-budgets the plan it funds.
+    ("recurring-money-moves-a-plans-purchase",
+     _tool("recurring_update_money", recurring_id="@lump_series",
+           next_due_date=LATER.isoformat()),
+     _lump_plan, False),
 ]
 
 
@@ -1362,11 +1401,18 @@ async def _fplan_active(f, a):
 
 async def _active_plan(f, a):
     """A started plan on ``c1`` whose goal is funded by ``rec`` (``_series_matched``),
-    with the world's Budget in the open period (kept) and one in the next (deleted)."""
+    with the world's Budget in the open period (kept) and one in the next (deleted).
+    Before that goal, one that is off and linked to the household's own ``bill``
+    with a pending payment: both stay (TBD-921)."""
     await _series_matched(f, a)
+    [a["bill"]] = await _ids(f, _template(a, category_id=a["c2"], description="Internet"))
+    await _ids(f, _occurrence(a, a["bill"], TODAY + 10 * DAY, category_id=a["c2"], description="Internet"))
     [a["scn"]] = await _ids(f, Scenario(
         org_id=a["org"], user_id=a["member"], name="Trip", scenario_type=ScenarioType.TRIP, params_json={},
         horizon_months=24, status=ScenarioStatus.ACTIVE, currency="EUR", category_id=a["c1"]))
+    await _add(f, PlanGoal(org_id=a["org"], scenario_id=a["scn"], name="Internet", tier=PlanGoalTier.WANT,
+                           kind=PlanGoalKind.MONTHLY_SPEND, monthly_amount=Decimal("9.99"),
+                           funding_recurring_id=a["bill"], enabled=False))
     await _add(f, PlanGoal(org_id=a["org"], scenario_id=a["scn"], name="Fund", tier=PlanGoalTier.WANT,
                            kind=PlanGoalKind.MONTHLY_SPEND, monthly_amount=Decimal("10.00"),
                            funding_recurring_id=a["rec"]),
@@ -1877,8 +1923,42 @@ async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory
         assert (await _snap(await db.connection()))["transactions"] == before
 
 
+async def _bank_import(f, a):
+    [a["batch"]] = await _ids(f, _batch(a, row_count=3, accepted_count=0, pending_count=3))
+    a["bank"], a["edit"], a["skip"] = await _ids(
+        f, *(_import_row(a, a["batch"], "pending_review") for _ in range(3)),
+    )
+
+
+def _reconcile(a):
+    return "imports_reconcile", {"import_id": a["batch"], "transitions": [
+        {"transaction_id": a["bank"], "to_state": "matched", "match_with_transaction_id": a["rec_next"]},
+        {"transaction_id": a["edit"], "to_state": "edited", "edits": {
+            "description": "Revised", "amount": "120.50", "category_id": a["c2"],
+            "date": (P_START + DAY).isoformat(),
+        }},
+        {"transaction_id": a["edit"], "to_state": "accepted"},
+        {"transaction_id": a["skip"], "to_state": "skipped"},
+    ]}
+
+
+async def _bound_import(f, a):
+    await _series(f, a)
+    await _bank_import(f, a)
+    from app.schemas.import_reconciliation import ReconcileBatchRequest
+    from app.services.reconciliation_service import reconcile_request
+
+    async with f() as db:
+        await reconcile_request(
+            db, org_id=a["org"], batch_id=a["batch"],
+            request=ReconcileBatchRequest(transitions=_reconcile(a)[1]["transitions"]),
+        )
+
+
 # id, tool args builder, setup, auto
 SCENARIOS = [
+    ("reconcile-import", _reconcile, _seq(_series, _bank_import), False),
+    ("unbind-bank-row", _tool("transactions_unbind", transaction_id="@bank"), _bound_import, False),
     ("budget-in-app", _budget, _none, False),
     ("budget-auto", _budget, _none, True),
     ("category-updates-an-existing-rule", _category, _rule_to_c1, False),
@@ -1963,6 +2043,8 @@ async def test_ta9_every_write_tool_tells_the_truth(factory, w, windows, monkeyp
         assert named[("budgets", "amount")] == "875.50"  # Rent's own item plus its subcategory's
     if sid == "budget-draft-writes-nothing":
         assert changes == []
+    if setup is _active_plan:  # Finish and Delete stop the plan's own series, not the bill (TBD-921)
+        assert {c["id"] for c in changes if c["entity"] == "recurring_transactions"} == {a["rec"]}
     if sid.startswith("plan-start-"):  # Start's steps were disclosed (TBD-604)
         groups = collections.Counter((c["entity"], c["id"]) for c in changes)
         kinds = collections.Counter(e for e, i in groups if isinstance(i, str))

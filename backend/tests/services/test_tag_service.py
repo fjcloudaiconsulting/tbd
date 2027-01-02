@@ -355,6 +355,39 @@ async def test_set_transaction_tags_replaces_existing(db_session):
     assert len(rows) == 1
 
 
+@pytest.mark.asyncio
+async def test_set_transaction_tags_refuses_a_manual_adjustment(db_session):
+    """FENCE (TBD-490). Wrong implementations: no ``is_manual_adjustment``
+    check, or one placed after the tag names are resolved and created (a tag
+    row would be flushed before the refusal). Tags already on the row stay."""
+    org, user = await _make_org_user(db_session, "alpha")
+    acc, cat = await _make_account_and_category(db_session, org.id)
+    tx = await _make_transaction(db_session, org.id, acc.id, cat.id)
+    tx.is_manual_adjustment = True
+    existing = Tag(org_id=org.id, name="existing", name_normalized="existing")
+    db_session.add(existing)
+    await db_session.flush()
+    db_session.add(TransactionTag(transaction_id=tx.id, tag_id=existing.id))
+    await db_session.commit()
+
+    with pytest.raises(ValidationError) as exc:
+        await tag_service.set_transaction_tags(
+            db_session,
+            org_id=org.id,
+            transaction_id=tx.id,
+            tag_names=["brand-new"],
+            created_by_user_id=user.id,
+        )
+    assert exc.value.detail == "Manual balance adjustments cannot be edited"
+    tags = (await db_session.execute(select(Tag))).scalars().all()
+    assert [tag.name_normalized for tag in tags] == ["existing"]
+    links = (await db_session.execute(
+        select(TransactionTag.transaction_id, TransactionTag.tag_id)
+    )).all()
+    assert [tuple(row) for row in links] == [(tx.id, existing.id)]
+    assert (await db_session.execute(select(TagDictionary))).scalars().all() == []
+
+
 # ---------------------------------------------------------------------------
 # Suggestion endpoint passes
 # ---------------------------------------------------------------------------

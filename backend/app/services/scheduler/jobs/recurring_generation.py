@@ -11,7 +11,7 @@ from app.services.billing_service import current_cycle_window
 from app.services.notification_service import DeferredEmail, dispatch_notification_to_org_members
 from app.services.notification_templates import scheduler_recurring_generated
 from app.services.recurring_filters import active_series_filter
-from app.services.recurring_service import generate_due_transactions
+from app.services.recurring_service import due_auto_settle_units, generate_due_transactions
 from app.services.scheduler import org_settings
 from app.services.scheduler.audit import record_run
 from app.services.scheduler.base import JobResult
@@ -40,7 +40,14 @@ class RecurringGenerationJob:
                 ).limit(1)
             )
         ).first()
-        return found is not None
+        if found is not None:
+            return True
+        # The run also settles the pending auto-settle rows that have come due.
+        # Usually the cycle's first run has written every row by then, so this
+        # is the only thing that wakes the job on the due date (TBD-927). Asks
+        # the sweep's own selection, for the reason above. Do not keep the rows:
+        # ``run`` shares this session and must settle them as they are by then.
+        return bool(await due_auto_settle_units(db, org.id, today))
 
     async def run(self, db: AsyncSession, org: Organization, today: datetime.date) -> JobResult:
         # ONE TICK, ONE CLOCK (TBD-284). ``today`` is resolved once per tick by

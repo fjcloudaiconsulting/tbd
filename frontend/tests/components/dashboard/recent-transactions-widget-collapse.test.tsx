@@ -12,7 +12,7 @@
  * a real provider — the same strategy as dashboard-widget-registry.test.tsx.
  */
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import RecentTransactionsWidget from "@/components/dashboard/widgets/RecentTransactionsWidget";
 import {
@@ -132,7 +132,7 @@ vi.mock("@/components/dashboard/DashboardDataProvider", async () => {
 
 function mount(over: Partial<DashboardData>) {
   vi.mocked(useDashboard).mockReturnValue({ ...BASE, ...over });
-  render(<RecentTransactionsWidget />);
+  return render(<RecentTransactionsWidget />);
 }
 
 function rowIds(): number[] {
@@ -154,6 +154,9 @@ describe("RecentTransactionsWidget — transfer collapse (TBD-268 F9)", () => {
     // Kills the legacy hide surviving anywhere in the widget/provider chain.
     expect(rowIds()).toContain(101);
     expect(rowIds()).toContain(103);
+    // The settled element carries text, not just an id (TBD-341 review).
+    expect(screen.getByTestId("dash-settled-101")).toHaveTextContent("05-11");
+    expect(screen.getByTestId("dash-settled-103")).toHaveTextContent("05-11");
   });
 
   it("F9b: resolves the partner account name off the row, not a page-local map", () => {
@@ -180,5 +183,106 @@ describe("RecentTransactionsWidget — transfer collapse (TBD-268 F9)", () => {
     });
 
     expect(screen.getByText(/No transactions this period/)).toBeInTheDocument();
+  });
+});
+
+// ── Ported from the deleted legacy page tests (TBD-341 review): ─────────────
+// dashboard-recent-settled, dashboard-recent-tx-columns and
+// dashboard-sort-header-touch-targets pinned row/column DOM the widget now
+// owns verbatim — settled-date text, the highlight link, column order, the
+// 32px sort targets and the direction arrow.
+
+describe("RecentTransactionsWidget — settled date + highlight link (ported)", () => {
+  it("renders the settled date on a row and an em-dash while unsettled", () => {
+    const settled = tx({ id: 1, date: "2026-05-10", settled_date: "2026-05-11" });
+    const pending = tx({ id: 2, status: "pending", settled_date: null });
+    mount({ sortedVisibleTxs: [settled, pending], transactions: [settled, pending], txTotal: 2 });
+
+    // Settled date (May 11) renders in MM-DD form; the original date stays.
+    expect(screen.getByTestId("dash-settled-1")).toHaveTextContent("05-11");
+    expect(screen.getAllByText(/05-10/).length).toBeGreaterThan(0);
+    // Unsettled row renders the em-dash placeholder.
+    expect(screen.getByTestId("dash-settled-2")).toHaveTextContent("—");
+  });
+
+  it("links the row to its transaction highlight target", () => {
+    // A settled expense off a card counts on its expense date, not its
+    // settlement date (transactionPeriodDate).
+    const row = tx({ id: 999, account_id: 10, date: "2026-05-01", settled_date: "2026-05-15", description: "Coffee" });
+    mount({ sortedVisibleTxs: [row], transactions: [row], txTotal: 1 });
+
+    const link = screen.getByRole("link", { name: /Coffee/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "/transactions?account_id=10&transaction_id=999&date_from=2026-05-01&date_to=2026-05-01",
+    );
+  });
+
+  it("links a credit-card expense to its settlement date, not the purchase date", () => {
+    const row = tx({ id: 482, account_id: 15, date: "2026-05-01", settled_date: "2026-05-15", description: "Restaurant", account_name: "Amex Gold" });
+    mount({
+      accounts: [{ id: 15, account_type_slug: "credit_card" } as never],
+      sortedVisibleTxs: [row],
+      transactions: [row],
+      txTotal: 1,
+    });
+
+    const link = screen.getByRole("link", { name: /Restaurant/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "/transactions?account_id=15&transaction_id=482&date_from=2026-05-15&date_to=2026-05-15",
+    );
+  });
+});
+
+describe("RecentTransactionsWidget — sort headers (ported)", () => {
+  const headerButtons = (root: HTMLElement) => {
+    const header = root.querySelector(".hidden.sm\\:block");
+    expect(header).toBeTruthy();
+    return Array.from(header!.querySelectorAll("button"));
+  };
+
+  it("renders sort headers in /transactions order: Date, Description, Status, Amount", () => {
+    const { container } = mount({ sortedVisibleTxs: [tx({ id: 1 })], transactions: [tx({ id: 1 })], txTotal: 1 });
+
+    const buttons = headerButtons(container as HTMLElement);
+    const labels = buttons.map((b) => (b.textContent ?? "").replace(/\s+[↑↓]$/, ""));
+    expect(labels).toEqual(["Date", "Description", "Status", "Amount"]);
+  });
+
+  it("every sort button carries the min-h-[32px] touch target (WCAG 2.5.8)", () => {
+    const { container } = mount({ sortedVisibleTxs: [tx({ id: 1 })], transactions: [tx({ id: 1 })], txTotal: 1 });
+
+    const buttons = headerButtons(container as HTMLElement);
+    expect(buttons).toHaveLength(4);
+    for (const btn of buttons) {
+      expect(btn.className).toContain("min-h-[32px]");
+    }
+  });
+
+  it("the active column shows the direction arrow and clicking calls toggleDashSort", () => {
+    const toggleDashSort = vi.fn();
+    const { container } = mount({
+      sortedVisibleTxs: [tx({ id: 1 })],
+      transactions: [tx({ id: 1 })],
+      txTotal: 1,
+      dashSort: {
+        field: "status",
+        dir: "asc",
+        setSort: vi.fn(),
+        reset: vi.fn(),
+        isDefault: false,
+      },
+      toggleDashSort,
+    });
+
+    const buttons = headerButtons(container as HTMLElement);
+    const status = buttons.find((b) => (b.textContent ?? "").startsWith("Status"))!;
+    expect(status.textContent ?? "").toMatch(/Status\s+↑/);
+    // Inactive columns carry no arrow.
+    expect(buttons[0].textContent ?? "").toBe("Date");
+
+    fireEvent.click(status);
+    expect(toggleDashSort).toHaveBeenCalledWith("status");
   });
 });

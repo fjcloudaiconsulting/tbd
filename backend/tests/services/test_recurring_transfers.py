@@ -643,7 +643,8 @@ async def test_auto_settle_is_atomic_per_pair(db, seed, monkeypatch):
     monkeypatch.setattr(recurring_service, "apply_balance", flaky)
     with pytest.raises(RuntimeError, match="second leg"):
         await recurring_service._settle_due_auto(
-            db, seed["org_id"], datetime.date(2026, 7, 20)
+            db, seed["org_id"], datetime.date(2026, 7, 20),
+            (await db.scalars(select(RecurringTransaction))).all(),
         )
     assert len(calls) == 2
     rows = await _rows(db, seed["org_id"])

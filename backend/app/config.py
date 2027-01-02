@@ -276,12 +276,13 @@ class Settings(BaseSettings):
     # carry it, and an empty value refuses setup outright.
     setup_token: str = ""
 
-    # CAPTCHA (registration bot gate)
+    # CAPTCHA (sign-up bot gate)
     # When ``captcha_required`` is True the ``/api/v1/auth/signup/start`` handler
-    # calls ``app.captcha.verify_captcha`` BEFORE any DB work or email send,
-    # and refuses registration on any non-OK result (rejection, timeout,
+    # calls ``app.captcha.verify_captcha`` before it runs any query or queues an
+    # email (the rate limiter has already counted the request in MySQL by then),
+    # and refuses the sign-up on any non-OK result (rejection, timeout,
     # mismatch). When False the verify call short-circuits to ok=disabled and
-    # registration proceeds without a captcha token.
+    # the sign-up proceeds without a captcha token.
     #
     # Flipping ``captcha_required`` is the rollback path during a provider
     # outage — frontend reads the same flag from ``/api/v1/auth/status`` so a
@@ -398,14 +399,6 @@ class Settings(BaseSettings):
     # item. Flip to True (or override via SystemSetting / OrgSetting)
     # once the frontend lands.
     feature_plans: bool = False
-
-    # Custom Dashboard (W4 customizable dashboard — gridstack.js canvas)
-    # Ships ON by default (global flip). The ``/api/v1/dashboard/*`` router
-    # and the frontend nav resolve through the feature gate, so a per-org
-    # OrgSetting of ``"off"`` (or a global SystemSetting of ``"off"``) is the
-    # supported rollback: it flips the flag off for that org and the frontend
-    # falls back to LegacyDashboard, which is kept for exactly this reason.
-    feature_custom_dashboard: bool = True
 
     # Planning tools — Forecast and Budgets (TBD-197)
     # Ship ON for every existing and new org. Unlike reports/plans these are
