@@ -316,14 +316,17 @@ const ROW_NOUN: Record<string, string> = {
 
 // Which row a change is on, for a preview that touches several rows of one
 // kind (the two legs of a transfer, the accounts whose balances move).
-export function rowLabel(c: ActionChange): string {
+export function rowLabel(c: ActionChange, ctx: Ctx = {}): string {
+  if (c.entity === "accounts" && c.field === "balance_delta") {
+    return referenceName(ctx, "account_names", c.id) || `Account #${text(c.id)}`;
+  }
   if (c.entity === "transaction_tags" && Array.isArray(c.id)) return `Transaction #${text(c.id[0])}`;
   if (c.entity === "category_rules") return text(c.id); // named by the description it matches
   const noun = ROW_NOUN[c.entity] ?? c.entity;
   return isNew(c.id) ? `New ${noun.toLowerCase()} ${text(c.id).slice(4)}` : `${noun} #${text(c.id)}`;
 }
 
-// Which rows the card names: every row of an entity it touches several
+// The card names every balance movement, every row of an entity it touches several
 // times, and every row whose field label repeats on a row of another entity
 // (a series template's "Amount" next to the occurrences' own).
 export function namedRows(changes: ActionChange[]): (c: ActionChange) => boolean {
@@ -338,7 +341,8 @@ export function namedRows(changes: ActionChange[]): (c: ActionChange) => boolean
     const s = carriers.get(changeLabel(c)) ?? new Set<string>();
     carriers.set(changeLabel(c), s.add(c.entity));
   }
-  return (c) => (kinds.get(c.entity) ?? 0) > 1 || (carriers.get(changeLabel(c))?.size ?? 0) > 1;
+  return (c) => c.field === "balance_delta" ||
+    (kinds.get(c.entity) ?? 0) > 1 || (carriers.get(changeLabel(c))?.size ?? 0) > 1;
 }
 
 const PLURAL: Record<string, string> = {
@@ -376,9 +380,16 @@ export function isDelta(c: ActionChange): boolean {
 
 type Ctx = Record<string, unknown>;
 
-// Category ids are named only where the server named them: the primary
-// change's from/to in `context`. Any other id (a rule's current category)
-// shows as "category #id", never a positional guess.
+function referenceName(ctx: Ctx, key: "account_names" | "category_names", id: unknown): string {
+  return typeof id === "number" ? text((ctx[key] as Ctx | undefined)?.[id]) : "";
+}
+
+const REFERENCE_LABELS: Record<string, string> = {
+  account_type_id: "account type", billing_period_id: "billing period", transaction_id: "transaction",
+  scenario_id: "plan", funding_recurring_id: "recurring transaction", report_id: "report",
+  import_batch_id: "statement", user_id: "user", created_by_user_id: "user", owner_user_id: "user",
+};
+
 export function changeValue(
   c: ActionChange, side: "before" | "after", primary: ActionChange | undefined, ctx: Ctx,
 ): string {
@@ -402,7 +413,9 @@ export function changeValue(
   if (c.entity === "user_notification_preferences") return v === true ? "On" : "Off";
   if (c.field === "bound_bank_tx_id") return `transaction #${text(v)}`;
   if (c.field === "linked_transaction_id") return isNew(v) ? "the other new transaction" : `transaction #${text(v)}`;
-  if (c.field === "account_id") return `account #${text(v)}`;
+  if (c.field === "account_id" || c.field.endsWith("_account_id")) {
+    return referenceName(ctx, "account_names", v) || `account #${text(v)}`;
+  }
   if (c.field === "recurring_id") return isNew(v) ? "the new recurring transaction" : `recurring transaction #${text(v)}`;
   if (c.field === "tag_id") {
     if (!isNew(v)) return `tag #${text(v)}`;
@@ -410,15 +423,19 @@ export function changeValue(
     return n ? `new tag ${n[0]}` : "the new tag";
   }
   if (c.field === "plan_id") return isNew(v) ? "the new forecast plan" : `forecast plan #${text(v)}`;
-  if (c.field === "parent_id") return isNew(v) ? `new category ${text(v).slice(4)}` : `category #${text(v)}`;
+  if (c.entity === "categories" && c.field === "parent_id") {
+    if (isNew(v)) return `new category ${text(v).slice(4)}`;
+    return referenceName(ctx, "category_names", v) || `category #${text(v)}`;
+  }
   if (c.field === "category_id") {
     const named = (k: "from" | "to") =>
       primary && primary.field === "category_id" && primary[k === "from" ? "before" : "after"] === v
         ? text((ctx[k] as Ctx | undefined)?.category_name)
         : "";
-    const name = named("from") || named("to");
+    const name = referenceName(ctx, "category_names", v) || named("from") || named("to");
     return name || `category #${text(v)}`;
   }
+  if (typeof v === "number" && REFERENCE_LABELS[c.field]) return `${REFERENCE_LABELS[c.field]} #${v}`;
   return text(v);
 }
 

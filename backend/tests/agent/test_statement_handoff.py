@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 
 from app._time import utcnow_naive
 from app.models import Account, Transaction
+from app.models.category import Category
 from app.models.user import User
 from app.models.import_batch import ImportBatch, ImportPreview
 from app.schemas.import_schemas import ImportConfirmRequest
@@ -153,15 +154,44 @@ async def test_monthly_statement_lists_every_row(factory, w, client):
     wire = json.dumps(_content({"data": staged}, False)).encode()
     assert len(wire) < MAX_PREVIEW_BYTES
     assert b"Corner Market" not in wire and "changes" not in staged
+    assert "context" not in staged and b"Main A" not in wire and b"Food A" not in wire
     assert staged["row_count"] == 100 and staged["skipped_count"] == 0
     listed = (await client.get("/api/v1/agent/actions")).json()["items"][0]
     assert listed["action_id"] == staged["action_id"]
     assert "summaries" not in listed["preview"]
+    assert listed["preview"]["context"]["account_names"][str(a["acct"])] == {"untrusted": "Main A"}
+    assert listed["preview"]["context"]["category_names"] == {str(a["c1"]): {"untrusted": "Food A"}}
     assert [c["after"]["untrusted"] for c in listed["preview"]["changes"] if c["field"] == "description"] == [
         r.description for r in body.rows
     ]
     done = await _confirm(factory, a["member"], staged["action_id"])
     assert done["changes"] == listed["preview"]["changes"] and done["result"]["imported_count"] == 100
+
+
+async def test_statement_names_are_display_only_and_scoped_to_the_preview(factory, w, client):
+    from tests.agent.test_actions import _row
+
+    a = w["A"]
+    _as(factory, a["member"])
+    body = _body(a)
+    body.rows[1].category_id = a["c2"]
+    args = await _stage(factory, a, body)
+    proposal = await _invoke(factory, a["member"], "imports_confirm", args)
+    assert proposal["context"]["account_names"][str(a["acct"])] == {"untrusted": "Main A"}
+    assert proposal["context"]["category_names"] == {
+        str(a["c1"]): {"untrusted": "Food A"}, str(a["c2"]): {"untrusted": "Fun A"},
+    }
+    stored = await _row(factory, proposal["action_id"])
+    assert stored.preview_json["context"] == {"row_count": 2, "skipped_count": 0}
+    async with factory() as db:
+        (await db.get(Account, a["acct"])).name = "Updated account"
+        (await db.get(Category, a["c2"])).name = "<script>renamed</script>"
+        await db.commit()
+    preview = (await client.get("/api/v1/agent/actions?status=pending")).json()["items"][0]["preview"]
+    assert preview["context"]["account_names"][str(a["acct"])] == {"untrusted": "Updated account"}
+    assert preview["context"]["category_names"][str(a["c2"])] == {"untrusted": "<script>renamed</script>"}
+    assert preview["changes"] == proposal["changes"]
+    assert (await _confirm(factory, a["member"], proposal["action_id"]))["status"] == "done"
 
 
 async def test_browser_stale_replacement_keeps_rows_and_mcp_view_omits_them(factory, w):
@@ -177,7 +207,9 @@ async def test_browser_stale_replacement_keeps_rows_and_mcp_view_omits_them(fact
     stale = await _refused(_confirm(factory, a["member"], proposal["action_id"]))
     assert stale.code == "preview_stale"
     assert [c["currency"] for c in stale.data["changes"] if c["field"] == "amount"] == ["USD", "USD"]
-    mcp = actions._staged(await _row(factory, stale.data["action_id"]), "mcp")
+    assert stale.data["context"]["account_names"][str(a["acct"])] == {"untrusted": "Main A"}
+    async with factory() as db:
+        mcp = await actions._staged(db, await _row(factory, stale.data["action_id"]), "mcp")
     assert mcp["row_count"] == 2 and "changes" not in mcp and HOSTILE not in json.dumps(mcp)
 
 

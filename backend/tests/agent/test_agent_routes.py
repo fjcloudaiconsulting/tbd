@@ -171,6 +171,104 @@ async def test_b2_channel_filter_excludes_mcp_pending(factory, w, client):
     assert (await client.get("/api/v1/agent/actions", params={"channel": "bogus"})).status_code == 422
 
 
+async def test_browser_names_are_batched_scoped_and_only_for_display(engine, factory, w):  # noqa: F811 (fixtures)
+    from sqlalchemy import event
+
+    from app.agent.browser_preview import browser_previews
+
+    a, b = w["A"], w["B"]
+    previews = [
+        {"context": {}, "changes": [
+            {"entity": "accounts", "field": "balance_delta", "id": a["acct"]},
+            {"entity": "transactions", "field": "category_id", "before": a["c1"], "after": b["c1"]},
+        ]},
+        {"context": {}, "changes": [], "summaries": [{"sample": [
+            {"entity": "transactions", "field": "account_id", "before": b["acct"], "after": "new:1"},
+            {"entity": "transactions", "field": "category_id", "before": None, "after": a["c2"]},
+        ]}]},
+    ]
+    queries = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def record(conn, cursor, statement, params, context, many):
+        queries.append(statement)
+
+    async with factory() as db:
+        await browser_previews(db, a["org"], [{"changes": [], "context": {}}])
+        assert not queries
+        first, second = await browser_previews(db, a["org"], previews)
+    assert len(queries) == 2
+    assert first["context"] == {
+        "account_names": {str(a["acct"]): {"untrusted": "Main A"}},
+        "category_names": {str(a["c1"]): {"untrusted": "Food A"}},
+    }
+    assert second["context"] == {"category_names": {str(a["c2"]): {"untrusted": "Fun A"}}}
+    assert all(not p["context"] for p in previews)
+
+
+async def test_browser_names_disambiguate_across_the_org_not_the_page(factory, w):  # noqa: F811
+    from app.agent.browser_preview import browser_previews
+    from app.models.account import Account
+    from app.models.category import Category
+
+    a, b = w["A"], w["B"]
+    one = {"context": {}, "changes": [
+        {"entity": "accounts", "field": "balance_delta", "id": a["acct"]},
+        {"entity": "transactions", "field": "category_id", "before": None, "after": a["c1"]},
+    ]}
+    async with factory() as db:
+        (await db.get(Account, b["acct"])).name = "Main A"
+        (await db.get(Category, b["c1"])).name = "Food A"
+        await db.flush()
+        [unique] = await browser_previews(db, a["org"], [one])
+        assert unique["context"] == {
+            "account_names": {str(a["acct"]): {"untrusted": "Main A"}},
+            "category_names": {str(a["c1"]): {"untrusted": "Food A"}},
+        }
+
+        other = Account(org_id=a["org"], account_type_id=a["type"], name="Main A")
+        category = Category(org_id=a["org"], name="Food A")
+        db.add_all([other, category])
+        await db.flush()
+        [alone] = await browser_previews(db, a["org"], [one])
+        [both] = await browser_previews(db, a["org"], [{"context": {}, "changes": [
+            {"entity": "transactions", "field": "account_id", "before": a["acct"], "after": other.id},
+            {"entity": "transactions", "field": "category_id", "before": a["c1"], "after": category.id},
+        ]}])
+    for key, name, first, second in (
+        ("account_names", "Main A", a["acct"], other.id),
+        ("category_names", "Food A", a["c1"], category.id),
+    ):
+        assert alone["context"][key] == {str(first): {"untrusted": f"{name} (#{first})"}}
+        assert both["context"][key] == {
+            str(i): {"untrusted": f"{name} (#{i})"} for i in (first, second)
+        }
+
+
+async def test_browser_names_cover_related_accounts_and_master_categories(factory, w):  # noqa: F811
+    from app.agent.browser_preview import browser_previews
+
+    a, b = w["A"], w["B"]
+    previews = [
+        {"context": {}, "changes": [
+            {"entity": entity, "field": field, "before": a["acct"], "after": b["acct"]},
+        ]}
+        for entity, field in (
+            ("recurring_transactions", "to_account_id"),
+            ("accounts", "payment_source_account_id"),
+            ("scenarios", "funding_account_id"),
+        )
+    ]
+    previews.append({"context": {}, "changes": [
+        {"entity": "categories", "field": "parent_id", "before": "new:1", "after": a["c2"]},
+    ]})
+    async with factory() as db:
+        cards = await browser_previews(db, a["org"], previews)
+    for card in cards[:-1]:
+        assert card["context"] == {"account_names": {str(a["acct"]): {"untrusted": "Main A"}}}
+    assert cards[-1]["context"] == {"category_names": {str(a["c2"]): {"untrusted": "Fun A"}}}
+
+
 async def test_the_browser_lists_and_applies_what_a_connected_agent_staged(factory, w, client):
     """FENCE (TBD-664). Wrong implementation: the in-app confirm keyed on the
     channel, so a sensitive action staged over MCP (which MCP may never
@@ -185,6 +283,8 @@ async def test_the_browser_lists_and_applies_what_a_connected_agent_staged(facto
     pending = (await client.get("/api/v1/agent/actions", params={"status": "pending"})).json()["items"]
     assert [(x["action_id"], x["channel"], x["risk"]) for x in pending] == [
         (out["action_id"], "mcp", "sensitive")]
+    assert "account_names" not in out["context"]
+    assert pending[0]["preview"]["context"]["account_names"] == {str(a["acct"]): {"untrusted": "Main A"}}
     _as(factory, a["other"])  # another member of the org never reaches it
     r = await client.post(f"/api/v1/agent/actions/{out['action_id']}/confirm")
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "action_not_found")

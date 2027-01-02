@@ -200,6 +200,8 @@ async def test_bulk_preview_names_categories_and_caps_the_descriptions(factory, 
     shown = ", ".join(f"SHOP {k}" for k in range(20))
     assert out["context"] == {
         "description": {"untrusted": f"{shown} and 2 more"},
+        "account_names": {str(a["acct"]): {"untrusted": "Main A"}},
+        "category_names": {str(a["c1"]): {"untrusted": "Food A"}, str(a["c2"]): {"untrusted": "Fun A"}},
         "from": {"category_name": {"untrusted": "Food A"}}, "to": {"category_name": {"untrusted": "Fun A"}},
     }
     # FIRST settles, so money moves, and the others teach rules.
