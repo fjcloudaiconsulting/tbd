@@ -35,17 +35,13 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 # Ratchet: gaps may only go DOWN. Closing one (a tool now mirrors the route)
 # lowers this number in the same PR (equality, so a silent deletion fails);
 # raising it needs an architect ruling.
-MAX_GAPS = 10
+MAX_GAPS = 9
 
 AGENT_PARITY_GAPS: dict[tuple[str, str], str] = {
     # TBD-820
     ("POST", "/api/v1/transactions/bulk-delete"): "TBD-820",
     ("POST", "/api/v1/transactions/{transaction_id}/convert-to-transfer"): "TBD-820",
     ("POST", "/api/v1/transactions/{transaction_id}/promote-to-recurring"): "TBD-820",
-    # The edit tools cover every field but `series_scope` (TBD-756). "future"
-    # also rewrites the series template and its later pending occurrences,
-    # which neither preview discloses, so it stays off the agent until one does.
-    ("PUT", "/api/v1/transactions/{transaction_id}"): "TBD-820",
     # TBD-670
     ("POST", "/api/v1/import/confirm"): "TBD-670",
     ("POST", "/api/v1/import/ofx/preview"): "TBD-670",

@@ -60,6 +60,7 @@ from app.models.recurring import Frequency, RecurringTransaction
 from app.models.settings import OrgSetting
 from app.models.tag import Tag, TagDictionary, TagDictionaryContributor, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
+from app.services.date_utils import advance_date
 from app.models.user import Role, User
 from app.schemas.tag import SHARED_DICTIONARY_MIN_CONTRIBUTORS, SHARED_DICTIONARY_MIN_ORG_AGE_DAYS
 from app.services import org_bootstrap_service, transaction_service
@@ -671,6 +672,38 @@ async def _series(f, a):
     await _add(f, TransactionTag(transaction_id=a["rec_next"], tag_id=tag))
 
 
+async def _series_grid(f, a):
+    """``_series`` with the pending occurrences ON the row's monthly grid --
+    ``rec_next`` at +10 days and its siblings one and two months later, the
+    frontier one more month on -- so a "this and future" date move has grid
+    slots to shift them into. The last sibling still holds a hand-edited
+    amount (only its date moves)."""
+    one = advance_date(TODAY + 10 * DAY, Frequency.MONTHLY)
+    two = advance_date(one, Frequency.MONTHLY)
+    [a["rec"]] = await _ids(f, _template(a, next_due_date=advance_date(two, Frequency.MONTHLY)))
+    a["rec_settled"], a["rec_next"], a["sib1"], a["sib2"] = await _ids(
+        f,
+        _occurrence(a, a["rec"], P_START, status=TransactionStatus.SETTLED, settled_date=P_START),
+        _occurrence(a, a["rec"], TODAY + 10 * DAY),
+        _occurrence(a, a["rec"], one),
+        _occurrence(a, a["rec"], two, amount=Decimal("12.00")),
+    )
+    [tag] = await _ids(f, Tag(org_id=a["org"], name="subs", name_normalized="subs"))
+    await _add(f, TransactionTag(transaction_id=a["rec_next"], tag_id=tag))
+
+
+async def _series_expected(f, a):
+    """``_series_grid`` with an expected settlement two days after its date
+    on ``rec_next`` and the first sibling: a series date move carries each
+    row's settled_date with its own date, keeping the offset."""
+    await _series_grid(f, a)
+    async with f() as db:
+        for tid in (a["rec_next"], a["sib1"]):
+            row = await db.get(Transaction, tid)
+            row.settled_date = row.date + 2 * DAY
+        await db.commit()
+
+
 async def _series_matched(f, a):
     """``_series`` plus an import row matched against ``rec_next``, pending
     review: removing ``rec_next`` demotes it and closes its batch."""
@@ -757,6 +790,13 @@ def _rec(tool, **fields):
 def _rec_next(tool):
     def build(a):
         return tool, {"recurring_id": a["rec"], "occurrence_date": (TODAY + 100 * DAY).isoformat()}
+    return build
+
+
+def _series_scope(key="rec_next", **over):
+    def build(a):
+        return "transactions_update_series", {
+            "transaction_id": a[key], "series_scope": "future", **_resolve(a, over)}
     return build
 
 
@@ -1225,6 +1265,20 @@ async def _lump_plan(f, a):
                period_start=NEXT,
                period_end=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
     )
+
+
+async def _lump_plan_occurrence(f, a):
+    """``_lump_plan`` whose funding series has a pending occurrence at NEXT and
+    its next payment due on the LATER boundary: moving the row a few days
+    earlier moves that payment back into NEXT's period, re-budgeting both
+    (TBD-906)."""
+    await _lump_plan(f, a)
+    async with f() as db:
+        await db.execute(update(RecurringTransaction).where(
+            RecurringTransaction.id == a["lump_series"]).values(
+            occurrence_count=2, next_due_date=LATER))
+        await db.commit()
+    [a["occ"]] = await _ids(f, _occurrence(a, a["lump_series"], NEXT, amount=Decimal("600.00")))
 
 
 PLANNING_SCENARIOS = [
@@ -1886,6 +1940,65 @@ async def test_transaction_skip_refusal_writes_nothing(factory, w, case, code): 
         assert await _snap(await db.connection()) == before
 
 
+@pytest.mark.parametrize("case,code", [
+    ("this_scope", "invalid_arguments"),
+    ("non_recurring", "invalid_arguments"),
+    ("not_pending", "invalid_arguments"),
+    ("linked", "invalid_arguments"),
+    ("reverted", "invalid_arguments"),
+    ("manual_adjustment", "invalid_arguments"),
+    ("type_mismatch", "invalid_arguments"),
+    ("bound", "conflict"),
+    ("a_period_or_more", "invalid_arguments"),
+    ("landing_conflict", "conflict"),
+    ("foreign", "not_found"),
+    ("no_change", "no_change"),
+])
+async def test_transaction_update_series_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """Every refusal _update_series_preview mirrors from update_transaction,
+    plus its own scope and no_change gates, persists nothing."""
+    a = w["A"]
+    await _series(factory, a)
+    tx_id = a["rec_next"]
+    args = {"transaction_id": tx_id, "series_scope": "future", "amount": "15.00"}
+    if case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    elif case == "non_recurring":
+        args["transaction_id"] = a["tx"]
+    elif case == "not_pending":
+        args["transaction_id"] = a["rec_settled"]
+    elif case == "this_scope":
+        args["series_scope"] = "this"
+    elif case == "no_change":
+        args = {"transaction_id": tx_id, "series_scope": "future"}
+    elif case == "a_period_or_more":
+        args["date"] = (TODAY + 10 * DAY + relativedelta(months=1)).isoformat()
+    elif case == "landing_conflict":
+        # An off-grid sibling stays where it is, so moving the row onto its
+        # date is the service's landing ConflictError.
+        args["date"] = (TODAY + 25 * DAY).isoformat()
+        await _ids(factory, _occurrence(a, a["rec"], TODAY + 25 * DAY))
+    else:
+        async with factory() as db:
+            if case == "linked":
+                (await db.get(Transaction, tx_id)).linked_transaction_id = a["tx"]
+            elif case == "reverted":
+                (await db.get(Transaction, tx_id)).reconciliation_state = "skipped"
+            elif case == "manual_adjustment":
+                (await db.get(Transaction, tx_id)).is_manual_adjustment = True
+            elif case == "type_mismatch":
+                (await db.get(Transaction, tx_id)).type = TransactionType.INCOME
+            elif case == "bound":
+                (await db.get(Transaction, tx_id)).bind_prev_status = TransactionStatus.PENDING
+            await db.commit()
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_update_series", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
 async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noqa: F811
     """The skip is terminal, so the confirm screen must say WHICH occurrence:
     the date, the amount with the row's account currency and the template id.
@@ -1942,6 +2055,16 @@ SCENARIOS = [
      _unlinked_transactions, False),
     ("unpair-existing-transactions", _UNPAIR_TOOL, _linked_transactions, False),
     ("skip-occurrence", _SKIP_TOOL, _series, False),
+    ("update-series-amount-syncs-the-template-and-later-siblings",
+     _series_scope(amount="15.00"), _series, False),
+    ("update-series-date-moves-the-siblings-and-frontier",
+     _series_scope(date=(TODAY + 13 * DAY).isoformat()), _series_grid, False),
+    ("update-series-amount-and-date",
+     _series_scope(amount="15.00", date=(TODAY + 13 * DAY).isoformat()), _series_grid, False),
+    ("update-series-date-across-a-boundary-re-budgets-a-funded-plan",
+     _series_scope("occ", date=(NEXT - 3 * DAY).isoformat()), _lump_plan_occurrence, False),
+    ("update-series-date-keeps-the-expected-settlement-offsets",
+     _series_scope(date=(TODAY + 13 * DAY).isoformat()), _series_expected, False),
     *SENSITIVE_SCENARIOS,
     *RECURRING_SCENARIOS,
     *ACCOUNT_SCENARIOS,
@@ -2073,6 +2196,48 @@ async def test_ta9_every_write_tool_tells_the_truth(factory, w, windows, monkeyp
     if sid == "category-restore-recommended":
         parents = [c["after"] for c in changes if c["field"] == "parent_id"]
         assert any(isinstance(p, str) for p in parents) and any(isinstance(p, int) for p in parents)
+    if sid == "update-series-amount-syncs-the-template-and-later-siblings":
+        # The row, the template and the sibling still on the series' amount;
+        # the hand-edited 12.00 sibling is spared and so unnamed.
+        amts = [c for c in changes if c["field"] == "amount"]
+        assert len(changes) == 3 == len(amts)
+        assert all(c["before"] == "9.99" and c["after"] == "15.00" for c in amts)
+        assert sorted(c["entity"] for c in amts) == [
+            "recurring_transactions", "transactions", "transactions"]
+    if sid == "update-series-date-moves-the-siblings-and-frontier":
+        def g(d, n):  # the row's monthly grid slot, n periods out
+            for _ in range(n):
+                d = advance_date(d, Frequency.MONTHLY)
+            return d
+        old, new = TODAY + 10 * DAY, TODAY + 13 * DAY
+        assert {(c["before"], c["after"]) for c in changes
+                if c["entity"] == "transactions" and c["field"] == "date"} == {
+            (old.isoformat(), new.isoformat()),
+            (g(old, 1).isoformat(), g(new, 1).isoformat()),
+            (g(old, 2).isoformat(), g(new, 2).isoformat()),
+        }
+        assert named[("recurring_transactions", "next_due_date")] == g(new, 3).isoformat()
+        assert named[("recurring_transactions", "last_spent_date")] == g(new, 2).isoformat()
+    if sid == "update-series-amount-and-date":
+        fields = collections.defaultdict(set)
+        for c in changes:
+            if c["entity"] == "transactions":
+                fields[c["id"]].add(c["field"])
+        # the row and the sibling still on the series' amount get both;
+        # the hand-edited sibling only moves date
+        assert sorted(map(sorted, fields.values())) == [["amount", "date"]] * 2 + [["date"]]
+        assert fields[a["rec_next"]] == {"amount", "date"}
+    if sid == "update-series-date-across-a-boundary-re-budgets-a-funded-plan":
+        assert any(c["entity"] == "budgets" for c in changes)
+    if sid == "update-series-date-keeps-the-expected-settlement-offsets":
+        old, new = TODAY + 10 * DAY, TODAY + 13 * DAY
+        sib_old = advance_date(old, Frequency.MONTHLY) + 2 * DAY
+        sib_new = advance_date(new, Frequency.MONTHLY) + 2 * DAY
+        settled = {(c["before"], c["after"]) for c in changes if c["field"] == "settled_date"}
+        assert settled == {
+            ((old + 2 * DAY).isoformat(), (new + 2 * DAY).isoformat()),
+            (sib_old.isoformat(), sib_new.isoformat()),
+        }
 
 
 def _uncovered():

@@ -87,6 +87,7 @@ describe("present (TBD-664)", () => {
     expect(actionHeadline("transactions_create", "s", [])).toBe("Add a transaction");
     expect(actionHeadline("transactions_delete", "s", [])).toBe("Delete a transaction");
     expect(actionHeadline("transactions_transfer", "s", [])).toBe("Move money between accounts");
+    expect(actionHeadline("transactions_update_series", "s", [])).toBe("Change this and later occurrences");
   });
 
   it("a multi-row change names its rules by description and its new tags by number (TBD-671)", () => {
