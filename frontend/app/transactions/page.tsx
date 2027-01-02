@@ -61,10 +61,14 @@ import { useMoney } from "@/lib/hooks/use-org-currency";
 // so the copy must never assert reconciliation as the cause. It says what the
 // row IS and what follows from it. Declared once so the desktop and mobile
 // twins cannot drift apart, which is how the mobile slot gets missed.
+//
+// TBD-389: delivered through `Tooltip`, matching the Excluded and Amount
+// differs badges below. The old `title` + sr-only pair is gone: `title` never
+// renders on touch and is largely skipped by screen readers, and keeping the
+// sr-only span beside the bubble would announce the sentence twice (the bubble
+// IS the accessible description).
 const MATCHED_BADGE_TITLE =
   "Marked as a duplicate of another transaction. It is excluded from balances and reports.";
-const MATCHED_BADGE_SR =
-  "marked as a duplicate of another transaction, excluded from balances and reports";
 // TBD-309: the second member of the same indicator family. A REVERTED row (its
 // amount pulled back out of the account balance at a reconciliation
 // transition) sits in the ledger counting toward nothing, and until now
@@ -75,24 +79,21 @@ const MATCHED_BADGE_SR =
 // route the user never chose -- deleting some OTHER row demotes its matched
 // duplicate -- so words like "skipped" or "rejected" would claim an action
 // they may never have taken. "Excluded" attributes nothing.
-// ⚠ Delivered through `Tooltip`, NOT through `title` + sr-only like the
-// Matched twin above. `title` is invisible on touch and largely skipped by
-// screen readers, and this page has a full mobile tree -- so on the surface
-// where the explanation is most needed it never appeared at all. `Tooltip`
-// opens on hover, focus, click, keyboard AND tap, and wires
-// `aria-describedby`, which is why there is no separate sr-only span here:
-// the bubble IS the accessible description, and duplicating it inside the
-// badge would announce the sentence twice.
+// ⚠ Delivered through `Tooltip`, NOT through `title` + sr-only. `title` is
+// invisible on touch and largely skipped by screen readers, and this page has
+// a full mobile tree -- so on the surface where the explanation is most needed
+// it never appeared at all. `Tooltip` opens on hover, focus, click, keyboard
+// AND tap, and wires `aria-describedby`, which is why there is no separate
+// sr-only span here: the bubble IS the accessible description, and duplicating
+// it inside the badge would announce the sentence twice.
 //
 // Cost, recorded so it can be reversed deliberately: the badge becomes a
 // focus stop, so a page of excluded rows adds one tab stop each for content
 // that is purely informational. Accepted on the operator's call to make the
 // explanation reachable on touch.
 //
-// This is a KNOWN DIVERGENCE from the Matched badge above, which still uses
-// `title` + sr-only and is therefore unreachable by tap. Filed as TBD-389
-// rather than widening this ticket; do not "fix" the inconsistency by
-// reverting THIS badge to `title`, which is the wrong direction.
+// TBD-389 brought the Matched badge above onto the same `Tooltip` mechanism,
+// so the earlier divergence between the two is gone; keep them in step.
 // TBD-273. Set by the server when an occurrence's amount was edited away from
 // its series.
 const AMOUNT_DIFFERS_BADGE_TITLE =
@@ -191,11 +192,11 @@ function isReadOnlyAdjustment(tx: Transaction): boolean {
 // fresh adjustment"), so the row is not left a dead end.
 //
 // ⚠ Delivered through `Tooltip` on desktop and as PROSE on the mobile card.
-// The asymmetry is deliberate and operator-approved. `Tooltip` is NOT the
-// `title` trap the Matched twin documents -- it opens on hover, focus, click,
-// keyboard AND tap and wires `aria-describedby`, so the sentence is reachable
-// on every input. It buys back the row rhythm that a four-line wrap in a
-// ~160px grid cell destroys, and it reuses the Excluded badge's idiom instead
+// The asymmetry is deliberate and operator-approved. `Tooltip` is NOT a
+// `title` attribute -- it opens on hover, focus, click, keyboard AND tap and
+// wires `aria-describedby`, so the sentence is reachable on every input. It
+// buys back the row rhythm that a four-line wrap in a ~160px grid cell
+// destroys, and it reuses the Excluded badge's idiom instead
 // of inventing a third one for "this row is special". The card has full width,
 // so it pays no such cost and keeps the sentence visible with no interaction.
 const ADJUSTMENT_READ_ONLY_NOTE =
@@ -2280,55 +2281,70 @@ function TransactionsPageContent() {
                                   true of a self-linked, cross-org or chained row
                                   that reconciliation never touched.
 
-                                `title` on a bare element is not an accessible
-                                name, so the sr-only text carries the sentence
-                                into the accessibility tree (docs/product/PRODUCT.md WCAG 2.2
-                                AA). An <a> is focusable, so the title now has a
-                                keyboard path too — but the sr-only text stays:
-                                it is what a screen reader actually announces. */}
+                                TBD-389: the explanation is delivered through
+                                `Tooltip` (hover, focus, click, keyboard AND tap,
+                                `aria-describedby` wired). The `title` attribute
+                                and the sr-only span are gone: keeping the
+                                sr-only text beside the bubble would announce
+                                the sentence twice. The self-linked span is
+                                focusable (`tabIndex={0}`) so Tooltip can wire
+                                onto it; the link is already focusable and gets
+                                no second focus stop. On the link, a touch tap
+                                opens the bubble AND runs the navigation to the
+                                twin — accepted, since a separate trigger was
+                                ruled out. */}
                             {isReconcileMatched && (
                               <span className="mt-0.5 inline-flex">
-                                {tx.linked_transaction_id === tx.id ? (
-                                  <span
-                                    className={badgeNeutral}
-                                    data-testid={`matched-badge-${tx.id}`}
-                                    title={MATCHED_BADGE_TITLE}
-                                  >
-                                    Matched
-                                    <span className="sr-only">: {MATCHED_BADGE_SR}</span>
-                                  </span>
-                                ) : (
-                                  /* TBD-289 shipped this badge NON-interactive,
-                                     so the touch-target floor did not apply to
-                                     it. Making it a link is what brings the
-                                     floor in — and the floor did not arrive
-                                     with it. Outer <a> = WCAG 2.5.8 hit area,
-                                     inner span = lean badge visual, the same
-                                     split the status pill in this row uses.
-                                     Putting min-h on the badge itself would
-                                     paint a 44px-tall grey block.
+                                <Tooltip
+                                  content={MATCHED_BADGE_TITLE}
+                                  trigger={
+                                    tx.linked_transaction_id === tx.id ? (
+                                      <span
+                                        className={`${badgeNeutral} cursor-help`}
+                                        data-testid={`matched-badge-${tx.id}`}
+                                        // Focusable on purpose, as the
+                                        // Excluded badge below: Tooltip wires
+                                        // `aria-describedby` onto the first
+                                        // FOCUSABLE descendant.
+                                        tabIndex={0}
+                                      >
+                                        Matched
+                                      </span>
+                                    ) : (
+                                      /* TBD-289 shipped this badge
+                                         NON-interactive, so the touch-target
+                                         floor did not apply to it. Making it a
+                                         link is what brings the floor in — and
+                                         the floor did not arrive with it.
+                                         Outer <a> = WCAG 2.5.8 hit area, inner
+                                         span = lean badge visual, the same
+                                         split the status pill in this row
+                                         uses. Putting min-h on the badge
+                                         itself would paint a 44px-tall grey
+                                         block.
 
-                                     `lg:min-h-0` matches the Edit / Mark
-                                     transfer / Unlink controls in this SAME
-                                     row rather than the status pill: the pill
-                                     sits alone in a fixed cell where 44px is
-                                     free, while this badge stacks UNDER the
-                                     description and an unconditional floor
-                                     grows every matched row at every desktop
-                                     width. The mobile twin carries the floor
-                                     unconditionally. */
-                                  <Link
-                                    href={`/transactions?transaction_id=${tx.linked_transaction_id}`}
-                                    className="inline-flex min-h-[44px] items-center lg:min-h-0"
-                                    data-testid={`matched-badge-${tx.id}`}
-                                    title={MATCHED_BADGE_TITLE}
-                                  >
-                                    <span className={`${badgeNeutral} hover:text-text-primary`}>
-                                      Matched
-                                      <span className="sr-only">: {MATCHED_BADGE_SR}</span>
-                                    </span>
-                                  </Link>
-                                )}
+                                         `lg:min-h-0` matches the Edit / Mark
+                                         transfer / Unlink controls in this
+                                         SAME row rather than the status pill:
+                                         the pill sits alone in a fixed cell
+                                         where 44px is free, while this badge
+                                         stacks UNDER the description and an
+                                         unconditional floor grows every
+                                         matched row at every desktop width.
+                                         The mobile twin carries the floor
+                                         unconditionally. */
+                                      <Link
+                                        href={`/transactions?transaction_id=${tx.linked_transaction_id}`}
+                                        className="inline-flex min-h-[44px] items-center lg:min-h-0"
+                                        data-testid={`matched-badge-${tx.id}`}
+                                      >
+                                        <span className={`${badgeNeutral} hover:text-text-primary`}>
+                                          Matched
+                                        </span>
+                                      </Link>
+                                    )
+                                  }
+                                />
                               </span>
                             )}
                             {/* TBD-309. DESKTOP slot; the mobile twin carries
@@ -2341,18 +2357,15 @@ function TransactionsPageContent() {
                                 chip would repeat the fact and spend the row's
                                 quiet twice.
 
-                                ⚠ That suppression leaves ONE shape unimproved
-                                rather than broken: a row that is reverted AND
-                                still carries a one-way match link (reachable by
-                                reopening a matched row, then skipping it) shows
-                                Matched, whose explanation is `title` + sr-only
-                                and so is unreachable by tap. It rendered
-                                exactly that way before this change too, so this
-                                is not a regression -- but it is the one row
-                                shape this ticket does not reach. TBD-389
-                                converts the Matched badge to `Tooltip` and
-                                closes it; do not "fix" it here by rendering
-                                both chips.
+                                ⚠ A row that is reverted AND still carries a
+                                one-way match link (reachable by reopening a
+                                matched row, then skipping it) shows Matched and
+                                NOT Excluded. TBD-389 put Matched on the same
+                                `Tooltip` mechanism, so that shape is reachable
+                                on touch too; the suppression still holds because
+                                Matched's own copy already says the row is
+                                excluded from balances and reports. Do not
+                                "fix" it here by rendering both chips.
 
                                 Suppressed on a COLLAPSED transfer pair
                                 (`isPairedTransfer`) because such a row stands
@@ -2854,38 +2867,45 @@ function TransactionsPageContent() {
                                   indicator, now a LINK to the canonical twin —
                                   see the full note above the desktop slot,
                                   including why a self-linked row keeps the inert
-                                  span. `title` is dead weight on touch, so the
-                                  sr-only text is the only path the explanation
-                                  has to a screen-reader user here. */}
+                                  span. TBD-389 wraps both variants in `Tooltip`
+                                  exactly like the desktop twin, so the mobile
+                                  card (the surface most likely to be touch)
+                                  reaches the explanation by tap and by keyboard,
+                                  and the old `title` + sr-only pair is gone. */}
                               {isReconcileMatched && (
                                 <div className="mt-1">
-                                  {tx.linked_transaction_id === tx.id ? (
-                                    <span
-                                      className={badgeNeutral}
-                                      data-testid={`matched-badge-mobile-${tx.id}`}
-                                      title={MATCHED_BADGE_TITLE}
-                                    >
-                                      Matched
-                                      <span className="sr-only">: {MATCHED_BADGE_SR}</span>
-                                    </span>
-                                  ) : (
-                                    /* Touch-target floor, unconditional here:
-                                       this renderer IS the touch surface. See
-                                       the desktop twin for why the split
-                                       (hit area outside, badge visual inside)
-                                       rather than min-h on the badge. */
-                                    <Link
-                                      href={`/transactions?transaction_id=${tx.linked_transaction_id}`}
-                                      className="inline-flex min-h-[44px] items-center"
-                                      data-testid={`matched-badge-mobile-${tx.id}`}
-                                      title={MATCHED_BADGE_TITLE}
-                                    >
-                                      <span className={`${badgeNeutral} hover:text-text-primary`}>
-                                        Matched
-                                        <span className="sr-only">: {MATCHED_BADGE_SR}</span>
-                                      </span>
-                                    </Link>
-                                  )}
+                                  <Tooltip
+                                    content={MATCHED_BADGE_TITLE}
+                                    trigger={
+                                      tx.linked_transaction_id === tx.id ? (
+                                        <span
+                                          className={`${badgeNeutral} cursor-help`}
+                                          data-testid={`matched-badge-mobile-${tx.id}`}
+                                          // See the desktop twin: focusable so
+                                          // Tooltip can wire aria-describedby.
+                                          tabIndex={0}
+                                        >
+                                          Matched
+                                        </span>
+                                      ) : (
+                                        /* Touch-target floor, unconditional
+                                           here: this renderer IS the touch
+                                           surface. See the desktop twin for
+                                           why the split (hit area outside,
+                                           badge visual inside) rather than
+                                           min-h on the badge. */
+                                        <Link
+                                          href={`/transactions?transaction_id=${tx.linked_transaction_id}`}
+                                          className="inline-flex min-h-[44px] items-center"
+                                          data-testid={`matched-badge-mobile-${tx.id}`}
+                                        >
+                                          <span className={`${badgeNeutral} hover:text-text-primary`}>
+                                            Matched
+                                          </span>
+                                        </Link>
+                                      )
+                                    }
+                                  />
                                 </div>
                               )}
                               {/* TBD-309 MOBILE twin. Same gate, same copy
