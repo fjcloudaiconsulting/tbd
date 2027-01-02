@@ -49,6 +49,7 @@ from app.services.transaction_service import (
     find_duplicate_of_linked_leg_batch,
     find_match_candidates_batch,
     get_account_for_update,
+    lock_templates,
 )
 from app.services.category_rules_service import (
     infer_categories,
@@ -673,12 +674,24 @@ async def execute_import(
     return response
 
 
+async def _lock_bind_templates(db: AsyncSession, ctx: _ConfirmContext) -> None:
+    """Lock the template of every occurrence this confirm creates (a bind with
+    no ``bind_occurrence_id``), at the start of each chunk's transaction. Ahead
+    of the batch header, the rows and the accounts: a series being stopped or
+    generated holds its template and then takes those (TBD-926)."""
+    await lock_templates(db, ctx.org_id, (
+        r.bind_recurring_id for r in ctx.body.rows
+        if not r.skip and r.action == "bind_occurrence" and r.bind_occurrence_id is None
+    ))
+
+
 async def _run_unkeyed(
     db: AsyncSession, ctx: _ConfirmContext
 ) -> ImportConfirmResponse:
     acc = _empty_response()
     rows = ctx.body.rows
     for start in range(0, len(rows), CONFIRM_CHUNK_ROWS):
+        await _lock_bind_templates(db, ctx)
         chunk = await _apply_confirm_rows(
             db, ctx, rows[start:start + CONFIRM_CHUNK_ROWS]
         )
@@ -697,6 +710,7 @@ async def _run_keyed(
     """
     rows = ctx.body.rows
     while True:
+        await _lock_bind_templates(db, ctx)
         batch = await db.scalar(
             select(ImportBatch)
             .where(ImportBatch.id == batch_id, ImportBatch.org_id == ctx.org_id)

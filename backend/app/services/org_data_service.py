@@ -45,6 +45,7 @@ from app.models.transaction_batch_key import TransactionBatchKey
 from app.models.usage_counter import UsageCounter
 from app.services.org_bootstrap_service import seed_org_defaults
 from app.services import category_rules_service, tag_service
+from app.services.transaction_service import lock_templates
 
 
 async def _decrement_dictionary_counts_for_org(
@@ -130,6 +131,11 @@ async def wipe_org_data(
             delete(TransactionBatchKey).where(TransactionBatchKey.org_id == org_id)
         )
     ).rowcount or 0
+    # Templates before their rows, as every series write (``lock_templates``);
+    # the delete below comes after the transactions'.
+    await lock_templates(db, org_id, await db.scalars(
+        select(RecurringTransaction.id).where(RecurringTransaction.org_id == org_id)
+    ))
     counts["transactions"] = (
         await db.execute(delete(Transaction).where(Transaction.org_id == org_id))
     ).rowcount or 0

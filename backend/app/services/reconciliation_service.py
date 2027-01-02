@@ -821,8 +821,8 @@ async def _settle_occurrence_from_bank(
     caller's membership diff reverts it), never locks or writes the template or
     a frontier field, and never commits. An existing occurrence's frontier was
     spent when the row was written, so there is nothing to advance; and taking
-    the template lock here would invert generation's occurrence -> account ->
-    template order (TBD-926).
+    the template lock here, after the occurrence's, would be the wrong order
+    (``transaction_service.lock_templates``).
 
     The result: ``amount = bank amount``, ``date = min(due, paid)``,
     ``settled_date = paid``, SETTLED. The bank amount ends in
@@ -1010,9 +1010,9 @@ async def _apply_match(
     helper's own account / type / frontier / already-bound refusals. The link
     is written BEFORE the helper runs (link-first, the gap-lock fix; see the
     helper). No template lock is taken: an existing occurrence's frontier is
-    already spent, and the template-first order is the TBD-926 inversion
-    against generation. A refusal after the link write rolls back with
-    ``reconcile_request``'s savepoint.
+    already spent, and after the target's row lock it would be the wrong order
+    (``transaction_service.lock_templates``). A refusal after the link write
+    rolls back with ``reconcile_request``'s savepoint.
     """
     match_id = transition.match_with_transaction_id
     if match_id is None:
@@ -1175,10 +1175,10 @@ async def bind_bank_row(
     The core of the import confirm's ``bind_occurrence`` and of sync's
     auto-bind. The caller holds the occurrence's row lock taken BEFORE any
     account lock (the confirm pre-locks every bind target at chunk start), so
-    the order is occurrence -> account -> template, as in ``_apply_match`` and
-    generation. The create path locks the template after the bank row's
-    account lock instead (``materialise_next_no_commit``); its residual edge
-    against generation's backfill is accepted (1213, the chunk resumes).
+    the order is occurrence -> account, as in ``_apply_match`` and generation.
+    When the occurrence is to be created, the caller holds its template too,
+    locked before all of those (``transaction_service.lock_templates``): the
+    lock ``materialise_next_no_commit`` takes here is then one it already has.
 
     Revalidates what the preview offered: within the window, still qualifying
     (amount or merchant), the occurrence still bindable, the series still an

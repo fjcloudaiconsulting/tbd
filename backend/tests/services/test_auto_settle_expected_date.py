@@ -13,7 +13,9 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
+from app.models.recurring import RecurringTransaction
 from app.models.transaction import Transaction, TransactionStatus
 from app.schemas.transaction import TransactionUpdate
 from app.services import recurring_service, transaction_service
@@ -37,7 +39,8 @@ async def _generated(db, seed, **overrides) -> list[Transaction]:
 
 
 async def _sweep(db, seed, day) -> int:
-    n = await recurring_service._settle_due_auto(db, seed["org_id"], day)
+    held = (await db.scalars(select(RecurringTransaction))).all()
+    n = await recurring_service._settle_due_auto(db, seed["org_id"], day, held)
     await db.commit()
     return n
 
@@ -82,6 +85,22 @@ async def test_an_unmoved_row_settles_on_its_date_as_before(db, seed):
     [after] = await _rows(db, seed["org_id"])
     assert (after.status, after.settled_date) == (TransactionStatus.SETTLED, DUE)
     assert (await _balances(db, seed))[seed["main"]] == before[seed["main"]] - AMOUNT
+
+
+@pytest.mark.asyncio
+async def test_a_paused_series_settles_its_row_but_writes_no_new_one(db, seed):
+    """Generation holds every auto-settle template, paused ones included, for
+    the sweep: only the active ones may generate."""
+    await _expense(db, seed)
+    (await db.scalars(select(RecurringTransaction))).one().is_active = False
+    await db.commit()
+
+    day = datetime.date(2026, 8, 20)  # the next occurrence is due too
+    out = await recurring_service.generate_due_transactions(db, seed["org_id"], today=day)
+
+    assert (out["settled"], out["generated"]) == (1, 0)
+    [row] = await _rows(db, seed["org_id"])
+    assert (row.status, row.date) == (TransactionStatus.SETTLED, DUE)
 
 
 @pytest.mark.asyncio
