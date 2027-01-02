@@ -32,6 +32,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 
 import logging
@@ -251,6 +252,8 @@ class Preview:
     changes: list[Change]
     warnings: list[str] = field(default_factory=list)
     context: dict[str, Any] = field(default_factory=dict)
+    # A proposal cannot outlive the snapshot it depends on. Never part of the diff.
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)

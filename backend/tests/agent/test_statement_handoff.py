@@ -83,6 +83,44 @@ async def test_sensitive_statement(factory, w, channel, log_lines):
         assert await db.get(ImportPreview, a["member"]) is None
 
 
+@pytest.mark.parametrize("channel", ["in_app", "mcp"])
+async def test_proposal_and_stale_replacement_expire_with_snapshot(factory, w, client, channel, monkeypatch):
+    from app.agent import actions
+    from tests.agent.test_actions import _row
+
+    a = w["A"]
+    _as(factory, a["member"])
+    args = await _stage(factory, a, _body(a))
+    deadline = utcnow_naive() + datetime.timedelta(minutes=2)
+    async with factory() as db:
+        (await db.get(ImportPreview, a["member"])).expires_at = deadline
+        await db.commit()
+    kw = {**AUTO, "api_token_id": a["t1"]} if channel == "mcp" else {}
+    proposal = await _invoke(factory, a["member"], "imports_confirm", args, **kw)
+    assert proposal["expires_at"] == deadline.isoformat()
+    assert (await _row(factory, proposal["action_id"])).expires_at == deadline
+    async with factory() as db:
+        (await db.get(Account, a["acct"])).currency = "USD"
+        await db.commit()
+    stale = await _refused(_confirm(factory, a["member"], proposal["action_id"]))
+    assert stale.code == "preview_stale" and stale.data["expires_at"] == deadline.isoformat()
+    [pending] = (await client.get("/api/v1/agent/actions?status=pending")).json()["items"]
+    assert pending["action_id"] == stale.data["action_id"] and pending["expires_at"] == deadline.isoformat()
+    monkeypatch.setattr(actions, "utcnow_naive", lambda: deadline)
+    assert (await _refused(_confirm(factory, a["member"], pending["action_id"]))).code == "action_expired"
+
+
+async def test_new_share_keeps_the_shorter_action_lifetime(factory, w):
+    from app.agent.actions import PENDING_TTL
+    from tests.agent.test_actions import _row
+
+    a = w["A"]
+    args = await _stage(factory, a, _body(a))
+    proposal = await _invoke(factory, a["member"], "imports_confirm", args)
+    row = await _row(factory, proposal["action_id"])
+    assert row.expires_at == row.created_at + PENDING_TTL
+
+
 async def test_user_deletion_removes_statement(factory, w):
     a = w["A"]
     await _stage(factory, dict(a, member=a["other"]), _body(a))
@@ -231,7 +269,31 @@ async def test_second_row_failure_rolls_back_first_and_consumption(factory, w, m
         assert await db.get(ImportPreview, a["member"]) is not None
 
 
+async def test_handoff_limit_preserves_the_previous_share(factory, w, client):
+    from app.deps import get_session_factory
+    from app.main import app
+    from app.models.rate_limit_override import RateLimitOverride
+
+    a = w["A"]
+    _as(factory, a["member"])
+    app.dependency_overrides[get_session_factory] = lambda: factory
+    async with factory() as db:
+        db.add(RateLimitOverride(org_id=a["org"], endpoint_pattern="import.handoff",
+                                 max_requests=1, period_seconds=60))
+        await db.commit()
+    url = "/api/v1/import/handoff"
+    payload = _body(a).model_dump(mode="json")
+    first = await client.post(url, json=payload)
+    assert first.status_code == 200
+    assert (await client.post(url, json=payload)).status_code == 429
+    assert (await client.get(url, headers={"preview-id": first.json()["preview_id"]})).status_code == 200
+
+
 async def test_handoff_routes_only_propose_and_browser_uses_saved_rows(factory, w, client):
+    from app.deps import get_session_factory
+    from app.main import app
+
+    app.dependency_overrides[get_session_factory] = lambda: factory
     a = w["A"]
     _as(factory, a["member"])
     url = "/api/v1/import/handoff"

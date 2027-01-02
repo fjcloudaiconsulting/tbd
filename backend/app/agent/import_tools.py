@@ -109,7 +109,7 @@ register(route_tool(
 
 
 async def _read_statement(ctx: ToolContext, args: ImportPage) -> dict:
-    body = await import_preview.load(ctx.db, ctx.org_id, ctx.user.id, args.preview_id)
+    body, _ = await import_preview.load(ctx.db, ctx.org_id, ctx.user.id, args.preview_id)
     page = import_preview.page(body, args.offset)
     currencies = await _currencies(ctx, [body.account_id])
     try:
@@ -124,9 +124,10 @@ async def _read_statement(ctx: ToolContext, args: ImportPage) -> dict:
 
 
 async def _statement_preview(ctx: ToolContext, args: ImportReference) -> Preview:
-    body = await import_preview.load(ctx.db, ctx.org_id, ctx.user.id, args.preview_id, lock=True)
+    body, expires_at = await import_preview.load(ctx.db, ctx.org_id, ctx.user.id, args.preview_id, lock=True)
     account = await transaction_service.get_account_for_update(ctx.db, body.account_id, ctx.org_id)
     preview = _project_statement(body, ctx.user.id, account.currency)
+    preview.expires_at = expires_at
     await _check_categories(ctx, body)
     return preview
 

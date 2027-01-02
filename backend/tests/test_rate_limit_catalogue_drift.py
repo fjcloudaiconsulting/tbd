@@ -112,6 +112,7 @@ DECORATOR_PATTERNS: dict[tuple[str, str], tuple[str, str]] = {
     ("auth", "verify"): ("auth.verify", "120/minute"),
     ("auth", "verify_email"): ("auth.verify_email", "10/minute"),
     ("feedback", "submit_feedback"): ("feedback.submit", "5/hour"),
+    ("import_router", "share_preview"): ("import.handoff", "30/minute"),
     ("import_router", "preview_import"): ("import.preview", "30/minute"),
     ("import_router", "preview_ofx_import"): ("import.ofx_preview", "30/minute"),
     ("import_router", "preview_tab_import"): ("import.tab_preview", "30/minute"),

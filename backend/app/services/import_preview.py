@@ -45,7 +45,7 @@ async def stage(
 
 async def load(
     db: AsyncSession, org_id: int, user_id: int, preview_id: str, *, lock: bool = False,
-) -> ImportConfirmRequest:
+) -> tuple[ImportConfirmRequest, datetime.datetime]:
     query = select(ImportPreview).where(
         ImportPreview.user_id == user_id, ImportPreview.org_id == org_id,
         ImportPreview.preview_id == preview_id,
@@ -58,7 +58,7 @@ async def load(
     body = ImportConfirmRequest.model_validate(stored.payload["body"])
     if await import_service.find_keyed_batch(db, org_id, body.idempotency_key):
         raise NotFoundError(UNAVAILABLE)
-    return body
+    return body, stored.expires_at
 
 
 def page(body: ImportConfirmRequest, offset: int) -> dict:
@@ -78,7 +78,7 @@ def page(body: ImportConfirmRequest, offset: int) -> dict:
 
 
 async def consume(db: AsyncSession, org_id: int, user_id: int, preview_id: str) -> dict:
-    body = await load(db, org_id, user_id, preview_id, lock=True)
+    body, _ = await load(db, org_id, user_id, preview_id, lock=True)
     removed = await db.execute(delete(ImportPreview).where(
         ImportPreview.org_id == org_id, ImportPreview.user_id == user_id,
         ImportPreview.preview_id == preview_id, ImportPreview.expires_at > utcnow_naive(),
