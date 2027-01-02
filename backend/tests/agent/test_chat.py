@@ -1571,3 +1571,44 @@ async def test_c4_the_browser_keeps_the_original_text(factory, w, client, provid
 def test_c5_system_prompt_explains_the_placeholders():
     """GUARD C5."""
     assert "[IBAN]" in chat.SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+async def test_statement_rows_scrubbed_and_consent_rechecked(factory, w, client, provider, monkeypatch, revoke):
+    from app.models.org_ai_consent import OrgAIConsent
+    from app.schemas.import_schemas import ImportConfirmRequest
+    from app.services import import_preview
+
+    _as(factory, w["user"])
+    async with factory._f() as db:
+        body = ImportConfirmRequest(
+            account_id=await db.scalar(select(Account.id)), default_category_id=await db.scalar(select(Category.id)),
+            source_format="csv", file_name="private.csv", idempotency_key="private-replay-key",
+            rows=[{"row_number": 1, "date": P_START, "description": _PII, "type": "expense", "amount": "1.00"}],
+        )
+        ref = await import_preview.stage(db, w["org"], w["user"], body)
+
+    real = chat.ai_dispatch.call_llm_function
+
+    async def dispatch(db, **kw):
+        if revoke and adapter.seen:
+            async with factory._f() as other:
+                await other.delete(await other.scalar(select(OrgAIConsent)))
+                await other.commit()
+        return await real(db, **kw)
+
+    monkeypatch.setattr(chat.ai_dispatch, "call_llm_function", dispatch)
+    adapter = provider([
+        _resp([_call("load_tools", {"domains": ["imports"]}, "L"),
+               _call("imports_preview", ref.model_dump(), "R")]),
+        _resp(content="ok"),
+    ])
+    response = await client.post(URL, json=ASK)
+    events = _events(response.text)
+    assert any(e == "tool_result" and data["name"] == "imports_preview" and data["ok"] for e, data in events)
+    if revoke:
+        assert len(adapter.seen) == 1 and ("error", {"code": "ai_consent_required"}) in events
+    else:
+        sent = json.loads(adapter.seen[1][-1]["content"])
+        assert sent["rows"][0]["description"] == {"untrusted": "is [IBAN] mine? mail [EMAIL]"}
+        assert "private" not in json.dumps(adapter.seen)

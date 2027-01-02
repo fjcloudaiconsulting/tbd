@@ -43,7 +43,7 @@ from typing import Union
 # Bumped whenever a disposition, a scope, or a redact set changes. Recorded
 # in the export header and in the ``org.data.exported`` audit row so an
 # artifact handed to a data subject can be tied to the rules that built it.
-REGISTRY_VERSION = 5
+REGISTRY_VERSION = 6
 
 
 # ── Scoping ────────────────────────────────────────────────────────────────
@@ -274,6 +274,12 @@ EXPORT_DISPOSITION: dict[str, Disposition] = {
     "forecast_plan_items": Include(OrgColumn(), "the subject's plan line items"),
     "forecast_plans": Include(OrgColumn(), "the subject's forecast plans"),
     "import_batches": Include(OrgColumn(), "the subject's import history"),
+    # Export handoff activity without the temporary selection or its lookup ID.
+    # Proposals remain part of the ordinary agent_pending_actions export.
+    "import_previews": Include(
+        OrgColumn(), "statement handoff activity without the private preview or its reference",
+        redact=frozenset({"preview_id", "payload"}),
+    ),
     # The org typed these addresses in, and MembersSection already renders
     # pending invites to admins. No token column exists on this table, so a
     # full export hands over no live capability.

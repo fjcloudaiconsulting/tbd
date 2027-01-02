@@ -349,7 +349,13 @@ export interface ForecastPlan {
 
 export type SuggestionSource = "org_rule" | "shared_dictionary" | "default";
 
-export interface ImportPreviewRow {
+interface OfxRowFields {
+  fitid?: string | null;
+  bank_id?: string | null;
+  account_type_ofx?: "CHECKING" | "SAVINGS" | "CREDITLINE" | "MONEYMRKT" | null;
+}
+
+export interface ImportPreviewRow extends OfxRowFields {
   row_number: number;
   date: string;
   description: string;
@@ -414,7 +420,7 @@ export interface ImportPreviewResponse {
   source_format?: "csv" | "ofx" | "tab";
 }
 
-export interface ImportConfirmRow {
+export interface ImportConfirmRow extends OfxRowFields {
   row_number: number;
   date: string;
   description: string;

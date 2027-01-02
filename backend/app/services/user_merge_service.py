@@ -105,6 +105,7 @@ LEFT_TO_ONDELETE: dict[str, str] = {
         "SET NULL: delivery history keeps its snapshot email, and "
         "(broadcast_id, user_id) is unique"
     ),
+    "import_previews.user_id": "CASCADE: a private statement must not move to a new identity",
     "rate_limit_overrides.user_id": (
         "CASCADE: a per-user limit is not granted to another identity silently"
     ),

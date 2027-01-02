@@ -129,7 +129,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "budgets_suggestion_base", "forecast_plan_suggestion_base",  # TBD-880
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_pair", "transactions_unpair", "transactions_skip",
-        "imports_reconcile", "transactions_unbind",
+        "imports_preview", "imports_confirm", "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
         "transactions_convert_to_transfer", "transactions_promote_to_recurring",
         "transactions_bulk_delete", "transactions_update_series",  # TBD-820
@@ -175,7 +175,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_skip",
-        "imports_reconcile", "transactions_unbind",
+        "imports_confirm", "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
         "transactions_convert_to_transfer", "transactions_promote_to_recurring",
         "transactions_bulk_delete",  # TBD-820
@@ -289,6 +289,10 @@ def _route_guards(route) -> tuple[set[Feature], Role, set[str]]:
                 plan_keys.add(dict(zip(call.__code__.co_freevars, (c.cell_contents for c in call.__closure__)))["key"])
             elif (mod, qual) == ("app.auth.feature_deps", "get_current_org_features"):
                 pass
+            elif (mod, qual) == ("app.auth.pat", "require_interactive_session"):
+                # Only a browser may share rows. The mirrors can read or propose
+                # for that same user, and only the browser can confirm.
+                assert route.path in {"/api/v1/import/handoff", "/api/v1/import/handoff/propose"}
             elif (mod, qual) == ("app.auth.org_permissions", "require_org_admin"):
                 role = max(role, Role.ADMIN, key=ROLE_RANK.__getitem__)
             elif (mod, qual) == ("app.auth.org_permissions", "require_org_owner"):
@@ -421,6 +425,8 @@ def _valid_base(tool) -> dict:
             "transaction_id": 1, "expense_fallback_category_id": 1, "income_fallback_category_id": 2,
         },
         "transactions_unbind": {"transaction_id": 1},
+        "imports_preview": {"preview_id": "a" * 64},
+        "imports_confirm": {"preview_id": "a" * 64},
         "imports_reconcile": {"import_id": 1, "transitions": [{"transaction_id": 1, "to_state": "accepted"}]},
         "transactions_skip": {"transaction_id": 1},
         "transactions_convert_to_transfer": {"transaction_id": 1, "destination_account_id": 2},
@@ -451,6 +457,8 @@ def _route_params(route) -> dict[str, object]:
     out: dict[str, object] = {}
     for f in route.dependant.query_params + route.dependant.path_params:
         out[f.alias] = f
+    for f in route.dependant.header_params:
+        out[f.name] = f
     models = [_without_none(f.field_info.annotation) for f in route.dependant.body_params]
     models += [m for (verb, path), m in _MANUAL_BODY.items() if path == route.path and verb in route.methods]
     for model in models:
@@ -470,7 +478,7 @@ def _route_rejects(route, name: str, v: str) -> bool:
         except PydanticValidationError as exc:
             return any(e["loc"] and e["loc"][0] == name for e in exc.errors())
         return False
-    received = QueryParams({name: v}) if target in route.dependant.query_params else {name: v}
+    received = QueryParams({name: v}) if target in route.dependant.query_params else {target.alias: v}
     _, errors = request_params_to_args([target], received)
     return bool(errors)
 

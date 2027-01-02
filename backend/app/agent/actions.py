@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import rate_limit_db
 from app._time import utcnow_naive
-from app.agent import registry
+from app.agent import registry, statement_preview
 from app.agent.registry import (
     AGENT_SCOPES, Preview, ToolContext, ToolError, ToolSpec,
 )
@@ -293,16 +293,25 @@ def _fingerprint(tool: str, args_json: dict[str, Any], preview: dict[str, Any]) 
     return _sha256(_canonical({"tool": tool, "args": args_json, "changes": changes}))
 
 
+def statement_storage(preview: dict) -> dict:
+    stored = statement_preview.pack(preview)
+    if len(_canonical(stored).encode()) > MAX_PREVIEW_BYTES:
+        raise ToolError("payload_too_large", "Too many rows to show in full. Finish importing in the app.")
+    return stored
+
+
 def _new_row(
     ctx: ToolContext, user_id: int, spec: ToolSpec, args_json: dict[str, Any],
     preview: dict[str, Any], mode: ActionMode,
 ) -> Action:
     if len(_canonical(args_json).encode()) > MAX_ARGS_BYTES:
         raise ToolError("payload_too_large", "arguments exceed the size limit")
-    # Over the cap, bulk rows are summarised; the fingerprint below still
-    # covers the FULL row set, so a confirm refuses drift inside a summary.
+    # Statements are lossless. Other bulk tools can summarise eligible rows.
+    # In both cases the fingerprint covers the complete original diff.
     stored = preview
-    if len(_canonical(preview).encode()) > MAX_PREVIEW_BYTES:
+    if spec.name == "imports_confirm":
+        stored = statement_storage(preview)
+    elif len(_canonical(preview).encode()) > MAX_PREVIEW_BYTES:
         stored = _summarised(preview, spec.risk)
     if len(_canonical(stored).encode()) > MAX_PREVIEW_BYTES:
         raise ToolError("payload_too_large", "preview exceeds the size limit")
@@ -317,12 +326,18 @@ def _new_row(
     )
 
 
-def _staged(row: Action) -> dict[str, Any]:
+def _staged(row: Action, channel: str) -> dict[str, Any]:
     p = row.preview_json
+    # The browser reviews the full diff. MCP already pages through imports_preview.
+    if channel == "mcp" and row.tool == "imports_confirm":
+        p = {
+            "summary": p["summary"], "warnings": p["warnings"],
+            "row_count": p["context"]["row_count"], "skipped_count": p["context"]["skipped_count"],
+        }
+    else:
+        p = statement_preview.expand(p)
     return {
-        "action_id": row.id, "summary": p["summary"], "changes": p["changes"],
-        "warnings": p["warnings"], "context": p["context"],
-        **({"summaries": p["summaries"]} if "summaries" in p else {}),
+        **p, "action_id": row.id,
         "expires_at": row.expires_at.isoformat(), "requires_confirmation": True,
         # TBD-664: only the person, in the app, confirms a sensitive action.
         **({"requires_browser_confirmation": True} if row.risk == ActionRisk.SENSITIVE else {}),
@@ -428,7 +443,7 @@ async def propose(
         ActionMode.AUTO if auto else ActionMode.CONFIRM,
     )
     action_id = row.id
-    staged = _staged(row)
+    staged = _staged(row, ctx.channel)
     db.add(row)
     await db.commit()
     if not auto:
@@ -450,7 +465,7 @@ async def propose(
 
 # ── confirm / cancel ──────────────────────────────────────────────────────
 
-async def _explain_miss(ctx: ToolContext, user_id: int, action_id: str) -> None:
+async def _explain_miss(ctx: ToolContext, user_id: int, action_id: str, *, confirming: bool = False) -> dict:
     """The conditional UPDATE matched nothing: say why. Ownership is part of the
     lookup, so an id that is not yours is indistinguishable from one that does
     not exist."""
@@ -464,6 +479,10 @@ async def _explain_miss(ctx: ToolContext, user_id: int, action_id: str) -> None:
         raise ToolError("action_expired")
     if row.status == ActionStatus.PENDING and ctx.channel == "mcp" and row.risk == ActionRisk.SENSITIVE:
         raise _browser_only(row.id)  # left pending: the person can still confirm it in the app
+    # A browser retry after a lost response must not reopen a consumed statement.
+    if (confirming and ctx.channel == "in_app" and row.tool == "imports_confirm"
+            and row.status == ActionStatus.DONE):
+        return _done(action_id, row.preview_json, row.result_json)
     data = {"status": row.status.value, "result": row.result_json, "error_code": row.error_code}
     if row.status == ActionStatus.EXECUTING:
         raise ToolError("action_in_progress", data=data)
@@ -508,7 +527,7 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
     )
     await db.commit()
     if res.rowcount == 0:
-        await _explain_miss(ctx, user_id, action_id)
+        return await _explain_miss(ctx, user_id, action_id, confirming=True)
     row = (await db.execute(
         select(Action).where(Action.id == action_id).execution_options(populate_existing=True)
     )).scalar_one()
@@ -583,7 +602,7 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
                 status, error_code = ActionStatus.STALE, "preview_stale"
                 raised = ToolError(
                     "preview_stale", "the data changed since the preview",
-                    data=_staged(fresh),
+                    data=_staged(fresh, ctx.channel),
                 )
             else:
                 out = await registry.call_mapped(spec.execute, ctx, args)
@@ -606,6 +625,11 @@ async def confirm(ctx: ToolContext, action_id: str, *, scope: str | None) -> dic
             await finish()
     if raised is not None:
         raise raised
+    return _done(action_id, preview_json, result)
+
+
+def _done(action_id: str, preview_json: dict, result: dict | None) -> dict:
+    preview_json = statement_preview.expand(preview_json)
     return {
         "action_id": action_id, "status": "done", "summary": preview_json["summary"],
         "changes": preview_json["changes"], "warnings": preview_json["warnings"],

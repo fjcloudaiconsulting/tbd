@@ -36,7 +36,7 @@ from app.models.category import Category
 from app.models.category_rule import CategoryRule
 from app.models.cc_cycle_payment import CcCyclePayment
 from app.models.forecast_plan import ForecastPlan, ForecastPlanItem
-from app.models.import_batch import ImportBatch
+from app.models.import_batch import ImportBatch, ImportPreview
 from app.models.recurring import RecurringTransaction
 from app.models.scenario import PlanGoal, Scenario
 from app.models.tag import Tag, TransactionTag
@@ -88,6 +88,12 @@ async def _goals_follow_their_plan(db: AsyncSession, *, org_id: int) -> None:
     )
 
 
+async def _clear_import_previews(db: AsyncSession, org_id: int) -> int:
+    # At most one per user, keyed by user_id rather than a batch id.
+    result = await db.execute(delete(ImportPreview).where(ImportPreview.org_id == org_id))
+    return result.rowcount or 0
+
+
 async def wipe_org_data(
     db: AsyncSession, *, org_id: int
 ) -> dict[str, int]:
@@ -120,6 +126,7 @@ async def wipe_org_data(
     counts["scenarios"] = (
         await db.execute(delete(Scenario).where(Scenario.org_id == org_id))
     ).rowcount or 0
+    counts["import_previews"] = await _clear_import_previews(db, org_id)
     counts["agent_pending_actions"] = (
         await db.execute(
             delete(AgentPendingAction).where(AgentPendingAction.org_id == org_id)
@@ -327,6 +334,7 @@ async def reset_org_data(
     counts["scenarios"] = await _batch_delete_by_pk(
         db, Scenario, org_id, "scenarios", batch_size
     )
+    counts["import_previews"] = await _clear_import_previews(db, org_id)
     counts["agent_pending_actions"] = await _batch_delete_by_pk(
         db, AgentPendingAction, org_id, "agent_pending_actions", batch_size
     )

@@ -485,9 +485,7 @@ jobs:
       #
       # Six shards ran with `--cov`; a single shard's figure is a slice, not
       # a number, so the six `.coverage.<group>` data files are combined here
-      # into one report. No coverage threshold and no badge — measure first,
-      # look at the real numbers before advertising anything on a public
-      # README.
+      # into one number. No coverage threshold.
       - name: Download shard coverage data
         if: ${{ needs.changes.outputs.backend == 'true' && github.event_name != 'pull_request' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -510,13 +508,9 @@ jobs:
         run: |
           pip install coverage==7.16.2
           coverage combine ../cov/coverage-*
-          coverage report > /tmp/coverage.txt
-          {
-            echo "## Backend coverage"
-            echo '```'
-            tail -25 /tmp/coverage.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          # Total only, no per-file lines: see scripts/ci/update-coverage-badge.sh.
+          total=$(coverage report --format=total)
+          echo "Backend coverage: $total%" >> "$GITHUB_STEP_SUMMARY"
 
       # TBD-500: publish the NUMBER ONLY to a shields.io gist endpoint. Never on
       # a PR -- the badge tracks `main`. Fails soft in the script as well as

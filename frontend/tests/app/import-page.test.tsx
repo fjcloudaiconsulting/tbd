@@ -9,6 +9,8 @@ import type { ImportConfirmResponse, ImportPreviewResponse, ImportPreviewRow, Oc
 
 // Mock Next.js navigation hooks. The page uses both useRouter and
 // useSearchParams; the latter must implement .get().
+vi.mock("@/lib/hooks/use-ai-status", () => ({ useAiStatus: () => ({ agent: { entitled: true } }) }));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => ({ get: () => null }),
@@ -688,6 +690,51 @@ describe("ImportPage transfer pill column", () => {
     expect(body.rows[0].pair_with_transaction_id).toBeNull();
     expect(body.rows[0].duplicate_of_transaction_id).toBeNull();
     expect(body.rows[0].recategorize).toBe(true);
+  });
+
+  it("routes OFX uploads to the OFX parser and keeps bank identifiers in the app payload", async () => {
+    const row = baseRow({ fitid: "statement-line", bank_id: "bank", account_type_ofx: "CHECKING" });
+    serve([
+      { path: "/api/v1/accounts", body: [ACCOUNT] },
+      { path: "/api/v1/categories", body: [CATEGORY_EXP] },
+      { path: "/api/v1/import/ofx/preview", method: "POST",
+        body: { ...basePreview([row]), source_format: "ofx", file_name: "bank.OFX" } },
+      { path: "/api/v1/import/handoff", method: "POST", body: { preview_id: "a".repeat(64) } },
+    ]);
+    render(<ImportPage />);
+    const upload = await screen.findByRole("button", { name: /upload & preview/i });
+    fireEvent.change(screen.getByLabelText(/CSV, OFX or ABN/i), { target: { files: [new File([""], "bank.OFX")] } });
+    fireEvent.click(upload);
+    await screen.findByText("bank.OFX");
+    fireEvent.change(document.getElementById("import-default-category")!, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Share preview" }));
+    await screen.findByText("Copy ID");
+    const [, init] = vi.mocked(apiFetch).mock.calls.find(([url]) => url.endsWith("/handoff"))!;
+    expect(JSON.parse(init?.body as string)).toMatchObject({
+      source_format: "ofx", rows: [{ fitid: "statement-line", bank_id: "bank", account_type_ofx: "CHECKING" }],
+    });
+  });
+
+  it("shares only on request, reusing the reviewed payload and key for direct import", async () => {
+    const id = "b".repeat(64);
+    await renderAndPreview(basePreview([baseRow()]), [
+      { path: "/api/v1/import/handoff", method: "POST", body: { preview_id: id } },
+      { path: "/api/v1/import/confirm", method: "POST", body: {
+        imported_count: 1, paired_count: 0, dropped_duplicate_count: 0,
+        skipped_count: 0, error_count: 0, errors: [], import_id: 7,
+      } },
+    ]);
+    const calls = vi.mocked(apiFetch).mock.calls;
+    expect(calls.some(([url]) => url.endsWith("/handoff"))).toBe(false);
+    fireEvent.change(document.getElementById("import-default-category")!, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Share preview" }));
+    expect(await screen.findByText(id)).toBeVisible();
+    expect(calls.some(([url]) => url.endsWith("/confirm"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /import 1 transaction/i }));
+    await screen.findByText(/import complete/i);
+    const bodies = calls.filter(([url]) => /\/(handoff|confirm)$/.test(url)).map(([, init]) => init?.body);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toEqual(bodies[1]);
   });
 
   it("a retried confirm reuses the preview's idempotency key (TBD-737)", async () => {

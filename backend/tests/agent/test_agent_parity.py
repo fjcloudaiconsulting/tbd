@@ -35,17 +35,17 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 # Ratchet: gaps may only go DOWN. Closing one (a tool now mirrors the route)
 # lowers this number in the same PR (equality, so a silent deletion fails);
 # raising it needs an architect ruling.
-MAX_GAPS = 4
+MAX_GAPS = 0
 
-AGENT_PARITY_GAPS: dict[tuple[str, str], str] = {
-    # TBD-670
-    ("POST", "/api/v1/import/confirm"): "TBD-670",
-    ("POST", "/api/v1/import/ofx/preview"): "TBD-670",
-    ("POST", "/api/v1/import/preview"): "TBD-670",
-    ("POST", "/api/v1/import/tab/preview"): "TBD-670",
-}
+AGENT_PARITY_GAPS: dict[tuple[str, str], str] = {}
 
 PARITY_EXEMPT: dict[tuple[str, str], str] = {
+    # TBD-670: only the app accepts files and editable transaction rows.
+    ("POST", "/api/v1/import/preview"): "CSV file upload in the app",
+    ("POST", "/api/v1/import/ofx/preview"): "OFX file upload in the app",
+    ("POST", "/api/v1/import/tab/preview"): "TAB file upload in the app",
+    ("POST", "/api/v1/import/handoff"): "only the user selects which reviewed rows to share",
+    ("POST", "/api/v1/import/confirm"): "editable rows are app-only, imports_confirm takes a reference",
     ("PATCH", "/api/v1/dashboard"): "layout is a UI arrangement",
     ("POST", "/api/v1/announcements/{announcement_id}/dismiss"): "read-state of UI chrome",
     ("POST", "/api/v1/notifications/mark-seen"): "read-state of UI chrome",
@@ -134,6 +134,11 @@ def test_gaps_ratchet_only_goes_down():
 
 def test_exempt_list_is_pinned():
     assert set(PARITY_EXEMPT) == {
+        ("POST", "/api/v1/import/preview"),
+        ("POST", "/api/v1/import/ofx/preview"),
+        ("POST", "/api/v1/import/tab/preview"),
+        ("POST", "/api/v1/import/handoff"),
+        ("POST", "/api/v1/import/confirm"),
         ("PATCH", "/api/v1/dashboard"),
         ("POST", "/api/v1/announcements/{announcement_id}/dismiss"),
         ("POST", "/api/v1/notifications/mark-seen"),
