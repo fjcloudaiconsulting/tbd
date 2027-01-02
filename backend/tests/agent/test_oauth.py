@@ -1387,3 +1387,28 @@ async def test_f11_a_consent_version_bump_pauses_dispatch_mcp_and_refresh_togeth
             "x-forwarded-for": "203.0.113.7"})
     assert r.status_code == 403 and r.json()["error"]["data"] == {"code": "ai_off"}
     assert _err(await _refresh(client, g["refresh_token"])) == (400, "invalid_grant")
+
+
+async def test_mcp_access_expires_refreshes_and_stops_on_user_revocation(factory, client, monkeypatch):
+    """The same grant must work across both apps, including revocation after rotation."""
+    from app import mcp_main
+
+    monkeypatch.setattr(mcp_main, "session_factory", factory)
+    grant = await _connected(factory, client)
+    row = await _one(factory, grant["uid"])
+    async with AsyncClient(transport=ASGITransport(app=mcp_main.app), base_url="http://t") as mc:
+        async def list_tools(token):
+            return await mc.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                                 headers={"Authorization": f"Bearer {token}"})
+
+        first = await list_tools(grant["access_token"])
+        assert first.json()["result"]["tools"]
+        await _lapse_access(factory, grant["uid"])
+        assert (await list_tools(grant["access_token"])).status_code == 401
+
+        rotated = (await _refresh(client, grant["refresh_token"])).json()
+        assert (await list_tools(rotated["access_token"])).json()["result"]["tools"]
+        revoked = await client.delete(f"/api/v1/agent/tokens/{row.id}", headers=grant["h"])
+        assert revoked.is_success
+        assert (await list_tools(rotated["access_token"])).status_code == 401
+        assert _err(await _refresh(client, rotated["refresh_token"])) == (400, "invalid_grant")
