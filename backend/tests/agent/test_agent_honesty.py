@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from sqlalchemy import JSON, delete, func, select, update
 
 from app._time import utcnow_naive
-from app.agent import actions, registry
+from app.agent import actions, registry, statement_preview
 from app.config import settings as app_settings
 from app.agent.registry import Change, Preview, ToolSpec
 from app.models import Account, AccountType, Organization
@@ -262,7 +262,7 @@ def _private_statement_fields(w, org_id, table, id_):
     (key,) = w.pre["import_previews"].keys() - w.post["import_previews"].keys()
     snapshot = w.pre["import_previews"][key]
     assert snapshot["org_id"] == org_id
-    body = ImportConfirmRequest.model_validate(snapshot["payload"])
+    body = ImportConfirmRequest.model_validate(snapshot["payload"]["body"])
     active = [r for r in body.rows if not r.skip]
     if table == "transactions":
         return {"fitid": active[int(id_.removeprefix("new:"))].fitid}
@@ -487,9 +487,9 @@ async def honest_run(factory, windows, uid, tool, args, org_id, *, auto_token=No
     async with factory() as db:
         row = await db.get(AgentPendingAction, out["action_id"])
     assert row.status.value == "done"
-    check_all(windows, row.preview_json["changes"], org_id, row.risk.value,
-              row.preview_json.get("summaries", ()))
-    return row.preview_json["changes"]
+    preview = statement_preview.expand(row.preview_json)
+    check_all(windows, preview["changes"], org_id, row.risk.value, preview.get("summaries", ()))
+    return preview["changes"]
 
 
 # ── T-A9 / T-A9b / T-A9c: the shipped write tools ─────────────────────────

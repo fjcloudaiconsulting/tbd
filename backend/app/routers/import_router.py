@@ -229,7 +229,13 @@ async def read_preview(
 ):
     """Keep the reference out of request URLs and the response out of caches."""
     response.headers["Cache-Control"] = "no-store"
-    return await import_preview.page(db, user.org_id, user.id, preview_id, offset)
+    from app.routers.agent import _http
+
+    try:
+        args = {"preview_id": preview_id, "offset": offset}
+        return (await registry.invoke(db, user, "imports_preview", args, channel="in_app"))["data"]
+    except registry.ToolError as exc:
+        raise _http(exc) from None
 
 
 @router.post("/handoff/propose")

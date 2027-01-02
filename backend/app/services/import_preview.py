@@ -1,5 +1,7 @@
 """Temporary, user-selected statement rows. The upload never enters this store."""
 import datetime
+import hashlib
+import json
 import secrets
 
 from sqlalchemy import delete, select
@@ -14,6 +16,12 @@ from app.services.exceptions import NotFoundError, ValidationError
 TTL = datetime.timedelta(minutes=15)
 PAGE_ROWS = 20
 MAX_BYTES = 1024 * 1024
+UNAVAILABLE = "Import preview (expired, replaced or already used)"
+
+
+def _reference(payload: dict) -> str:
+    # Bind even non-displayed fields and the app replay key to this one share.
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 async def stage(
@@ -24,11 +32,12 @@ async def stage(
     if not any(not row.skip for row in body.rows):
         raise ValidationError("Select at least one row.")
     await transaction_service.validate_account(db, body.account_id, org_id)
-    ref = ImportReference(preview_id=secrets.token_hex(32))
+    payload = {"nonce": secrets.token_hex(32), "body": body.model_dump(mode="json", exclude_defaults=True)}
+    ref = ImportReference(preview_id=_reference(payload))
     await db.execute(delete(ImportPreview).where(ImportPreview.user_id == user_id))
     db.add(ImportPreview(
         user_id=user_id, org_id=org_id, preview_id=ref.preview_id,
-        expires_at=utcnow_naive() + TTL, payload=body.model_dump(mode="json", exclude_defaults=True),
+        expires_at=utcnow_naive() + TTL, payload=payload,
     ))
     await db.commit()
     return ref
@@ -43,15 +52,16 @@ async def load(
     ).execution_options(populate_existing=True)
     stored = await db.scalar(query.with_for_update() if lock else query)
     if stored is None or stored.expires_at <= utcnow_naive():
-        raise NotFoundError("Import preview")
-    body = ImportConfirmRequest.model_validate(stored.payload)
+        raise NotFoundError(UNAVAILABLE)
+    if not secrets.compare_digest(_reference(stored.payload), preview_id):
+        raise NotFoundError(UNAVAILABLE)
+    body = ImportConfirmRequest.model_validate(stored.payload["body"])
     if await import_service.find_keyed_batch(db, org_id, body.idempotency_key):
-        raise NotFoundError("Import preview")
+        raise NotFoundError(UNAVAILABLE)
     return body
 
 
-async def page(db: AsyncSession, org_id: int, user_id: int, preview_id: str, offset: int) -> dict:
-    body = await load(db, org_id, user_id, preview_id)
+def page(body: ImportConfirmRequest, offset: int) -> dict:
     active = [r for r in body.rows if not r.skip]
     end = offset + PAGE_ROWS
     return {
@@ -74,6 +84,6 @@ async def consume(db: AsyncSession, org_id: int, user_id: int, preview_id: str) 
         ImportPreview.preview_id == preview_id, ImportPreview.expires_at > utcnow_naive(),
     ))
     if removed.rowcount != 1:
-        raise NotFoundError("Import preview")
+        raise NotFoundError(UNAVAILABLE)
     result = await import_service.apply_statement(db, org_id, user_id, body)
     return result.model_dump(mode="json")

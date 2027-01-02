@@ -422,7 +422,6 @@ async def build_preview(
         "import.preview.matched",
         extra={
             "org_id": org_id,
-            "file_name": file_name,
             "auto_paired": auto_paired_count,
             "suggested": suggested_pair_count,
             "multi_candidate": multi_candidate_count,

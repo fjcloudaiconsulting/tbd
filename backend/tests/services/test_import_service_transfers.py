@@ -421,7 +421,7 @@ async def test_summary_counters_match_per_row_actions_and_emit_metric(
     assert len(matched_calls) == 1, "exactly one matched-summary event per preview"
     kwargs = matched_calls[0]
     assert kwargs["org_id"] == seed["org_id"]
-    assert kwargs["file_name"] == "t.csv"
+    assert "file_name" not in kwargs
     assert kwargs["auto_paired"] == 1
     assert kwargs["suggested"] == 1
     assert kwargs["multi_candidate"] == 0
