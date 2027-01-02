@@ -7,7 +7,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { statementChanges } from "./StatementChanges";
 import { AlertTriangle, ArrowRight, Check } from "lucide-react";
 
 import { ApiResponseError, apiFetch, extractErrorMessage } from "@/lib/api";
@@ -226,11 +225,9 @@ export default function PreviewCard({
         )}
       </div>
 
-      {(tool === "imports_confirm" ? statementChanges(action) : null) ?? (
-        <dl className="mt-3 divide-y divide-border-subtle border-y border-border-subtle">
-          {action.changes.map((c, i) => changeRow(c, i, shape.named(c), shape.deleted(c)))}
-        </dl>
-      )}
+      <dl className="mt-3 divide-y divide-border-subtle border-y border-border-subtle">
+        {action.changes.map((c, i) => changeRow(c, i, shape.named(c), shape.deleted(c)))}
+      </dl>
 
       {summaries.map((s, i) => {
         const id = `${headingId}-summary-${i}`;
