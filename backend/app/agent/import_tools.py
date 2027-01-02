@@ -1,12 +1,20 @@
 """Sensitive tools for bank rows already imported through the app."""
 from app.agent.actions import listed_in_full
-from app.agent.registry import Change, Preview, ToolContext, ToolError, register
+from app.agent.registry import (
+    Change,
+    Preview,
+    ToolContext,
+    ToolError,
+    ToolSpec,
+    register,
+)
 from app.agent.route_tool import _disclose, route_tool
 from app.agent.sensitive_tools import CONFIRM, MONEY, _currencies
 from app.models import Account, Transaction
 from app.models.import_batch import ImportBatch
 from app.models.user import Role
-from app.routers import import_router, transactions
+from app.routers import transactions
+from app.schemas.import_reconciliation import ReconcileBatchRequest
 from app.services import reconciliation_service as reconciliation
 
 
@@ -45,7 +53,19 @@ async def _preview(ctx: ToolContext, summary: str, projection: reconciliation.Re
     )
 
 
-async def _reconcile_preview(ctx: ToolContext, args) -> Preview:
+# The upload router requires multipart parsing, which the MCP image excludes.
+class ReconcileArgs(ReconcileBatchRequest):
+    import_id: int
+
+
+async def _reconcile_execute(ctx: ToolContext, args: ReconcileArgs) -> dict:
+    response = await reconciliation.reconcile_request(
+        ctx.db, org_id=ctx.org_id, batch_id=args.import_id, request=args,
+    )
+    return response.model_dump(mode="json")
+
+
+async def _reconcile_preview(ctx: ToolContext, args: ReconcileArgs) -> Preview:
     projection = await reconciliation.preview_reconciliation(
         ctx.db, org_id=ctx.org_id, batch_id=args.import_id, transitions=args.transitions,
     )
@@ -60,16 +80,16 @@ async def _unbind_preview(ctx: ToolContext, args) -> Preview:
     return await _preview(ctx, "Unbind a bank transaction from a recurring payment", projection)
 
 
-register(route_tool(
-    name="imports_reconcile", risk="sensitive", router=import_router.router,
-    method="POST", path="/api/v1/import/{import_id}/reconcile",
-    fields=("transitions",), required=("transitions",), product_area=None, min_role=Role.MEMBER,
+register(ToolSpec(
+    name="imports_reconcile", risk="sensitive", args=ReconcileArgs,
+    mirrors_route=("POST", "/api/v1/import/{import_id}/reconcile"),
+    product_area=None, min_role=Role.MEMBER,
     description=(
         "Reconcile rows of a statement already imported in the app. Supply ordered transitions. "
         "Only edited takes edits and only matched takes match_with_transaction_id. "
         f"Matching can settle a pending transaction or recurring payment. {CONFIRM}"
     ),
-    preview=_reconcile_preview,
+    preview=_reconcile_preview, execute=_reconcile_execute,
 ))
 
 register(route_tool(
