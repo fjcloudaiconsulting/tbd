@@ -415,6 +415,68 @@ async def test_two_matches_of_one_bank_row_settle_one_hand_entry(factory, same_t
     assert balance == Decimal("-25.00")
 
 
+@pytest.mark.parametrize("unbind", [False, True])
+async def test_import_tool_repreview_locks_current_rows_until_execute(factory, unbind):
+    """A confirm with an old snapshot must see a concurrent edit and keep the
+    rows locked until the REST handler applies the changes on the card."""
+    from app.agent import registry
+
+    seed = await _seed(factory, next_due=JUN_1, generate_today=JUN_1)
+    async with factory() as db:
+        occ = await db.scalar(select(Transaction).where(Transaction.recurring_id == seed["recurring_id"]))
+        bank = Transaction(
+            org_id=seed["org_id"], account_id=seed["account_id"], category_id=seed["category_id"],
+            description="Bank", amount=Decimal("100.00"), type=TransactionType.EXPENSE,
+            status=TransactionStatus.SETTLED, date=JUN_1, settled_date=JUN_1, is_imported=True,
+            import_batch_id=seed["batch_id"], reconciliation_state="pending_review",
+        )
+        db.add(bank)
+        (await db.get(Account, seed["account_id"])).balance -= bank.amount
+        batch = await db.get(ImportBatch, seed["batch_id"])
+        batch.row_count, batch.pending_count = 1, 1
+        await db.commit()
+        transition = ReconciliationTransition(
+            transaction_id=bank.id, to_state=ReconciliationState.MATCHED, match_with_transaction_id=occ.id,
+        )
+        if unbind:
+            await reconciliation_service.reconcile_request(
+                db, org_id=seed["org_id"], batch_id=batch.id,
+                request=ReconcileBatchRequest(transitions=[transition]),
+            )
+            tool = registry.get_tool("transactions_unbind")
+            args = tool.args(transaction_id=bank.id)
+        else:
+            tool = registry.get_tool("imports_reconcile")
+            args = tool.args(import_id=batch.id, transitions=[transition])
+
+    async with factory() as db:
+        user = await db.get(User, seed["user_id"])
+        ctx = registry.ToolContext(db, user, seed["org_id"], "in_app", None)
+        stale = await db.get(Transaction, bank.id)
+        async with factory() as other:
+            edited = await other.get(Transaction, bank.id)
+            if unbind:
+                edited.bind_prev_amount = Decimal("99.00")
+            else:
+                edited.amount = Decimal("99.00")
+                (await other.get(Account, seed["account_id"])).balance += Decimal("1.00")
+            await other.commit()
+        assert (stale.bind_prev_amount if unbind else stale.amount) != Decimal("99.00")
+        preview = await tool.preview(ctx, args)
+        field = "bind_prev_amount" if unbind else "amount"
+        change = next(c for c in preview.changes if c.field == field)
+        assert (change.before if unbind else change.after) == "99.00"
+        for model, key in [(ImportBatch, batch.id), (Transaction, bank.id),
+                           (Transaction, occ.id), (Account, seed["account_id"])]:
+            async with factory() as other:
+                with pytest.raises(OperationalError) as err:
+                    await other.scalar(select(model).where(model.id == key).with_for_update(nowait=True))
+            assert err.value.orig.args[0] == 3572
+        await tool.execute(ctx, args)
+    balance, rows = await _state(factory, seed)
+    assert balance == _counted(rows)
+
+
 # ── TBD-926: one lock order, template -> its rows -> account ──
 
 

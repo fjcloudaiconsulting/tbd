@@ -26,6 +26,17 @@ describe("present (TBD-664)", () => {
     expect(changeValue(counter, "after", undefined, {})).toBe("−1");
   });
 
+  it("names the bank link and the payment values saved for unbinding", () => {
+    expect(toolLabel("imports_reconcile")).toBe("Reconcile imported transactions");
+    expect(actionHeadline("transactions_unbind", "s", [])).toBe("Unbind a bank transaction from a recurring payment");
+    const link = c({ field: "bound_bank_tx_id", after: 12 });
+    expect(changeLabel(link)).toBe("Settled by bank transaction");
+    expect(changeValue(link, "after", undefined, {})).toBe("transaction #12");
+    const saved = c({ field: "bind_prev_amount", before: "9.99", currency: "EUR" });
+    expect(changeLabel(saved)).toBe("Saved payment amount");
+    expect(changeValue(saved, "before", undefined, {})).toBe("€9.99");
+  });
+
   it("a row a change would create has no link yet", () => {
     expect(drillDown(c({ id: "new:1" }))).toBeNull();
     expect(drillDown(c({ id: 7 }))?.href).toBe("/transactions?transaction_id=7");

@@ -151,6 +151,8 @@ _DOMAIN_ROUTES: dict[str, str] = {
     "/api/v1/settings/billing-cycle": "recurring_and_billing",
     "/api/v1/settings/billing-period": "recurring_and_billing",
     "/api/v1/settings/billing-periods": "recurring_and_billing",
+    "/api/v1/import": "imports",
+    "/api/v1/transactions/{transaction_id}/unbind": "imports",
     "/api/v1/transactions": "transactions",
 }
 

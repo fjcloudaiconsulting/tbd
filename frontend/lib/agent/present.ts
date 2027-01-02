@@ -36,6 +36,8 @@ const TOOL_LABELS: Record<string, string> = {
   transactions_delete: "Delete a transaction",
   transactions_transfer: "Move money between accounts",
   transactions_pair: "Pair two transactions as a transfer",
+  imports_reconcile: "Reconcile imported transactions",
+  transactions_unbind: "Unbind a bank transaction from a recurring payment",
   transactions_unpair: "Unpair two transfer transactions",
   recurring_list: "Looked up recurring transactions",
   recurring_create: "Add a recurring transaction",
@@ -203,6 +205,11 @@ const FIELD_LABELS: Record<string, string> = {
   "transactions.type": "Type",
   "transactions.status": "Status",
   "transactions.linked_transaction_id": "Linked to",
+  "transactions.bound_bank_tx_id": "Settled by bank transaction",
+  "transactions.bind_prev_amount": "Saved payment amount",
+  "transactions.bind_prev_status": "Saved payment status",
+  "transactions.bind_prev_date": "Saved payment date",
+  "transactions.bind_prev_settled_date": "Saved settlement date",
   "transactions.reconciliation_state": "Import review",
   "transaction_tags.transaction_id": "Transaction",
   "transaction_tags.tag_id": "Tag",
@@ -363,6 +370,7 @@ export function changeValue(
     return n === 1 ? "1 widget" : `${n} widgets`;
   }
   if (c.entity === "user_notification_preferences") return v === true ? "On" : "Off";
+  if (c.field === "bound_bank_tx_id") return `transaction #${text(v)}`;
   if (c.field === "linked_transaction_id") return isNew(v) ? "the other new transaction" : `transaction #${text(v)}`;
   if (c.field === "account_id") return `account #${text(v)}`;
   if (c.field === "recurring_id") return `recurring transaction #${text(v)}`;
