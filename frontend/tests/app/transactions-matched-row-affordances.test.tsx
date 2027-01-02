@@ -46,7 +46,7 @@
  *    (docs/product/PRODUCT.md WCAG 2.2 AA).
  */
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import TransactionsPage from "@/app/transactions/page";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -260,24 +260,17 @@ describe("TBD-289 — reconcile-matched row affordances", () => {
     const mobileBadge = screen.getByTestId(`matched-badge-mobile-${MATCHED.id}`);
 
     for (const badge of [desktopBadge, mobileBadge]) {
-      expect(badge.textContent).toContain("Matched");
-      // TBD-295: the row is a DUPLICATE and is out of balances and reports.
-      // The old copy ("Linked to another transaction.") said neither.
-      expect(badge.getAttribute("title")).toBe(
-        "Marked as a duplicate of another transaction. It is excluded from balances and reports.",
-      );
+      expect(badge.textContent).toBe("Matched");
+      // TBD-389: the explanation is delivered through the Tooltip bubble, not
+      // through `title` and not through an sr-only span inside the badge —
+      // keeping either beside the bubble announces the sentence twice (or, for
+      // `title`, never on touch). The Tooltip wiring is fenced below.
+      expect(badge.getAttribute("title")).toBeNull();
+      expect(badge.querySelector(".sr-only")).toBeNull();
       // The copy must not name reconciliation: the flag is "linked but not
       // reciprocally", which is also true of a self-linked, cross-org or
       // chained row that reconciliation never touched.
       expect(badge.textContent).not.toMatch(/reconcil/i);
-      expect(badge.getAttribute("title")).not.toMatch(/reconcil/i);
-      // WCAG 2.2 AA: `title` alone has no accessible name on touch and is
-      // largely skipped by screen readers. The explanation must reach the
-      // accessibility tree by text — still true now the element is focusable.
-      const srOnly = badge.querySelector(".sr-only");
-      expect(srOnly).not.toBeNull();
-      expect(srOnly?.textContent).toMatch(/duplicate of another transaction/i);
-      expect(srOnly?.textContent).toMatch(/balances and reports/i);
       // THE REVERSAL: it is a link, and it points at the canonical twin.
       expect(badge.tagName).toBe("A");
       expect(badge.getAttribute("href")).toBe(
@@ -441,5 +434,148 @@ describe("TBD-289 — reconcile-matched row affordances", () => {
     expect(screen.getByTestId(`matched-badge-${MATCHED.id}`)).toBeTruthy();
     expect(screen.queryByTestId(`matched-badge-${ORDINARY.id}`)).toBeNull();
     expect(screen.queryByTestId(`matched-badge-${TRANSFER_LEG.id}`)).toBeNull();
+  });
+});
+
+/**
+ * TBD-389 — the Matched badge explains itself through `Tooltip`, as the
+ * Excluded badge beside it does (TBD-309).
+ *
+ * Each fence names the wrong implementation it kills:
+ *
+ *  1. Keyboard (focus) opens the explanation on the LINK badge, in BOTH
+ *     render trees separately.
+ *     Kills: wrapping the desktop tree only; or leaving the badge on `title`
+ *     (focus then wires no `aria-describedby` and opens no bubble).
+ *  2. Tap (click) opens it on the LINK badge, in BOTH trees separately.
+ *     Kills: wiring hover/focus only, or forgetting the mobile twin.
+ *  3. The inert SELF-LINKED variant is reachable by focus and by click, in
+ *     BOTH trees.
+ *     Kills: `tabIndex` omitted on the span (Tooltip wires no
+ *     `aria-describedby` and there is no keyboard path).
+ *  4. The explanation is announced once, not twice.
+ *     Kills: keeping the sr-only span or the `title` attribute beside the
+ *     bubble; the badge's text must be bare "Matched".
+ *  5. The link variant gets no second focus stop.
+ *     Kills: adding a separate `?` tooltip trigger button beside the Link.
+ */
+describe("TBD-389 — Matched badge explanation through Tooltip", () => {
+  const EXPLANATION =
+    "Marked as a duplicate of another transaction. It is excluded from balances and reports.";
+
+  function expectSingleBubbleCopy() {
+    const bubbles = screen.getAllByTestId("tooltip-bubble");
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0].getAttribute("role")).toBe("tooltip");
+    expect(bubbles[0].textContent).toContain(EXPLANATION);
+    expect(bubbles[0].textContent).not.toMatch(/reconcil/i);
+    return bubbles[0];
+  }
+
+  it("opens by keyboard (focus) on the LINK badge in each tree separately", async () => {
+    setupApiFetch([MATCHED]);
+    render(<TransactionsPage />);
+    await screen.findAllByText(MATCHED.description);
+
+    for (const testid of [
+      `matched-badge-${MATCHED.id}`,
+      `matched-badge-mobile-${MATCHED.id}`,
+    ]) {
+      const badge = screen.getByTestId(testid);
+      expect(badge.tagName).toBe("A");
+      expect(badge.textContent).toBe("Matched");
+
+      fireEvent.focus(badge);
+      await waitFor(() => expect(badge.getAttribute("aria-describedby")).toBeTruthy());
+      const bubble = expectSingleBubbleCopy();
+      expect(badge.getAttribute("aria-describedby")).toBe(bubble.id);
+      // Announced once: the sentence lives in the bubble, not in the badge.
+      expect(badge.getAttribute("title")).toBeNull();
+      expect(badge.querySelector(".sr-only")).toBeNull();
+
+      fireEvent.blur(badge);
+      await waitFor(() => expect(screen.queryAllByTestId("tooltip-bubble")).toHaveLength(0));
+      expect(badge.getAttribute("aria-describedby")).toBeNull();
+    }
+  });
+
+  it("opens by tap (click) on the LINK badge in each tree separately", async () => {
+    setupApiFetch([MATCHED]);
+    render(<TransactionsPage />);
+    await screen.findAllByText(MATCHED.description);
+
+    for (const testid of [
+      `matched-badge-${MATCHED.id}`,
+      `matched-badge-mobile-${MATCHED.id}`,
+    ]) {
+      const badge = screen.getByTestId(testid);
+
+      fireEvent.click(badge);
+      await waitFor(() => expect(badge.getAttribute("aria-describedby")).toBeTruthy());
+      const bubble = expectSingleBubbleCopy();
+      expect(badge.getAttribute("aria-describedby")).toBe(bubble.id);
+      // Still the link: the Tooltip wrapper does not replace navigation.
+      expect(badge.tagName).toBe("A");
+      expect(badge.getAttribute("href")).toBe(
+        `/transactions?transaction_id=${MATCHED.linked_transaction_id}`,
+      );
+
+      fireEvent.click(badge);
+      await waitFor(() => expect(screen.queryAllByTestId("tooltip-bubble")).toHaveLength(0));
+    }
+  });
+
+  it("opens by focus and by click on the inert SELF-LINKED badge in each tree", async () => {
+    setupApiFetch([SELF_LINKED]);
+    render(<TransactionsPage />);
+    await screen.findAllByText(SELF_LINKED.description);
+
+    for (const testid of [
+      `matched-badge-${SELF_LINKED.id}`,
+      `matched-badge-mobile-${SELF_LINKED.id}`,
+    ]) {
+      const badge = screen.getByTestId(testid);
+      expect(badge.tagName).toBe("SPAN");
+      expect(badge.textContent).toBe("Matched");
+      expect(badge.getAttribute("title")).toBeNull();
+      expect(badge.querySelector(".sr-only")).toBeNull();
+
+      // Keyboard path. Kills omitting `tabIndex={0}`: Tooltip wires
+      // `aria-describedby` onto the first FOCUSABLE descendant, so a plain
+      // span gets neither the attribute nor a keyboard path.
+      fireEvent.focus(badge);
+      await waitFor(() => expect(badge.getAttribute("aria-describedby")).toBeTruthy());
+      const bubble = expectSingleBubbleCopy();
+      expect(badge.getAttribute("aria-describedby")).toBe(bubble.id);
+      fireEvent.blur(badge);
+      await waitFor(() => expect(screen.queryAllByTestId("tooltip-bubble")).toHaveLength(0));
+
+      // Tap path.
+      fireEvent.click(badge);
+      await waitFor(() => expect(badge.getAttribute("aria-describedby")).toBeTruthy());
+      expectSingleBubbleCopy();
+      fireEvent.click(badge);
+      await waitFor(() => expect(screen.queryAllByTestId("tooltip-bubble")).toHaveLength(0));
+    }
+  });
+
+  it("adds no second focus stop to the link variant", async () => {
+    setupApiFetch([MATCHED]);
+    render(<TransactionsPage />);
+    await screen.findAllByText(MATCHED.description);
+
+    for (const testid of [
+      `matched-badge-${MATCHED.id}`,
+      `matched-badge-mobile-${MATCHED.id}`,
+    ]) {
+      const badge = screen.getByTestId(testid);
+      const wrapper = badge.closest('[data-testid="tooltip-trigger-wrapper"]');
+      expect(wrapper).not.toBeNull();
+      const focusables = wrapper!.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]',
+      );
+      expect(focusables).toHaveLength(1);
+      expect(focusables[0]).toBe(badge);
+    }
   });
 });
