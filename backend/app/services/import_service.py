@@ -850,6 +850,9 @@ async def apply_statement(
 ) -> ImportConfirmResponse:
     """One action transaction. No chunk commits, fallback rows or implicit learning."""
     rows = statement_rows(body)
+    # Lock before the batch FK takes a shared account lock. A competing app
+    # insert can hold the same shared lock while waiting for our unique key.
+    await get_account_for_update(db, body.account_id, org_id)
     batch_id, _ = await _claim_confirm(
         db, org_id=org_id, user_id=user_id, body=body, key=body.idempotency_key,
         request_hash=_confirm_request_hash(body), atomic=True,
