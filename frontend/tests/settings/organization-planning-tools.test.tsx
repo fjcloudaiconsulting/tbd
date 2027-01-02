@@ -94,7 +94,6 @@ function setAuth(budgets: boolean, forecast = true) {
     features: {
       reports: false,
       plans: false,
-      customDashboard: false,
       forecast,
       budgets,
     },

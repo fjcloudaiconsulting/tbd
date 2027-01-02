@@ -9,7 +9,7 @@
  * the admin who switched Budgets off kept `budgets: true` in context for the
  * rest of the session: the nav entry survived and linked to a page that 404s
  * into an error banner rather than the notice, and on an org with
- * `customDashboard:false` the legacy dashboard's `/api/v1/budgets` fetch — part
+ * the dashboard's `/api/v1/budgets` fetch — part
  * of a `Promise.all` — rejected and painted "Failed to load dashboard data"
  * over a deliberate setting. That is precisely what the G6 fetch skip exists to
  * prevent, reached through the happy path.
@@ -97,7 +97,6 @@ function wireApi() {
         features: {
           reports: false,
           plans: false,
-          custom_dashboard: false,
           forecast: true,
           budgets: budgetsOnServer,
         },

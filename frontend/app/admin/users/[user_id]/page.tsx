@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import AdminEmailChangeModal from "@/components/admin/AdminEmailChangeModal";
+import AdminPasswordResetModal from "@/components/admin/AdminPasswordResetModal";
 import AppShell from "@/components/AppShell";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import HelpAnchor from "@/components/HelpAnchor";
@@ -98,6 +99,7 @@ export default function AdminUserDetailPage() {
   const [deleteError, setDeleteError] = useState("");
   const [emailChangeOpen, setEmailChangeOpen] = useState(false);
   const [emailChangePrefill, setEmailChangePrefill] = useState("");
+  const [passwordResetOpen, setPasswordResetOpen] = useState(false);
   const [recoveryError, setRecoveryError] = useState("");
   const [cancellingClaim, setCancellingClaim] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -137,6 +139,21 @@ export default function AdminUserDetailPage() {
       ? "Platform superadmins cannot have their email repointed from this page."
       : !detail.is_active
       ? "This user is inactive. Reactivate them via the org members page first."
+      : null
+    : "Loading user…";
+
+  // Mirror of the password-reset handler's preconditions, in the SAME order
+  // it evaluates them, so the operator is not walked into a guaranteed 409.
+  // Note the polarity flip against recoveryBlockedReason: a reset link can
+  // only go to a VERIFIED address, so this action needs one. The server
+  // stays authoritative.
+  const passwordResetBlockedReason = detail
+    ? detail.is_superadmin
+      ? "A platform superadmin's password cannot be reset from this page."
+      : !detail.is_active
+      ? "This user is inactive. Reactivate them via the org members page first."
+      : !detail.email_verified
+      ? "This account's email is not verified, so there is no trusted address for a reset link."
       : null
     : "Loading user…";
 
@@ -514,6 +531,30 @@ export default function AdminUserDetailPage() {
                     </p>
                   )}
                 </div>
+
+                <div className="border-t border-border-subtle pt-3">
+                  <p className="text-sm text-text-secondary">
+                    Mail a password reset link to{" "}
+                    <strong className="text-text-primary">{detail.email}</strong>
+                    . The link goes only to that address and you never see it.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={passwordResetBlockedReason !== null}
+                    onClick={() => setPasswordResetOpen(true)}
+                    className={`${btnSecondary} mt-3 min-h-[44px]`}
+                  >
+                    Send password reset
+                  </button>
+                  {passwordResetBlockedReason && (
+                    <p
+                      data-testid="password-reset-blocked-reason"
+                      className="mt-2 text-xs text-text-muted"
+                    >
+                      {passwordResetBlockedReason}
+                    </p>
+                  )}
+                </div>
               </div>
             </section>
           )}
@@ -575,6 +616,15 @@ export default function AdminUserDetailPage() {
           initialEmail={emailChangePrefill}
           onClose={() => setEmailChangeOpen(false)}
           onChanged={() => setReloadKey((k) => k + 1)}
+        />
+      )}
+
+      {passwordResetOpen && detail && (
+        <AdminPasswordResetModal
+          userId={detail.id}
+          email={detail.email}
+          onClose={() => setPasswordResetOpen(false)}
+          onSent={() => setReloadKey((k) => k + 1)}
         />
       )}
 

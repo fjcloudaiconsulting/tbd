@@ -1203,3 +1203,18 @@ export interface MintTokenResponse {
   created_at: string;
   expires_at: string;
 }
+
+// TBD-191 — admin-triggered password reset ------------------------------------
+//
+// Mirrors `backend/app/schemas/admin_users.py`'s AdminPasswordReset* pair.
+// The response carries only the destination address: the reset link is a
+// credential and reaches only the mailbox, never the operator's screen.
+
+export interface AdminPasswordResetRequest {
+  reason: string;
+}
+
+export interface AdminPasswordResetResponse {
+  user_id: number;
+  email: string;
+}

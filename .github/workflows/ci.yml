@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       - name: Run backend tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         working-directory: backend
@@ -233,6 +233,19 @@ jobs:
 
       - name: Build the prod target
         run: docker build --target prod -t "tbd-backend:${GITHUB_SHA}" backend
+
+      # The post-deploy smoke copies this file out of the prod image and runs it with bash.
+      - name: The prod image carries the smoke script
+        run: |
+          cid="$(docker create "tbd-backend:${GITHUB_SHA}")"
+          docker cp "$cid:/app/scripts/smoke-test.sh" "$RUNNER_TEMP/smoke-from-image.sh"
+          docker rm "$cid"
+          f="$RUNNER_TEMP/smoke-from-image.sh"
+          # One list ending in ||: under bash -e a failure before the last && would not stop the step.
+          [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ -r "$f" ] \
+            || { echo "the prod image's /app/scripts/smoke-test.sh is not a regular, non-empty, readable file" >&2; exit 1; }
+          cmp "$f" backend/scripts/smoke-test.sh
+          bash -n "$f"
 
       - name: Build the migrations target
         run: docker build --target migrations -t "tbd-migrations:${GITHUB_SHA}" backend
@@ -606,7 +619,7 @@ jobs:
           persist-credentials: false
 
       - name: Install backend dependencies
-        uses: fjcloudaiconsulting/.github/actions/uv-sync@81efa5204a687c2ab53cc36afea0ea9b8a3a591a # v1.7.1
+        uses: fjcloudaiconsulting/.github/actions/uv-sync@2d27c6e7d2172428b83feb58f14c8f3e8df73b09 # v1.8.0
 
       # Guards the "from empty" claim. If a future change seeds the database
       # before this point, `upgrade head` would be exercising a partial path

@@ -120,6 +120,9 @@ INTERACTIVE_ONLY_ROUTES: list[tuple[str, str]] = [
     # leaked PAT that could repoint `pending_email` at an inbox it controls
     # owns the account the moment the link is clicked.
     ("POST", "/api/v1/admin/users/1/email-change"),   # trigger_email_change
+    # TBD-191. Mailing a credential must never be reachable by a PAT either:
+    # it is the same account-takeover surface the email-change routes name.
+    ("POST", "/api/v1/admin/users/1/password-reset"),  # trigger_password_reset
     ("DELETE", "/api/v1/admin/users/1/pending-email"),  # cancel_admin_pending_email
     ("PATCH", "/api/v1/admin/orgs/1/members/1"),     # update_org_member (role grant)
     # ── C. Tier-0 destructive ops (spec §7C) ────────────────────────────────

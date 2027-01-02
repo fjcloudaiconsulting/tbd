@@ -7,7 +7,7 @@
  * Reads activeAccounts and pendingByAccount from the shared
  * DashboardDataProvider context. The Widget shape carries no data.
  *
- * FIX 9: account ordering mirrors LegacyDashboard — default account first,
+ * FIX 9: account ordering mirrors the pre-canvas dashboard — default account first,
  * then remaining accounts sorted alphabetically by name (locale-aware,
  * case-insensitive).
  */

@@ -13,7 +13,7 @@ import datetime
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -294,3 +294,47 @@ async def test_suggest_endpoint_three_pass_precedence(session_factory):
     # First hit: org_co_category for "insurance".
     assert suggestions[0]["name"] == "insurance"
     assert suggestions[0]["source"] == "org_co_category"
+
+
+@pytest.mark.asyncio
+async def test_replace_transaction_tags_refuses_a_manual_adjustment(session_factory):
+    """FENCE (TBD-490). Wrong implementation: ``set_transaction_tags`` without
+    an ``is_manual_adjustment`` guard, so the tags route edits an adjustment.
+    Driven straight at the endpoint: the edit form PUTs the row first and
+    cannot reach this call. A tag already on the row stays."""
+    seeds = await _seed_basic(session_factory)
+    tx_id = seeds["transaction_id"]
+    async with session_factory() as db:
+        await db.execute(
+            update(Transaction)
+            .where(Transaction.id == tx_id)
+            .values(is_manual_adjustment=True)
+        )
+        existing = Tag(
+            org_id=seeds["org_id"], name="existing", name_normalized="existing",
+        )
+        db.add(existing)
+        await db.flush()
+        existing_tag_id = existing.id
+        db.add(TransactionTag(transaction_id=tx_id, tag_id=existing_tag_id))
+        await db.commit()
+
+    app = make_app(session_factory, seeds["user_id"])
+    with TestClient(app) as client:
+        res = client.put(
+            f"/api/v1/transactions/{tx_id}/tags",
+            json={"tag_names": ["brand-new"]},
+        )
+    assert res.status_code == 400
+    assert res.json()["detail"] == "Manual balance adjustments cannot be edited"
+
+    async with session_factory() as db:
+        tag_names = (await db.scalars(select(Tag.name_normalized))).all()
+        assert tag_names == ["existing"]
+        assert (await db.scalars(select(TagDictionary))).all() == []
+        links = (await db.execute(
+            select(TransactionTag.transaction_id, TransactionTag.tag_id)
+        )).all()
+        assert [tuple(row) for row in links] == [(tx_id, existing_tag_id)]
+        audit_types = (await db.scalars(select(AuditEvent.event_type))).all()
+        assert "transaction.tags.replaced" not in audit_types

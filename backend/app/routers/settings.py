@@ -386,9 +386,9 @@ async def set_planning_tool(
     """TBD-197 — let an org admin switch a planning tool off for their org.
 
     ``feature`` is a ``Literal`` allow-list, not a ``str``: an org admin must
-    never be able to reach ``reports`` / ``plans`` / ``custom_dashboard``,
-    which are platform rollout flags rather than tenant preferences. A typed
-    ``str`` here would hand them all five. The list is ``forecast`` and
+    never be able to reach ``reports`` / ``plans``, which are platform rollout
+    flags rather than tenant preferences. A typed ``str`` here would hand them
+    the rollout flags too. The list is ``forecast`` and
     ``budgets`` — see the note on ``_PLANNING_TOOLS``.
 
     Escalation is impossible **by construction** rather than by check: this
