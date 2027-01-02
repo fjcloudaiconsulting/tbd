@@ -308,7 +308,6 @@ async def get_import_batch(
 async def reconcile_import_batch(
     import_id: int,
     body: ReconcileBatchRequest,
-    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

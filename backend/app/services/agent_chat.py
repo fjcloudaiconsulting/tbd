@@ -132,10 +132,8 @@ def _with_domain(spec: registry.ToolSpec) -> bool:
 def _load_tools_schema() -> dict[str, Any]:
     return _schema(
         LOAD_TOOLS,
-        "Make the change tools of one domain (and its larger reads, such as report queries) "
-        "available for the rest of this reply; loading "
-        "another domain replaces it. Call it before proposing any change. Returns the names "
-        "of the tools loaded.",
+        "Load one domain's change tools and larger reads (such as report queries) for this reply. "
+        "Replaces the previous domain and returns the loaded tool names. Call before proposing a change.",
         {
             "type": "object",
             "properties": {"domains": {

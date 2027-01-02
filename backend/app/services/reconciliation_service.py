@@ -34,6 +34,7 @@ import logging
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account
 from app.models.import_batch import (
     ImportBatch,
     ImportBatchStatus,
@@ -294,6 +295,7 @@ async def get_batch_for_update(
             ImportBatch.org_id == org_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     batch = result.scalar_one_or_none()
     if batch is None:
@@ -529,6 +531,21 @@ def _validate_transition(
 # ── Single-row reconciliation ───────────────────────────────────────────────
 
 
+class ReconciliationPreview:
+    """Run the same transitions on transient copies of locked rows, without
+    flushing a link, moving money or committing. Keep one copy per row so
+    later transitions see earlier changes even after a locking refresh.
+    """
+
+    def __init__(self) -> None:
+        self.rows: dict[Transaction | ImportBatch | Account, Transaction | ImportBatch | Account] = {}
+
+    def project(self, row):
+        if row not in self.rows:
+            self.rows[row] = type(row)(**{c.key: getattr(row, c.key) for c in row.__table__.columns})
+        return self.rows[row]
+
+
 async def _apply_edits(
     db: AsyncSession,
     *,
@@ -537,6 +554,7 @@ async def _apply_edits(
     transition: ReconciliationTransition,
     link_target: Transaction | None,
     source_in_cached_balance: bool,
+    projection: ReconciliationPreview | None = None,
 ) -> None:
     """Apply ``ReconciliationEdits`` to a transaction in place.
 
@@ -659,6 +677,8 @@ async def _apply_edits(
             acct = await get_account_for_update(
                 db, tx.account_id, org_id
             )
+            if projection is not None:
+                acct = projection.project(acct)
             revert_balance(acct, tx.amount, tx.type)
             apply_balance(acct, edits.amount, tx.type)
             # Forensic parity with ``_apply_balance_for_transition``: before
@@ -678,21 +698,22 @@ async def _apply_edits(
             # the caller; move either and they start lying silently.
             # ``source_amount`` likewise reads the pre-mutation value only
             # because ``tx.amount = edits.amount`` sits BELOW this call.
-            logger.info(
-                "import.reconcile.balance_changed",
-                extra={
-                    "org_id": org_id,
-                    "transaction_id": tx.id,
-                    "account_id": tx.account_id,
-                    "source_state": tx.reconciliation_state,
-                    "target_state": ReconciliationState.EDITED.value,
-                    "direction": "amount_edit",
-                    "amount": str(edits.amount),
-                    "tx_type": tx.type.value,
-                    "source_amount": str(tx.amount),
-                    "target_amount": str(edits.amount),
-                },
-            )
+            if projection is None:
+                logger.info(
+                    "import.reconcile.balance_changed",
+                    extra={
+                        "org_id": org_id,
+                        "transaction_id": tx.id,
+                        "account_id": tx.account_id,
+                        "source_state": tx.reconciliation_state,
+                        "target_state": ReconciliationState.EDITED.value,
+                        "direction": "amount_edit",
+                        "amount": str(edits.amount),
+                        "tx_type": tx.type.value,
+                        "source_amount": str(tx.amount),
+                        "target_amount": str(edits.amount),
+                    },
+                )
         tx.amount = edits.amount
 
     # ── Date: mirror to settled_date when SETTLED so the model
@@ -753,7 +774,8 @@ def _is_pending_hand_entry(tx: Transaction) -> bool:
 
 
 async def _settle_hand_entry_from_bank(
-    db: AsyncSession, *, org_id: int, entry: Transaction, bank_tx: Transaction
+    db: AsyncSession, *, org_id: int, entry: Transaction, bank_tx: Transaction,
+    projection: ReconciliationPreview | None = None,
 ) -> None:
     """Settle a pending hand entry at the bank row's amount and date (TBD-861).
 
@@ -781,8 +803,12 @@ async def _settle_hand_entry_from_bank(
     entry.settled_date = bank_tx.settled_date
     entry.status = TransactionStatus.SETTLED
     acct = await get_account_for_update(db, entry.account_id, org_id)
+    if projection is not None:
+        acct = projection.project(acct)
     apply_balance(acct, entry.amount, entry.type)
     # The only record of the earlier values. Ids, amounts and dates only.
+    if projection is not None:
+        return
     logger.info(
         "reconcile.match_settled_hand_entry",
         extra={
@@ -803,6 +829,7 @@ async def _settle_occurrence_from_bank(
     org_id: int,
     occurrence: Transaction,
     bank_tx: Transaction,
+    projection: ReconciliationPreview | None = None,
 ) -> None:
     """Settle a recurring occurrence at the bank row's amount and payment date (TBD-755).
 
@@ -891,7 +918,7 @@ async def _settle_occurrence_from_bank(
     # read is a current read. ``id != bank_tx.id`` lets a re-match of the same
     # pair repair a legacy link; the state filter keeps a SKIPPED, stale-linked
     # earlier bank row from blocking.
-    other = await db.scalar(
+    referrers = (
         select(Transaction.id)
         .where(
             Transaction.org_id == org_id,
@@ -900,8 +927,21 @@ async def _settle_occurrence_from_bank(
             Transaction.reconciliation_state.not_in(REVERTED_RECONCILIATION_STATES),
         )
         .limit(1)
-        .with_for_update()
     )
+    # Only execution has inserted the link. Never take the gap lock before that insert.
+    if projection is None:
+        referrers = referrers.with_for_update()
+    else:
+        # Earlier transitions may have skipped or repointed a legacy referrer.
+        released = [
+            old.id for old, new in projection.rows.items()
+            if isinstance(old, Transaction) and old.linked_transaction_id == occurrence.id
+            and (new.linked_transaction_id != occurrence.id
+                 or new.reconciliation_state in REVERTED_RECONCILIATION_STATES)
+        ]
+        if released:
+            referrers = referrers.where(Transaction.id.notin_(released))
+    other = await db.scalar(referrers)
     if other is not None:
         raise ConflictError(
             "Another bank transaction is already matched to that recurring occurrence.",
@@ -930,11 +970,15 @@ async def _settle_occurrence_from_bank(
     occurrence.status = TransactionStatus.SETTLED
     # Autoflush emits the occurrence UPDATE before the account lock is taken.
     acct = await get_account_for_update(db, occurrence.account_id, org_id)
+    if projection is not None:
+        acct = projection.project(acct)
     if was_settled:
         revert_balance(acct, old_amount, occurrence.type)
     apply_balance(acct, occurrence.amount, occurrence.type)
 
     # The only record of the pre-bind values. Ids, amounts and dates only.
+    if projection is not None:
+        return
     logger.info(
         "reconcile.match_settled_occurrence",
         extra={
@@ -956,6 +1000,7 @@ async def _apply_match(
     org_id: int,
     tx: Transaction,
     transition: ReconciliationTransition,
+    projection: ReconciliationPreview | None = None,
 ) -> Transaction:
     """Validate the match target and link it on ``tx``. Returns the target.
 
@@ -1040,6 +1085,8 @@ async def _apply_match(
     # TBD-272: a skipped/rejected target is out of every aggregate and its
     # amount is not in the balance; matching onto it would make the bank row
     # vanish from reports too, for money that really moved.
+    if projection is not None:
+        target = projection.project(target)
     if target.reconciliation_state in REVERTED_RECONCILIATION_STATES:
         raise ValidationError(
             f"Transaction {target.id} is {target.reconciliation_state}; "
@@ -1081,6 +1128,8 @@ async def _apply_match(
                 Transaction.org_id == org_id,
             )
         )
+        if projection is not None and current is not None:
+            current = projection.project(current)
         if is_reciprocal_pair(tx, current):
             logger.warning(
                 "reconcile.match_refused_would_forge_pair",
@@ -1140,7 +1189,7 @@ async def _apply_match(
     bindable = _is_bindable_occurrence(target)
     source_settled = tx.status == TransactionStatus.SETTLED
     if source_settled and _is_pending_hand_entry(target):
-        await _settle_hand_entry_from_bank(db, org_id=org_id, entry=target, bank_tx=tx)
+        await _settle_hand_entry_from_bank(db, org_id=org_id, entry=target, bank_tx=tx, projection=projection)
     if target.status == TransactionStatus.PENDING and not (bindable and source_settled):
         if bindable:
             raise ValidationError(
@@ -1154,7 +1203,7 @@ async def _apply_match(
         )
     tx.linked_transaction_id = match_id
     if bindable and source_settled:
-        await _settle_occurrence_from_bank(db, org_id=org_id, occurrence=target, bank_tx=tx)
+        await _settle_occurrence_from_bank(db, org_id=org_id, occurrence=target, bank_tx=tx, projection=projection)
     return target
 
 
@@ -1255,7 +1304,8 @@ async def bind_bank_row(
 
 
 async def unbind_occurrence(
-    db: AsyncSession, *, org_id: int, bank_tx_id: int
+    db: AsyncSession, *, org_id: int, bank_tx_id: int,
+    projection: ReconciliationPreview | None = None,
 ) -> tuple[Transaction, Transaction]:
     """Undo a bind: the occurrence gets its pre-bind state back and the bank row
     counts on its own again (TBD-755 PR2). Returns ``(bank_tx, occurrence)``.
@@ -1266,7 +1316,7 @@ async def unbind_occurrence(
     deleted series, a reverted occurrence, and a restore date another row of the
     series already holds. An occurrence the bind created is restored to PENDING
     at its due date, never deleted: the frontier has already moved past it.
-    Commits.
+    Commits unless a projection is supplied, in which case only copies change.
     """
     from app.services.transaction_filters import contributes_to_cached_balance
     from app.services.transaction_service import (
@@ -1331,9 +1381,15 @@ async def unbind_occurrence(
             code="occurrence_date_taken",
         )
 
+    if projection is not None:
+        bank, occ = projection.project(bank), projection.project(occ)
+        if batch is not None:
+            batch = projection.project(batch)
     source_state = bank.reconciliation_state
     bank_was_in = contributes_to_cached_balance(bank, occ)
     acct = await get_account_for_update(db, occ.account_id, org_id)
+    if projection is not None:
+        acct = projection.project(acct)
     revert_balance(acct, occ.amount, occ.type)  # the bound occurrence is SETTLED
     occ.amount = bank.bind_prev_amount
     occ.date = prev_date
@@ -1353,8 +1409,10 @@ async def unbind_occurrence(
     await _apply_balance_for_transition(
         db, org_id=org_id, tx=bank, source_state=source_state,
         target_state=bank.reconciliation_state, source_in_cached_balance=bank_was_in,
-        target_partner=None,
+        target_partner=None, projection=projection,
     )
+    if projection is not None:
+        return bank, occ
     logger.info(
         "reconcile.occurrence_unbound",
         extra={"org_id": org_id, "transaction_id": bank.id, "occurrence_id": occ.id},
@@ -1375,6 +1433,7 @@ async def _apply_balance_for_transition(
     target_state: str,
     source_in_cached_balance: bool,
     target_partner: Transaction | None,
+    projection: ReconciliationPreview | None = None,
 ) -> None:
     """Revert or re-apply the row's balance contribution based on the
     CACHED-BALANCE-MEMBERSHIP diff between before-mutation and
@@ -1456,6 +1515,8 @@ async def _apply_balance_for_transition(
         return
 
     acct = await get_account_for_update(db, tx.account_id, org_id)
+    if projection is not None:
+        acct = projection.project(acct)
     if source_in_cached_balance and not target_in_cached_balance:
         # Amount leaves the cached balance: pull it out.
         #
@@ -1491,6 +1552,8 @@ async def _apply_balance_for_transition(
     # "your skipped row on 2026-05-10 moved the cached balance by
     # -12.50". The router-level ``import.reconcile.applied`` event
     # summarises the request; this one is per-row.
+    if projection is not None:
+        return
     logger.info(
         "import.reconcile.balance_changed",
         extra={
@@ -1514,6 +1577,7 @@ async def _reconcile_one(
     org_id: int,
     batch: ImportBatch,
     transition: ReconciliationTransition,
+    projection: ReconciliationPreview | None = None,
 ) -> Transaction:
     """Apply ONE transition. Validates payload shape, batch membership,
     and the (source, target) edge in the state machine. Returns the
@@ -1536,18 +1600,13 @@ async def _reconcile_one(
     )
     if tx is None:
         raise NotFoundError("Transaction")
-    if tx.import_batch_id != batch.id:
-        # Spec §3.4 invariant 4: transitions on a transaction that
-        # doesn't belong to ``import_id`` -> 400 (ValidationError).
-        raise ValidationError(
-            f"transaction {tx.id} does not belong to batch {batch.id}"
-        )
-
     # The batch lock serializes requests, but the read above can predate the
     # wait for it (MySQL REPEATABLE READ snapshot, or an instance already in the
     # session). Re-read the row, its partner and the match target as they are
     # now, locked together in id order like every other transaction lock, so a
     # bank row that was just matched cannot be matched a second time.
+    if projection is not None:
+        tx = projection.rows.get(tx, tx)
     ids_to_lock = {tx.id, tx.linked_transaction_id, transition.match_with_transaction_id} - {None}
     locked = await db.scalars(
         select(Transaction)
@@ -1557,10 +1616,14 @@ async def _reconcile_one(
         .execution_options(populate_existing=True)
     )
     rows = {row.id: row for row in locked}
+    if projection is not None:
+        rows = {key: projection.project(row) for key, row in rows.items()}
     tx = rows.get(transition.transaction_id)
     if tx is None:
         raise NotFoundError("Transaction")
 
+    if tx.import_batch_id != batch.id:
+        raise ValidationError(f"transaction {tx.id} does not belong to batch {batch.id}")
     source_state = tx.reconciliation_state
     if source_state == target_state and target_state not in (
         ReconciliationState.EDITED.value,
@@ -1706,12 +1769,12 @@ async def _reconcile_one(
             org_id=org_id,
             tx=tx,
             transition=transition,
-            link_target=source_partner,
+            link_target=source_partner, projection=projection,
             source_in_cached_balance=source_in_cached_balance,
         )
     elif target_state == ReconciliationState.MATCHED.value:
         matched_target = await _apply_match(
-            db, org_id=org_id, tx=tx, transition=transition
+            db, org_id=org_id, tx=tx, transition=transition, projection=projection,
         )
 
     tx.reconciliation_state = target_state
@@ -1734,6 +1797,7 @@ async def _reconcile_one(
         source_state=source_state,
         target_state=target_state,
         source_in_cached_balance=source_in_cached_balance,
+        projection=projection,
         target_partner=(
             matched_target
             if target_state == ReconciliationState.MATCHED.value
@@ -1771,6 +1835,7 @@ async def close_batch_if_complete(
     *,
     batch: ImportBatch,
     exclude_transaction_ids: set[int] | None = None,
+    projection: ReconciliationPreview | None = None,
 ) -> bool:
     """Flip ``batch.status`` to ``CLOSED`` and stamp ``closed_at`` when
     no row is in a pending state. Returns True iff the batch transitioned
@@ -1804,10 +1869,22 @@ async def close_batch_if_complete(
     )
     if exclude_transaction_ids:
         recount = recount.where(Transaction.id.notin_(exclude_transaction_ids))
-    pending = await db.scalar(recount)
+    projected_pending = 0
+    if projection is not None:
+        # Only execution has flushed these changes before the recount.
+        changed = [
+            after for before, after in projection.rows.items()
+            if isinstance(after, Transaction) and after.import_batch_id == batch.id
+            and before.reconciliation_state != after.reconciliation_state
+        ]
+        recount = recount.where(Transaction.id.notin_([t.id for t in changed]))
+        projected_pending = sum(t.reconciliation_state in PENDING_STATES for t in changed)
+    pending = await db.scalar(recount) + projected_pending
     if pending and pending > 0:
         # Counter drift -- fix it but stay open.
         batch.pending_count = int(pending)
+        if projection is not None:
+            return False
         logger.warning(
             "import.batch_pending_count_drift",
             extra={
@@ -1820,6 +1897,8 @@ async def close_batch_if_complete(
 
     batch.status = ImportBatchStatus.CLOSED
     batch.closed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    if projection is not None:
+        return True
     logger.info(
         "import.batch_auto_closed",
         extra={
@@ -1831,6 +1910,17 @@ async def close_batch_if_complete(
 
 
 # ── Top-level request handler ───────────────────────────────────────────────
+
+
+async def preview_reconciliation(
+    db: AsyncSession, *, org_id: int, batch_id: int, transitions: list[ReconciliationTransition],
+) -> ReconciliationPreview:
+    projection = ReconciliationPreview()
+    batch = projection.project(await get_batch_for_update(db, org_id=org_id, batch_id=batch_id))
+    for transition in transitions:
+        await _reconcile_one(db, org_id=org_id, batch=batch, transition=transition, projection=projection)
+    await close_batch_if_complete(db, batch=batch, projection=projection)
+    return projection
 
 
 async def reconcile_request(

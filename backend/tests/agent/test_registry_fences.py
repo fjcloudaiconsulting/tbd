@@ -129,6 +129,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "budgets_suggestion_base", "forecast_plan_suggestion_base",  # TBD-880
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_pair", "transactions_unpair", "transactions_skip",
+        "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
     ])
     assert {t.name for t in TOOLS if t.risk == "write"} == {
@@ -171,6 +172,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "plans_finish", "plans_start",  # TBD-604
         "tags_create", "tags_rename", "tags_delete", "transactions_replace_tags",
         "transactions_skip",
+        "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
     }
 
@@ -411,6 +413,8 @@ def _valid_base(tool) -> dict:
         "transactions_unpair": {
             "transaction_id": 1, "expense_fallback_category_id": 1, "income_fallback_category_id": 2,
         },
+        "transactions_unbind": {"transaction_id": 1},
+        "imports_reconcile": {"import_id": 1, "transitions": [{"transaction_id": 1, "to_state": "accepted"}]},
         "transactions_skip": {"transaction_id": 1},
         "transactions_batch_create": {"rows": [{"row_number": 1, "transaction": {
             "account_id": 1, "category_id": 2, "description": "x", "amount": "1.00", "type": "expense",
@@ -706,11 +710,13 @@ def test_every_change_tool_has_a_domain():
     no domain, which no ``load_tools`` call could ever reach."""
     assert [t.name for t in TOOLS if t.risk != "read" and not t.domain] == []
     assert registry.domains() == [
-        "accounts", "budgets_and_categories", "forecasts_and_plans", "notifications",
+        "accounts", "budgets_and_categories", "forecasts_and_plans", "imports", "notifications",
         "recurring_and_billing", "reports", "transactions",
     ]
     assert registry.get_tool("billing_cycle_update").domain == "recurring_and_billing"
     assert registry.get_tool("account_types_create").domain == "accounts"
+    assert registry.get_tool("imports_reconcile").domain == "imports"
+    assert registry.get_tool("transactions_unbind").domain == "imports"
 
 
 def test_a_change_tool_without_a_domain_is_refused(scratch_tool):
