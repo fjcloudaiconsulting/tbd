@@ -131,6 +131,8 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "transactions_pair", "transactions_unpair", "transactions_skip",
         "imports_preview", "imports_confirm", "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
+        "transactions_convert_to_transfer", "transactions_promote_to_recurring",
+        "transactions_bulk_delete", "transactions_update_series",  # TBD-820
     ])
     assert {t.name for t in TOOLS if t.risk == "write"} == {
         "budgets_update_amount", "transactions_set_category", "transactions_update",
@@ -147,6 +149,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
     assert {t.name for t in TOOLS if t.risk == "sensitive"} == {
         "transactions_update_money", "transactions_create", "transactions_delete",
         "transactions_transfer", "transactions_pair", "transactions_unpair",
+        "transactions_update_series",
         "recurring_create", "recurring_update_money", "recurring_stop", "recurring_delete",
         "recurring_skip_next",
         "recurring_materialise_next", "recurring_generate", "billing_cycle_update",
@@ -174,6 +177,8 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "transactions_skip",
         "imports_confirm", "imports_reconcile", "transactions_unbind",
         "transactions_batch_create", "transactions_bulk_update",  # TBD-671
+        "transactions_convert_to_transfer", "transactions_promote_to_recurring",
+        "transactions_bulk_delete",  # TBD-820
     }
 
 
@@ -334,6 +339,8 @@ def _valid_base(tool) -> dict:
     if tool.name in ("transactions_get", "transactions_update", "transactions_update_money",
                      "transactions_delete"):
         return {"transaction_id": 1}
+    if tool.name == "transactions_update_series":
+        return {"transaction_id": 1, "series_scope": "future"}
     if tool.name == "transactions_create":
         return {"account_id": 1, "category_id": 2, "description": "x", "amount": "1.00",
                 "type": "expense", "date": "2026-01-01"}
@@ -422,6 +429,11 @@ def _valid_base(tool) -> dict:
         "imports_confirm": {"preview_id": "a" * 64},
         "imports_reconcile": {"import_id": 1, "transitions": [{"transaction_id": 1, "to_state": "accepted"}]},
         "transactions_skip": {"transaction_id": 1},
+        "transactions_convert_to_transfer": {"transaction_id": 1, "destination_account_id": 2},
+        "transactions_promote_to_recurring": {
+            "transaction_id": 1, "frequency": "monthly", "next_due_date": "2026-01-01",
+        },
+        "transactions_bulk_delete": {"ids": [1]},
         "transactions_batch_create": {"rows": [{"row_number": 1, "transaction": {
             "account_id": 1, "category_id": 2, "description": "x", "amount": "1.00", "type": "expense",
             "date": "2026-01-01"}}]},

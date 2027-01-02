@@ -22,6 +22,12 @@ pending amount edit (``transactions_update_money``) is; generation and
 materialising move or create money rows; a create, a skip and a materialise
 insert rows no revert can remove; a stop or delete removes rows and marks
 matched import rows rejected for good.
+
+``transactions_update_series`` lives here too, not in ``sensitive_tools``: it
+is the TBD-756 "this and future" arm of ``PUT /transactions/{id}``, whose
+writes -- the series' template, its later pending occurrences and the Budgets
+of the plans it funds -- reuse this module's series helpers and
+``_plan_budget_changes``.
 """
 from __future__ import annotations
 
@@ -46,7 +52,9 @@ from app.models.tag import TransactionTag
 from app.models.transaction import TransactionStatus, TransactionType
 from app.models.user import Role
 from app.routers import recurring as recurring_router
-from app.services import plan_lifecycle_service, recurring_service
+from app.routers import transactions as transactions_router
+from app.schemas.transaction import TransactionUpdate
+from app.services import plan_lifecycle_service, recurring_service, transaction_service
 from app.services.billing_service import current_cycle_window, find_open_period
 from app.services.date_utils import advance_date
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
@@ -705,4 +713,259 @@ register(route_tool(
         f"the day auto-settle was turned on. Settled rows move account balances. {CONFIRM}"
     ),
     preview=_generate_preview,
+))
+
+
+# ── transactions_update_series ────────────────────────────────────────────
+#
+# The TBD-756 "this and future" arm of PUT /transactions/{id}. Its route is on
+# the transactions router; it lives here because its writes beyond the row --
+# the template, the later pending occurrences still on the series' values, and
+# the Budgets of the plans the series funds -- reuse this module's helpers.
+# The preview mirrors update_transaction's own order on this path: the plain
+# column read, the plan and template locks, the locked row, its refusals in
+# its order, and the same state-changed 409.
+
+_SERIES_FIELDS = ("amount", "date", "series_scope")
+
+
+async def _update_series_preview(ctx: ToolContext, args) -> Preview:
+    body = TransactionUpdate.model_validate(
+        {f: getattr(args, f) for f in _SERIES_FIELDS if f in args.model_fields_set}
+    )
+    if body.series_scope != "future":
+        raise ToolError(
+            "invalid_arguments",
+            "series_scope must be \"future\"; to change only this occurrence use "
+            "transactions_update or transactions_update_money.",
+        )
+    # Columns, not the row: as update_transaction's first read, which decides
+    # which template to lock before the row (a locked read now would be
+    # row -> template). ``amount``/``date`` join it for the no_change check.
+    found = (await ctx.db.execute(
+        select(
+            Transaction.recurring_id, Transaction.description,
+            Transaction.category_id, Transaction.account_id,
+            Transaction.amount, Transaction.date,
+        ).where(
+            Transaction.id == args.transaction_id, Transaction.org_id == ctx.org_id
+        )
+    )).one_or_none()
+    if found is None:
+        raise NotFoundError("Transaction")
+    amount_changed = body.amount is not None and body.amount != found.amount
+    date_changed = body.date is not None and body.date != found.date
+    if not (amount_changed or date_changed):
+        raise ToolError("no_change", "the occurrence already has these values")
+
+    # Locks in the service's order: the plan this series funds, its template,
+    # then the row and whatever it links to.
+    held: set[int] = set()
+    if transaction_service._edits_series(found, body):
+        if funders := await plan_lifecycle_service._spend_funders(
+                ctx.db, ctx.org_id, found.recurring_id):
+            await plan_lifecycle_service.lock(ctx.db, funders[0][0])
+        held = {t.id for t in await lock_templates(ctx.db, ctx.org_id, [found.recurring_id])}
+    preview_row = await ctx.db.scalar(
+        select(Transaction).where(
+            Transaction.id == args.transaction_id, Transaction.org_id == ctx.org_id
+        )
+    )
+    if preview_row is None:
+        raise NotFoundError("Transaction")
+    ids_to_lock = [args.transaction_id]
+    if preview_row.linked_transaction_id is not None:
+        ids_to_lock.append(preview_row.linked_transaction_id)
+    ids_to_lock.sort()
+    locked = await ctx.db.execute(
+        select(Transaction)
+        .where(Transaction.id.in_(ids_to_lock), Transaction.org_id == ctx.org_id)
+        .order_by(Transaction.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    rows = {r.id: r for r in locked.scalars().all()}
+    tx = rows.get(args.transaction_id)
+    if tx is None:
+        raise NotFoundError("Transaction")
+
+    # The service's refusals on this path, in its order and with its messages.
+    # Each "changed" test is re-made on the LOCKED row, as the service's own
+    # comparisons are.
+    amount_changed = body.amount is not None and body.amount != tx.amount
+    date_changed = body.date is not None and body.date != tx.date
+    if tx.is_manual_adjustment:
+        raise ValidationError("Manual balance adjustments cannot be edited")
+    transaction_service.refuse_bound_money_change(tx, body)
+    if (
+        date_changed
+        and tx.recurring_id is not None
+        and tx.reconciliation_state in REVERTED_RECONCILIATION_STATES
+    ):
+        raise ValidationError(
+            f"The date of a {tx.reconciliation_state} transaction cannot be changed"
+        )
+    if tx.linked_transaction_id is not None and tx.linked_transaction_id not in rows:
+        raise ConflictError("Transaction state changed; refresh and retry")
+    if transaction_service._edits_series(tx, body) and tx.recurring_id not in held:
+        raise ConflictError("Transaction state changed; refresh and retry")
+
+    if tx.recurring_id is None:
+        raise ValidationError(
+            "Only a recurring transaction can apply a change to its future occurrences"
+        )
+    old_status, old_type, old_date = tx.status, tx.type, tx.date
+    if old_status != TransactionStatus.PENDING:
+        raise ValidationError(
+            "Only a pending occurrence can apply a change to its future occurrences"
+        )
+    if tx.reconciliation_state in REVERTED_RECONCILIATION_STATES:
+        raise ValidationError(
+            f"A {tx.reconciliation_state} occurrence cannot apply a change to its "
+            "future occurrences"
+        )
+    if tx.linked_transaction_id is not None:
+        raise ValidationError(
+            "A linked transaction cannot apply a change to its future occurrences"
+        )
+    # Read again, still locked: the row's SELECT above reloaded its template,
+    # unlocked, from a snapshot older than the wait for it.
+    series_template = (await ctx.db.execute(
+        select(RecurringTransaction)
+        .where(
+            RecurringTransaction.id == tx.recurring_id,
+            RecurringTransaction.org_id == ctx.org_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one()
+    if series_template.type != old_type.value:
+        raise ValidationError(
+            "This occurrence's type differs from its series, so its changes "
+            "cannot apply to future occurrences"
+        )
+    series_date_move = None
+    if date_changed:
+        series_date_move = await transaction_service._plan_series_date_move(
+            ctx.db, ctx.org_id, series_template, row_id=tx.id, old_date=old_date,
+            new_date=body.date, tx_type=old_type,
+        )
+
+    # What the nested write block leaves on the row: amount and date, and the
+    # moved expected settlement when a still-pending row keeps its offset.
+    new_date = body.date if body.date is not None else old_date
+    new_settled = tx.settled_date
+    if series_date_move is not None and tx.settled_date is not None:
+        new_settled = tx.settled_date + (new_date - old_date)
+    if new_settled is not None and new_settled < new_date:
+        raise ValidationError("settled_date must be on or after date")
+
+    moves = series_date_move.moves if series_date_move is not None else {}
+    # The one target selection the confirm's ``_propagate_fields_to_series``
+    # runs twice over: the amount sync filters it to rows still at the
+    # template's amount, ``moves`` keys the date sync.
+    targets = await _series_sync_targets(
+        ctx.db, ctx.org_id, tx.recurring_id, old_type,
+        exclude_id=tx.id, after=old_date,
+    )
+    cur = await _currencies(
+        ctx, {tx.account_id, series_template.account_id} | {t.account_id for t in targets}
+    )
+    changes: list[Change] = []
+    if amount_changed:
+        changes.append(Change(
+            "transactions", tx.id, "amount", f"{tx.amount:.2f}", f"{body.amount:.2f}",
+            cur.get(tx.account_id),
+        ))
+    if date_changed:
+        changes.append(Change("transactions", tx.id, "date", _iso(old_date), _iso(new_date)))
+    if new_settled != tx.settled_date:
+        changes.append(Change(
+            "transactions", tx.id, "settled_date", _iso(tx.settled_date), _iso(new_settled)
+        ))
+    amount_was = series_template.amount
+    if amount_changed and amount_was != body.amount:
+        changes.append(Change(
+            TEMPLATE, series_template.id, "amount", f"{amount_was:.2f}",
+            f"{body.amount:.2f}", cur.get(series_template.account_id),
+        ))
+    if series_date_move is not None:
+        if series_date_move.next_due_date != series_template.next_due_date:
+            changes.append(Change(
+                TEMPLATE, series_template.id, "next_due_date",
+                _iso(series_template.next_due_date), _iso(series_date_move.next_due_date),
+            ))
+        if series_date_move.last_spent_date != series_template.last_spent_date:
+            changes.append(Change(
+                TEMPLATE, series_template.id, "last_spent_date",
+                _iso(series_template.last_spent_date), _iso(series_date_move.last_spent_date),
+            ))
+    followers = 0
+    for t in targets:
+        hit = False
+        if amount_changed and t.amount == amount_was and t.amount != body.amount:
+            changes.append(Change(
+                "transactions", t.id, "amount", f"{t.amount:.2f}", f"{body.amount:.2f}",
+                cur.get(t.account_id),
+            ))
+            hit = True
+        if t.id in moves:
+            m_date, m_settled = moves[t.id]
+            if m_date != t.date:
+                changes.append(Change(
+                    "transactions", t.id, "date", _iso(t.date), _iso(m_date)))
+                hit = True
+            if m_settled != t.settled_date:
+                changes.append(Change(
+                    "transactions", t.id, "settled_date", _iso(t.settled_date),
+                    _iso(m_settled)))
+                hit = True
+        followers += hit
+
+    # TBD-906: on a date move the confirm's ``series_moved`` re-budgets the
+    # started plans this series funds.
+    plan_changes: list[Change] = []
+    if series_date_move is not None:
+        post = SimpleNamespace(
+            id=series_template.id, frequency=series_template.frequency,
+            next_due_date=series_date_move.next_due_date,
+            last_spent_date=series_date_move.last_spent_date,
+            occurrence_count=series_template.occurrence_count,
+            occurrences_elapsed=series_template.occurrences_elapsed,
+        )
+        plan_changes = await _plan_budget_changes(ctx, series_template, post)
+
+    edits = ", ".join(f for f, c in (("amount", amount_changed), ("date", date_changed)) if c)
+    warnings: list[str] = []
+    if any(c.entity == TEMPLATE for c in changes):
+        warnings.append(
+            "The series template changes too: generation writes occurrences from its new values."
+        )
+    if followers:
+        warnings.append(f"{followers} later pending occurrence(s) change too.")
+    if plan_changes:
+        warnings.append("The budgets of the started plans this series funds move with the schedule.")
+    return Preview(
+        summary=(
+            f"Change the {edits} of occurrence {tx.id} and apply it to {followers} "
+            "later occurrence(s) of its series"
+        ),
+        changes=changes + plan_changes,
+        warnings=warnings,
+        context={"description": tx.description},
+    )
+
+
+register(route_tool(
+    name="transactions_update_series", risk="sensitive",
+    router=transactions_router.router, method="PUT", path="/api/v1/transactions/{transaction_id}",
+    fields=_SERIES_FIELDS, required=("series_scope",),
+    product_area=None, min_role=Role.MEMBER,
+    description=(
+        "Apply a new amount and/or date to a pending recurring occurrence, its series template "
+        "and the later pending occurrences still on the series' values; on a date move, the "
+        "budgets of started plans the series funds move with the schedule. To change only this "
+        f"occurrence, use transactions_update or transactions_update_money. {CONFIRM}"
+    ),
+    preview=_update_series_preview,
 ))

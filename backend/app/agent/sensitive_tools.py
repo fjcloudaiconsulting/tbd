@@ -12,6 +12,7 @@ the rows a delete demotes or unlinks, and the import-batch counters.
 from __future__ import annotations
 
 import datetime
+from collections.abc import Sequence
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -26,14 +27,20 @@ from app.models.tag import TransactionTag
 from app.models.transaction import TransactionStatus, TransactionType
 from app.models.user import Role
 from app.routers import transactions as transactions_router
-from app.schemas.transaction import TransactionPairRequest, TransferCreate
-from app.services import transaction_service
+from app.schemas.transaction import (
+    ConvertToTransferRequest,
+    PromoteToRecurringRequest,
+    TransactionPairRequest,
+    TransferCreate,
+)
+from app.services import recurring_service, transaction_service
 from app.services.category_rules_service import normalize_description
 from app.services.currency_service import normalise_currency
 from app.services.exceptions import ConflictError, NotFoundError, ValidationError
 from app.services.recurring_service import _validate_skip_candidate
 from app.services.reconciliation_service import PENDING_STATES
 from app.services.transaction_filters import (
+    REVERTED_RECONCILIATION_STATES,
     contributes_to_cached_balance,
     is_reciprocal_pair,
 )
@@ -334,11 +341,14 @@ async def _batch_changes(ctx: ToolContext, plan) -> list[Change]:
     return out
 
 
-async def _delete_cascade(ctx: ToolContext, tx: Transaction, args) -> list[Change]:
-    plan = await transaction_service.plan_transaction_delete(ctx.db, ctx.org_id, tx.id)
+async def _delete_plan_cascade(ctx: ToolContext, plan, *, named: set[int]) -> list[Change]:
+    """Every row a delete plan writes beyond the ``named`` ids: the rest of
+    the delete set (a transfer's other leg), the deleted rows' tags, the
+    demoted referrers and their unlinks, the balance reverts and the
+    import-batch counters."""
     deleted = set(plan.deleted)
     out: list[Change] = []
-    for rid in sorted(deleted - {tx.id}):  # the other leg of a transfer
+    for rid in sorted(deleted - named):  # the other leg of a transfer
         out += _deleted(plan.deleted[rid])
     tags = (await ctx.db.execute(
         select(TransactionTag.transaction_id, TransactionTag.tag_id)
@@ -359,6 +369,11 @@ async def _delete_cascade(ctx: ToolContext, tx: Transaction, args) -> list[Chang
     out += await _balance_changes(ctx, deltas)
     out += await _batch_changes(ctx, plan)
     return out
+
+
+async def _delete_cascade(ctx: ToolContext, tx: Transaction, args) -> list[Change]:
+    plan = await transaction_service.plan_transaction_delete(ctx.db, ctx.org_id, tx.id)
+    return await _delete_plan_cascade(ctx, plan, named={tx.id})
 
 
 async def _delete_present(ctx: ToolContext, tx: Transaction, args, changes: list[Change]) -> Preview:
@@ -505,14 +520,14 @@ async def _lock_rows(ctx: ToolContext, ids: set[int]) -> dict[int, Transaction]:
 
 
 async def _check_pair_reconciliation(
-    ctx: ToolContext, expense: Transaction, income: Transaction,
+    ctx: ToolContext, legs: Sequence[Transaction],
 ) -> None:
-    if any(leg.bound_bank_tx_id is not None or leg.bind_prev_status is not None for leg in (expense, income)):
+    if any(leg.bound_bank_tx_id is not None or leg.bind_prev_status is not None for leg in legs):
         raise ToolError(
             "conflict", "A transaction is bound to a recurring payment. Unbind it in the app first.",
             data={"reason": "transaction_bound"},
         )
-    ids = [expense.id, income.id]
+    ids = [leg.id for leg in legs]
     # A match can point to a leg without a link back. Match writers lock the
     # target, so the same locks protect this check through browser confirm.
     incoming = await ctx.db.scalar(
@@ -522,7 +537,7 @@ async def _check_pair_reconciliation(
         .limit(1)
         .with_for_update()
     )
-    if incoming is not None or any(leg.reconciliation_state == "matched" for leg in (expense, income)):
+    if incoming is not None or any(leg.reconciliation_state == "matched" for leg in legs):
         raise ToolError(
             "conflict", "A transaction has a reconciliation match. Make the change in the app.",
             data={"reason": "reconciliation_match"},
@@ -543,6 +558,34 @@ async def _lock_pair_categories(ctx: ToolContext, ids: set[int]) -> dict[int, Ca
     return categories
 
 
+async def _transfer_category(
+    ctx: ToolContext, recategorize: bool, transfer_category_id: int | None,
+) -> int | None:
+    """The recategorized Transfer category of ``transactions_pair`` and the
+    convert tools: the argument when given, else the org's slug="transfer" row.
+    None when not recategorizing."""
+    if not recategorize:
+        return None
+    category_id = transfer_category_id
+    if category_id is None:
+        category_id = await ctx.db.scalar(select(Category.id).where(
+            Category.slug == "transfer", Category.org_id == ctx.org_id,
+        ))
+        if category_id is None:
+            # As with transfer creation, refuse the service's implicit category insert.
+            raise ToolError(
+                "unsupported_in_v1",
+                "The organization has no Transfer category. Pass an existing transfer_category_id.",
+                data={"reason": "no_transfer_category"},
+            )
+    category = (await _lock_pair_categories(ctx, {category_id}))[category_id]
+    if transfer_category_id is not None:
+        await transaction_service.validate_transfer_category(ctx.db, category_id, ctx.org_id)
+    elif category.slug != "transfer":
+        raise ValidationError("The Transfer category has changed")
+    return category_id
+
+
 def _pair_changes(leg: Transaction, link: int | None, category_id: int | None) -> list[Change]:
     changes = [Change("transactions", leg.id, "linked_transaction_id", leg.linked_transaction_id, link)]
     if category_id is not None and leg.category_id != category_id:
@@ -550,15 +593,19 @@ def _pair_changes(leg: Transaction, link: int | None, category_id: int | None) -
     return changes
 
 
-async def _pair_preview(ctx: ToolContext, args) -> Preview:
-    body = TransactionPairRequest.model_validate(args.model_dump(exclude_unset=True))
-    if body.expense_id == body.income_id:
+async def _pair_plan(
+    ctx: ToolContext, expense_id: int, income_id: int, recategorize: bool,
+    transfer_category_id: int | None,
+) -> list[Change]:
+    """The locks, refusals and category of ``transactions_pair``, shared with
+    the convert-to-transfer pair branch so the two cannot drift."""
+    if expense_id == income_id:
         raise ValidationError("Expense and income IDs must differ")
-    legs = await _lock_rows(ctx, {body.expense_id, body.income_id})
+    legs = await _lock_rows(ctx, {expense_id, income_id})
     if len(legs) != 2:
         raise NotFoundError("Transaction")
-    expense, income = legs[body.expense_id], legs[body.income_id]
-    await _check_pair_reconciliation(ctx, expense, income)
+    expense, income = legs[expense_id], legs[income_id]
+    await _check_pair_reconciliation(ctx, (expense, income))
     if expense.linked_transaction_id is not None or income.linked_transaction_id is not None:
         raise ValidationError("Both transactions must be unlinked before pairing")
     if expense.is_manual_adjustment or income.is_manual_adjustment:
@@ -571,29 +618,17 @@ async def _pair_preview(ctx: ToolContext, args) -> Preview:
     if len(currencies) != 2 or len({normalise_currency(v) for v in currencies.values()}) != 1:
         raise ValidationError("Transfer legs must have the same currency")
 
-    category_id = body.transfer_category_id
-    if body.recategorize:
-        if category_id is None:
-            category_id = await ctx.db.scalar(select(Category.id).where(
-                Category.slug == "transfer", Category.org_id == ctx.org_id,
-            ))
-            if category_id is None:
-                # As with transfer creation, refuse the service's implicit category insert.
-                raise ToolError(
-                    "unsupported_in_v1",
-                    "The organization has no Transfer category. Pass an existing transfer_category_id.",
-                    data={"reason": "no_transfer_category"},
-                )
-        category = (await _lock_pair_categories(ctx, {category_id}))[category_id]
-        if body.transfer_category_id is not None:
-            await transaction_service.validate_transfer_category(ctx.db, category_id, ctx.org_id)
-        elif category.slug != "transfer":
-            raise ValidationError("The Transfer category has changed")
-    else:
-        category_id = None
+    category_id = await _transfer_category(ctx, recategorize, transfer_category_id)
+    return _pair_changes(expense, income.id, category_id) + _pair_changes(income, expense.id, category_id)
+
+
+async def _pair_preview(ctx: ToolContext, args) -> Preview:
+    body = TransactionPairRequest.model_validate(args.model_dump(exclude_unset=True))
     return Preview(
         "Pair two transactions as a transfer",
-        _pair_changes(expense, income.id, category_id) + _pair_changes(income, expense.id, category_id),
+        await _pair_plan(
+            ctx, body.expense_id, body.income_id, body.recategorize, body.transfer_category_id,
+        ),
     )
 
 
@@ -618,7 +653,7 @@ async def _unpair_preview(ctx: ToolContext, args) -> Preview:
     expense, income = by_type.get(TransactionType.EXPENSE), by_type.get(TransactionType.INCOME)
     if expense is None or income is None:
         raise ValidationError("Pair has invalid type composition")
-    await _check_pair_reconciliation(ctx, expense, income)
+    await _check_pair_reconciliation(ctx, (expense, income))
 
     expense_id, income_id = args.expense_fallback_category_id, args.income_fallback_category_id
     categories = await _lock_pair_categories(ctx, {expense_id, income_id})
@@ -713,4 +748,233 @@ register(route_tool(
         f"balances and future counts. {CONFIRM}"
     ),
     preview=_skip_preview,
+))
+
+
+# ── transactions_convert_to_transfer ───────────────────────────────────────
+#
+# Two shapes, one tool: pair the row with an existing one on another account
+# (``pair_with_transaction_id``), or create the matching leg on
+# ``destination_account_id``. The pair branch is ``_pair_plan`` itself, so its
+# refusals are the pair tool's. The create branch mirrors
+# ``convert_and_create_leg``: the source is locked FOR UPDATE (rows before
+# accounts, the service's order), refused on the service's own checks in its
+# own order, and the new leg is the ``new:1`` insert group naming every
+# non-default column — its ``linked_transaction_id`` names the source, and
+# the source's names ``new:1`` back.
+
+
+async def _convert_create_plan(
+    ctx: ToolContext, transaction_id: int, body: ConvertToTransferRequest,
+) -> tuple[Transaction, list[Change]]:
+    """The create-a-leg branch: the locked source, the service's refusals in
+    its order, and the rows its write produces."""
+    source = await ctx.db.scalar(
+        select(Transaction)
+        .where(Transaction.id == transaction_id, Transaction.org_id == ctx.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if source is None:
+        raise NotFoundError("Transaction")
+    if source.linked_transaction_id is not None:
+        raise ValidationError("Source row is already a transfer leg")
+    if source.recurring_id is not None:
+        raise ValidationError("Recurring rows cannot be converted to transfer legs")
+    if source.is_manual_adjustment:
+        raise ValidationError("Cannot convert a manual balance adjustment to a transfer leg")
+    if source.reconciliation_state in REVERTED_RECONCILIATION_STATES:
+        raise ValidationError(
+            "This row was skipped or rejected in import review, so it is not "
+            "part of the account balance. Pair it with the matching existing "
+            "transaction on the other account instead of creating a new one."
+        )
+    if source.account_id == body.destination_account_id:
+        raise ValidationError("Source and destination accounts must differ")
+    currencies = await _currencies(ctx, {source.account_id, body.destination_account_id})
+    if body.destination_account_id not in currencies:
+        raise NotFoundError("Account")
+    if normalise_currency(currencies[source.account_id]) != normalise_currency(
+        currencies[body.destination_account_id]
+    ):
+        raise ValidationError("Source and destination accounts must have the same currency")
+    await _check_pair_reconciliation(ctx, (source,))
+
+    partner_type = (
+        TransactionType.INCOME if source.type == TransactionType.EXPENSE else TransactionType.EXPENSE
+    )
+    resolved = await _transfer_category(ctx, body.recategorize, body.transfer_category_id)
+    category_id = resolved if resolved is not None else source.category_id
+    source_category = (
+        resolved if resolved is not None and resolved != source.category_id else None
+    )
+
+    changes = [
+        Change("transactions", "new:1", f, None, v,
+               currencies[body.destination_account_id] if f == "amount" else None)
+        for f, v in (
+            ("account_id", body.destination_account_id),
+            ("category_id", category_id),
+            ("description", {"untrusted": source.description}),
+            ("amount", f"{source.amount:.2f}"),
+            ("type", partner_type.value),
+            ("status", source.status.value),
+            ("date", _iso(source.date)),
+            ("settled_date", _iso(source.settled_date)),
+            ("linked_transaction_id", source.id),
+        )
+        if v is not None
+    ]
+    changes.append(Change("transactions", source.id, "linked_transaction_id", None, "new:1"))
+    if source_category is not None:
+        changes.append(
+            Change("transactions", source.id, "category_id", source.category_id, source_category)
+        )
+    deltas: dict[int, Decimal] = {}
+    if source.status == SETTLED:
+        _add(deltas, body.destination_account_id, _signed(source.amount, partner_type))
+    changes += await _balance_changes(ctx, deltas)
+    return source, changes
+
+
+async def _convert_preview(ctx: ToolContext, args) -> Preview:
+    body = ConvertToTransferRequest.model_validate(
+        {k: getattr(args, k) for k in ConvertToTransferRequest.model_fields if k in args.model_fields_set}
+    )
+    if body.pair_with_transaction_id is not None:
+        # The route's own order: the candidate, its account, then the source.
+        partner = await ctx.db.scalar(
+            select(Transaction).where(
+                Transaction.id == body.pair_with_transaction_id,
+                Transaction.org_id == ctx.org_id,
+            )
+        )
+        if partner is None:
+            raise NotFoundError("Transaction")
+        if partner.account_id != body.destination_account_id:
+            raise ValidationError(
+                "pair_with_transaction_id account does not match destination_account_id"
+            )
+        source = await ctx.db.scalar(
+            select(Transaction).where(
+                Transaction.id == args.transaction_id, Transaction.org_id == ctx.org_id,
+            )
+        )
+        if source is None:
+            raise NotFoundError("Transaction")
+        if source.type == TransactionType.EXPENSE:
+            expense_id, income_id = source.id, partner.id
+        else:
+            expense_id, income_id = partner.id, source.id
+        changes = await _pair_plan(
+            ctx, expense_id, income_id, body.recategorize, body.transfer_category_id,
+        )
+        from_id, to_id = source.account_id, partner.account_id
+    else:
+        source, changes = await _convert_create_plan(ctx, args.transaction_id, body)
+        from_id, to_id = source.account_id, body.destination_account_id
+    if source.type == TransactionType.INCOME:
+        # An income source receives the money: the other account funds it.
+        from_id, to_id = to_id, from_id
+    names = dict((await ctx.db.execute(
+        select(Account.id, Account.name).where(
+            Account.org_id == ctx.org_id, Account.id.in_({from_id, to_id}),
+        )
+    )).all())
+    return Preview(
+        summary=f"Turn transaction {args.transaction_id} into a transfer",
+        changes=changes,
+        warnings=[MONEY] if any(c.field == "balance_delta" for c in changes) else [],
+        context={
+            "description": source.description,
+            "from": {"account_name": names.get(from_id)},
+            "to": {"account_name": names.get(to_id)},
+        },
+    )
+
+
+register(route_tool(
+    name="transactions_convert_to_transfer", risk="sensitive",
+    router=ROUTER, method="POST", path="/api/v1/transactions/{transaction_id}/convert-to-transfer",
+    fields=("destination_account_id", "pair_with_transaction_id", "transfer_category_id", "recategorize"),
+    required=("destination_account_id",),
+    nullable=("pair_with_transaction_id", "transfer_category_id"),
+    product_area=None, min_role=Role.MEMBER,
+    description=(
+        "Turn a transaction into a transfer: pair it with an existing row on another account "
+        "(pair_with_transaction_id), or create the matching leg on destination_account_id. A "
+        f"settled source moves the destination account's balance. {CONFIRM}"
+    ),
+    preview=_convert_preview,
+))
+
+
+# ── transactions_promote_to_recurring ──────────────────────────────────────
+#
+# The template is the ``new:1`` insert group naming every non-default
+# column; the source row's ``recurring_id`` names ``new:1`` back. The
+# refusals are the service's own ``_validate_promote_candidate`` on the
+# locked row, so preview and execute cannot drift, and ``promotion_seed``
+# gives the elapsed/last-spent pair the insert must name.
+
+
+async def _promote_preview(ctx: ToolContext, args) -> Preview:
+    body = PromoteToRecurringRequest.model_validate(
+        {k: getattr(args, k) for k in PromoteToRecurringRequest.model_fields if k in args.model_fields_set}
+    )
+    # The service's first refusal, before the row lock: the org's own cycle start.
+    await recurring_service.validate_frontier(ctx.db, ctx.org_id, body.next_due_date)
+    source = transaction_service._validate_promote_candidate(await ctx.db.scalar(
+        select(Transaction)
+        .where(Transaction.id == args.transaction_id, Transaction.org_id == ctx.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ))
+    elapsed, last_spent = transaction_service.promotion_seed(source, body.next_due_date)
+    currencies = await _currencies(ctx, {source.account_id})
+    changes = [
+        Change("recurring_transactions", "new:1", f, None, v,
+               currencies.get(source.account_id) if f == "amount" else None)
+        for f, v in (
+            ("account_id", source.account_id),
+            ("category_id", source.category_id),
+            ("description", {"untrusted": source.description}),
+            ("amount", f"{source.amount:.2f}"),
+            ("type", source.type.value),
+            ("frequency", body.frequency),
+            ("next_due_date", _iso(body.next_due_date)),
+            ("auto_settle", body.auto_settle),
+            ("occurrence_count", body.occurrence_count),
+            ("occurrences_elapsed", elapsed or None),
+            ("last_spent_date", _iso(last_spent)),
+        )
+        if v is not None
+    ]
+    changes.append(Change("transactions", source.id, "recurring_id", None, "new:1"))
+    return Preview(
+        summary=(
+            f"Make transaction {source.id} recurring: {body.frequency}, "
+            f"next due {_iso(body.next_due_date)}"
+        ),
+        changes=changes,
+        warnings=(
+            ["Auto-settle is on: generation marks each due occurrence settled and moves the balance."]
+            if body.auto_settle else []
+        ),
+        context={"description": source.description},
+    )
+
+
+register(route_tool(
+    name="transactions_promote_to_recurring", risk="sensitive",
+    router=ROUTER, method="POST", path="/api/v1/transactions/{transaction_id}/promote-to-recurring",
+    fields=("frequency", "next_due_date", "auto_settle", "occurrence_count"),
+    required=("frequency", "next_due_date"), nullable=("occurrence_count",),
+    product_area=None, min_role=Role.MEMBER,
+    description=(
+        "Make a transaction recurring: create a recurring template with its account, category, "
+        "amount, type and description, on the given frequency and next due date, and link the "
+        f"row to it. {CONFIRM}"
+    ),
+    preview=_promote_preview,
 ))

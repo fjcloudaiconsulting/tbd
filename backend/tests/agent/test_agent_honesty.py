@@ -60,6 +60,7 @@ from app.models.recurring import Frequency, RecurringTransaction
 from app.models.settings import OrgSetting
 from app.models.tag import Tag, TagDictionary, TagDictionaryContributor, TransactionTag
 from app.models.transaction import Transaction, TransactionStatus, TransactionType
+from app.services.date_utils import advance_date
 from app.models.user import Role, User
 from app.schemas.tag import SHARED_DICTIONARY_MIN_CONTRIBUTORS, SHARED_DICTIONARY_MIN_ORG_AGE_DAYS
 from app.services import org_bootstrap_service, transaction_service
@@ -624,6 +625,43 @@ async def _drifted_batch(f, a):
         await db.commit()
 
 
+async def _bulk_delete_set(f, a):
+    """The mixed set ``transactions_bulk_delete`` meets: ``tx`` (settled),
+    ``tag_tx`` (tagged, pending), ``leg`` (its partner rides the cascade),
+    ``canon`` (demotes the matched import row pointing at it) and
+    ``batch_row`` (moves its batch's counters); ``adj`` is skipped as a
+    manual adjustment, and one requested id simply does not exist."""
+    await _savings(f, a)
+    exp, inc = await _ids(
+        f,
+        _tx_row(a, description="LEG", amount=Decimal("7.00")),
+        _tx_row(a, description="LEG", amount=Decimal("7.00"), account_id=a["savings"],
+                type=TransactionType.INCOME),
+    )
+    async with f() as db:
+        await db.execute(update(Transaction).where(Transaction.id == exp).values(
+            linked_transaction_id=inc))
+        await db.execute(update(Transaction).where(Transaction.id == inc).values(
+            linked_transaction_id=exp))
+        await db.commit()
+    a["leg"], a["partner"] = exp, inc
+    [tag] = await _ids(f, Tag(org_id=a["org"], name="kept", name_normalized="kept"))
+    a["tag_tx"], a["canon"], a["adj"] = await _ids(
+        f,
+        _tx_row(a, description="PENDING", amount=Decimal("3.00"), status=PENDING, settled_date=None),
+        _tx_row(a, description="CANON", amount=Decimal("8.00")),
+        _tx_row(a, description="ADJ", amount=Decimal("1.00"), is_manual_adjustment=True),
+    )
+    await _add(f, TransactionTag(transaction_id=a["tag_tx"], tag_id=tag))
+    [bid] = await _ids(f, _batch(a, row_count=3, accepted_count=1, pending_count=2))
+    a["batch_row"], a["matched"], a["batch_kept"] = await _ids(
+        f,
+        _import_row(a, bid, "pending_review", amount=Decimal("4.00")),
+        _import_row(a, bid, "accepted", linked_transaction_id=a["canon"]),
+        _import_row(a, bid, "pending_review", amount=Decimal("6.00")),
+    )
+
+
 def _seq(*setups):
     async def run(f, a):
         for s in setups:
@@ -701,6 +739,68 @@ async def _series(f, a):
     )
     [tag] = await _ids(f, Tag(org_id=a["org"], name="subs", name_normalized="subs"))
     await _add(f, TransactionTag(transaction_id=a["rec_next"], tag_id=tag))
+
+
+async def _series_grid(f, a):
+    """``_series`` with the pending occurrences ON the row's monthly grid --
+    ``rec_next`` at +10 days and its siblings one and two months later, the
+    frontier one more month on -- so a "this and future" date move has grid
+    slots to shift them into. The last sibling still holds a hand-edited
+    amount (only its date moves)."""
+    one = advance_date(TODAY + 10 * DAY, Frequency.MONTHLY)
+    two = advance_date(one, Frequency.MONTHLY)
+    [a["rec"]] = await _ids(f, _template(a, next_due_date=advance_date(two, Frequency.MONTHLY)))
+    a["rec_settled"], a["rec_next"], a["sib1"], a["sib2"] = await _ids(
+        f,
+        _occurrence(a, a["rec"], P_START, status=TransactionStatus.SETTLED, settled_date=P_START),
+        _occurrence(a, a["rec"], TODAY + 10 * DAY),
+        _occurrence(a, a["rec"], one),
+        _occurrence(a, a["rec"], two, amount=Decimal("12.00")),
+    )
+    [tag] = await _ids(f, Tag(org_id=a["org"], name="subs", name_normalized="subs"))
+    await _add(f, TransactionTag(transaction_id=a["rec_next"], tag_id=tag))
+
+
+async def _series_expected(f, a):
+    """``_series_grid`` with an expected settlement two days after its date
+    on ``rec_next`` and the first sibling: a series date move carries each
+    row's settled_date with its own date, keeping the offset."""
+    await _series_grid(f, a)
+    async with f() as db:
+        for tid in (a["rec_next"], a["sib1"]):
+            row = await db.get(Transaction, tid)
+            row.settled_date = row.date + 2 * DAY
+        await db.commit()
+
+
+async def _series_edited_next(f, a):
+    """``_series`` but ``rec_next`` itself was hand-edited off the template's
+    amount: restoring it names only the row's own change -- the siblings
+    still on the template's amount gain nothing and are no followers."""
+    [a["rec"]] = await _ids(f, _template(a))
+    a["rec_settled"], a["rec_next"], _, _ = await _ids(
+        f,
+        _occurrence(a, a["rec"], P_START, status=TransactionStatus.SETTLED, settled_date=P_START),
+        _occurrence(a, a["rec"], TODAY + 10 * DAY, amount=Decimal("12.00")),
+        _occurrence(a, a["rec"], TODAY + 40 * DAY),
+        _occurrence(a, a["rec"], TODAY + 70 * DAY, amount=Decimal("15.00")),
+    )
+
+
+async def _series_grid_edited_next(f, a):
+    """``_series_grid`` with ``rec_next`` hand-edited off the template's
+    amount: restoring it while moving the date names each sibling's date
+    move only."""
+    one = advance_date(TODAY + 10 * DAY, Frequency.MONTHLY)
+    two = advance_date(one, Frequency.MONTHLY)
+    [a["rec"]] = await _ids(f, _template(a, next_due_date=advance_date(two, Frequency.MONTHLY)))
+    a["rec_settled"], a["rec_next"], a["sib1"], a["sib2"] = await _ids(
+        f,
+        _occurrence(a, a["rec"], P_START, status=TransactionStatus.SETTLED, settled_date=P_START),
+        _occurrence(a, a["rec"], TODAY + 10 * DAY, amount=Decimal("12.00")),
+        _occurrence(a, a["rec"], one),
+        _occurrence(a, a["rec"], two, amount=Decimal("12.00")),
+    )
 
 
 async def _series_matched(f, a):
@@ -789,6 +889,13 @@ def _rec(tool, **fields):
 def _rec_next(tool):
     def build(a):
         return tool, {"recurring_id": a["rec"], "occurrence_date": (TODAY + 100 * DAY).isoformat()}
+    return build
+
+
+def _series_scope(key="rec_next", **over):
+    def build(a):
+        return "transactions_update_series", {
+            "transaction_id": a[key], "series_scope": "future", **_resolve(a, over)}
     return build
 
 
@@ -1257,6 +1364,20 @@ async def _lump_plan(f, a):
                period_start=NEXT,
                period_end=NEXT + relativedelta(months=1) - datetime.timedelta(days=1)),
     )
+
+
+async def _lump_plan_occurrence(f, a):
+    """``_lump_plan`` whose funding series has a pending occurrence at NEXT and
+    its next payment due on the LATER boundary: moving the row a few days
+    earlier moves that payment back into NEXT's period, re-budgeting both
+    (TBD-906)."""
+    await _lump_plan(f, a)
+    async with f() as db:
+        await db.execute(update(RecurringTransaction).where(
+            RecurringTransaction.id == a["lump_series"]).values(
+            occurrence_count=2, next_due_date=LATER))
+        await db.commit()
+    [a["occ"]] = await _ids(f, _occurrence(a, a["lump_series"], NEXT, amount=Decimal("600.00")))
 
 
 PLANNING_SCENARIOS = [
@@ -1814,6 +1935,23 @@ _UNPAIR_TOOL = _tool(
 _SKIP_TOOL = _tool("transactions_skip", transaction_id="@rec_next")
 
 
+def _convert(**over):
+    return _tool("transactions_convert_to_transfer", transaction_id="@tx",
+                 destination_account_id="@savings", **over)
+
+
+def _promote(**over):
+    args = {"transaction_id": "@tx", "frequency": "monthly",
+            "next_due_date": (P_START + 10 * DAY).isoformat(), **over}
+    return _tool("transactions_promote_to_recurring", **args)
+
+
+def _bulk_delete(a):
+    return "transactions_bulk_delete", {
+        "ids": [a["tx"], a["tag_tx"], a["leg"], a["canon"], a["batch_row"], a["adj"], 999999],
+    }
+
+
 async def _match_to_pair_leg(f, a, *, bound=False):
     [imported] = await _ids(f, Transaction(
         org_id=a["org"], account_id=a["acct"], category_id=a["c1"], description="Matched import",
@@ -1918,6 +2056,82 @@ async def test_transaction_skip_refusal_writes_nothing(factory, w, case, code): 
         assert await _snap(await db.connection()) == before
 
 
+@pytest.mark.parametrize("case,code", [
+    ("this_scope", "invalid_arguments"),
+    ("non_recurring", "invalid_arguments"),
+    ("not_pending", "invalid_arguments"),
+    ("linked", "invalid_arguments"),
+    ("reverted", "invalid_arguments"),
+    ("manual_adjustment", "invalid_arguments"),
+    ("type_mismatch", "invalid_arguments"),
+    ("bound", "conflict"),
+    ("a_period_or_more", "invalid_arguments"),
+    ("landing_conflict", "conflict"),
+    ("foreign", "not_found"),
+    ("no_change", "no_change"),
+])
+async def test_transaction_update_series_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """Every refusal _update_series_preview mirrors from update_transaction,
+    plus its own scope and no_change gates, persists nothing."""
+    a = w["A"]
+    await _series(factory, a)
+    tx_id = a["rec_next"]
+    args = {"transaction_id": tx_id, "series_scope": "future", "amount": "15.00"}
+    if case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    elif case == "non_recurring":
+        args["transaction_id"] = a["tx"]
+    elif case == "not_pending":
+        args["transaction_id"] = a["rec_settled"]
+    elif case == "this_scope":
+        args["series_scope"] = "this"
+    elif case == "no_change":
+        args = {"transaction_id": tx_id, "series_scope": "future"}
+    elif case == "a_period_or_more":
+        args["date"] = (TODAY + 10 * DAY + relativedelta(months=1)).isoformat()
+    elif case == "landing_conflict":
+        # An off-grid sibling stays where it is, so moving the row onto its
+        # date is the service's landing ConflictError.
+        args["date"] = (TODAY + 25 * DAY).isoformat()
+        await _ids(factory, _occurrence(a, a["rec"], TODAY + 25 * DAY))
+    else:
+        async with factory() as db:
+            if case == "linked":
+                (await db.get(Transaction, tx_id)).linked_transaction_id = a["tx"]
+            elif case == "reverted":
+                (await db.get(Transaction, tx_id)).reconciliation_state = "skipped"
+            elif case == "manual_adjustment":
+                (await db.get(Transaction, tx_id)).is_manual_adjustment = True
+            elif case == "type_mismatch":
+                (await db.get(Transaction, tx_id)).type = TransactionType.INCOME
+            elif case == "bound":
+                (await db.get(Transaction, tx_id)).bind_prev_status = TransactionStatus.PENDING
+            await db.commit()
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_update_series", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_update_series_restore_names_no_followers(factory, w):  # noqa: F811
+    """Restoring a hand-edited occurrence to the template's amount is the
+    row's own change: no sibling gains anything, so none is named and the
+    summary counts 0 later occurrences."""
+    a = w["A"]
+    await _series_edited_next(factory, a)
+    preview = await _invoke(factory, a["member"], "transactions_update_series",
+                            {"transaction_id": a["rec_next"], "series_scope": "future",
+                             "amount": "9.99"})
+    assert preview["summary"].endswith("apply it to 0 later occurrence(s) of its series")
+    assert preview["changes"] == [{
+        "entity": "transactions", "id": a["rec_next"], "field": "amount",
+        "before": "12.00", "after": "9.99", "currency": "EUR",
+    }]
+    assert preview["warnings"] == []
+
+
 async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noqa: F811
     """The skip is terminal, so the confirm screen must say WHICH occurrence:
     the date, the amount with the row's account currency and the template id.
@@ -1938,6 +2152,215 @@ async def test_transaction_skip_preview_names_the_occurrence(factory, w):  # noq
         "field": "reconciliation_state", "before": "accepted", "after": "skipped",
         "currency": None,
     }]
+
+
+@pytest.mark.parametrize("branch,case,code", [
+    ("create", "foreign", "not_found"),
+    ("create", "linked", "invalid_arguments"),
+    ("create", "recurring", "invalid_arguments"),
+    ("create", "manual_adjustment", "invalid_arguments"),
+    ("create", "reverted", "invalid_arguments"),
+    ("create", "same_account", "invalid_arguments"),
+    ("create", "destination_missing", "not_found"),
+    ("create", "currency_mismatch", "invalid_arguments"),
+    ("create", "bound", "conflict"),
+    ("create", "matched", "conflict"),
+    ("create", "incoming_match", "conflict"),
+    ("create", "no_transfer_category", "unsupported_in_v1"),
+    ("pair", "partner_missing", "not_found"),
+    ("pair", "account_mismatch", "invalid_arguments"),
+    ("pair", "foreign", "not_found"),
+    ("pair", "linked", "invalid_arguments"),
+    ("pair", "bound", "conflict"),
+    ("pair", "matched", "conflict"),
+    ("pair", "no_transfer_category", "unsupported_in_v1"),
+])
+async def test_transaction_convert_refusal_writes_nothing(factory, w, branch, case, code):  # noqa: F811
+    """Every refusal of ``_convert_preview`` in both branches persists nothing."""
+    a = w["A"]
+    await _unlinked_transactions(factory, a)
+    args = {"transaction_id": a["tx"], "destination_account_id": a["savings"]}
+    if branch == "pair":
+        args["pair_with_transaction_id"] = a["income_tx"]
+    other = None
+    if case == "linked":
+        [other] = await _ids(factory, _tx_row(a, description="OTHER"))
+    if case == "recurring":
+        [a["rec"]] = await _ids(factory, _template(a))
+    if case == "currency_mismatch":
+        async with factory() as db:
+            type_id = (await db.get(Account, a["acct"])).account_type_id
+        [usd] = await _ids(factory, Account(
+            org_id=a["org"], name="USD pot", account_type_id=type_id,
+            balance=Decimal("0.00"), currency="USD", is_default=False))
+        args["destination_account_id"] = usd
+    async with factory() as db:
+        tx = await db.get(Transaction, a["tx"])
+        if case == "linked":
+            tx.linked_transaction_id = other
+        elif case == "recurring":
+            tx.recurring_id = a["rec"]
+        elif case == "manual_adjustment":
+            tx.is_manual_adjustment = True
+        elif case == "reverted":
+            tx.reconciliation_state = "skipped"
+        elif case == "bound":
+            tx.bind_prev_status = TransactionStatus.PENDING
+        elif case == "matched":
+            tx.reconciliation_state = "matched"
+        elif case == "incoming_match":
+            (await db.get(Transaction, a["income_tx"])).linked_transaction_id = a["tx"]
+        elif case == "no_transfer_category":
+            (await db.get(Category, a["transfer_cat"])).slug = "other"
+        await db.commit()
+    if case == "same_account":
+        args["destination_account_id"] = a["acct"]
+    elif case == "destination_missing":
+        args["destination_account_id"] = 999999
+    elif case == "partner_missing":
+        args["pair_with_transaction_id"] = 999999
+    elif case == "account_mismatch":
+        args["destination_account_id"] = a["acct"]
+    elif case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_convert_to_transfer", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("branch", ["create", "pair"])
+@pytest.mark.parametrize("source_income", [False, True], ids=["expense", "income"])
+async def test_convert_context_names_from_and_to_accounts(factory, w, branch, source_income):  # noqa: F811
+    """The card's from/to follows the money, not the clicked row: an INCOME
+    source is funded by the other account in either branch."""
+    a = w["A"]
+    await _unlinked_transactions(factory, a)
+    args = {"transaction_id": a["tx"], "destination_account_id": a["savings"],
+            "recategorize": False}
+    async with factory() as db:
+        if source_income:
+            tx = await db.get(Transaction, a["tx"])
+            tx.type = TransactionType.INCOME
+            tx.category_id = a["income_cat"]
+        if branch == "pair":
+            args["pair_with_transaction_id"] = a["income_tx"]
+            if source_income:
+                partner = await db.get(Transaction, a["income_tx"])
+                partner.type = TransactionType.EXPENSE
+                partner.category_id = a["c1"]
+        await db.commit()
+    preview = await _invoke(factory, a["member"], "transactions_convert_to_transfer", args)
+    if source_income:
+        assert preview["context"]["from"] == {"account_name": {"untrusted": "Savings"}}
+        assert preview["context"]["to"] == {"account_name": {"untrusted": "Main A"}}
+    else:
+        assert preview["context"]["from"] == {"account_name": {"untrusted": "Main A"}}
+        assert preview["context"]["to"] == {"account_name": {"untrusted": "Savings"}}
+
+
+@pytest.mark.parametrize("case,code", [
+    ("foreign", "not_found"),
+    ("linked", "invalid_arguments"),
+    ("reverted", "invalid_arguments"),
+    ("manual_adjustment", "invalid_arguments"),
+    ("already_recurring", "invalid_arguments"),
+    ("bound", "conflict"),
+    ("before_the_cycle", "invalid_arguments"),
+])
+async def test_transaction_promote_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """Every refusal of ``_promote_preview``, the frontier included, persists nothing."""
+    a = w["A"]
+    args = {
+        "transaction_id": a["tx"], "frequency": "monthly",
+        "next_due_date": (P_START + 10 * DAY).isoformat(),
+    }
+    other = None
+    if case == "linked":
+        [other] = await _ids(factory, _tx_row(a, description="OTHER"))
+    if case == "already_recurring":
+        [a["rec"]] = await _ids(factory, _template(a))
+    async with factory() as db:
+        tx = await db.get(Transaction, a["tx"])
+        if case == "linked":
+            tx.linked_transaction_id = other
+        elif case == "already_recurring":
+            tx.recurring_id = a["rec"]
+        elif case == "reverted":
+            tx.reconciliation_state = "skipped"
+        elif case == "manual_adjustment":
+            tx.is_manual_adjustment = True
+        elif case == "bound":
+            tx.bind_prev_status = TransactionStatus.PENDING
+        await db.commit()
+    if case == "before_the_cycle":
+        args["next_due_date"] = (P_START - DAY).isoformat()
+    elif case == "foreign":
+        args["transaction_id"] = w["B"]["tx"]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_promote_to_recurring", args))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+@pytest.mark.parametrize("case,code", [
+    ("bound", "conflict"),
+    ("all_missing", "not_found"),
+    ("only_adjustments", "not_found"),
+])
+async def test_transactions_bulk_delete_refusal_writes_nothing(factory, w, case, code):  # noqa: F811
+    """A bound row refuses whole; an empty delete set is a not_found, not a no-op."""
+    a = w["A"]
+    ids = [a["tx"]]
+    if case == "bound":
+        async with factory() as db:
+            (await db.get(Transaction, a["tx"])).bind_prev_status = TransactionStatus.PENDING
+            await db.commit()
+    elif case == "all_missing":
+        ids = [999999]
+    elif case == "only_adjustments":
+        [adj] = await _ids(factory, _tx_row(a, description="ADJ", is_manual_adjustment=True))
+        ids = [adj]
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids}))
+    assert err.code == code
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_transactions_bulk_delete_over_the_preview_cap_refuses(factory, w):  # noqa: F811
+    """Each settled delete is named in full -- never summarised -- so a
+    selection past the 16 KB preview cap refuses with guidance, not
+    ``_new_row``'s bare "preview exceeds the size limit"."""
+    a = w["A"]
+    ids = await _ids(factory, *(
+        _tx_row(a, description=f"SHOP RECEIPT NUMBER {i:05d} XXX") for i in range(30)))
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids}))
+    assert err.code == "payload_too_large"
+    assert "select fewer" in err.detail
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_transactions_bulk_delete_a_large_pending_selection_summarises(factory, w):  # noqa: F811
+    """Pending deletes move no money, so the preview summarises them: the
+    whole selection still stages as a count, a sample and totals."""
+    a = w["A"]
+    ids = await _ids(factory, *(
+        _tx_row(a, description=f"SHOP RECEIPT NUMBER {i:05d} XXX",
+                status=PENDING, settled_date=None) for i in range(200)))
+    out = await _invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids})
+    [summary] = out["summaries"]
+    # the preview's first row stays listed in full; the rest summarise
+    assert summary["entity"] == "transactions" and summary["count"] == 199
+    assert len(out["changes"]) == 6 and len(summary["sample"]) > 0
 
 
 async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
@@ -2023,6 +2446,31 @@ SCENARIOS = [
      _unlinked_transactions, False),
     ("unpair-existing-transactions", _UNPAIR_TOOL, _linked_transactions, False),
     ("skip-occurrence", _SKIP_TOOL, _series, False),
+    ("convert-creates-a-settled-leg", _convert(), _savings, False),
+    ("convert-creates-a-pending-leg", _convert(), _seq(_savings, _pending), False),
+    ("convert-without-recategorizing", _convert(recategorize=False), _savings, False),
+    ("convert-pairs-with-an-existing-row", _convert(pair_with_transaction_id="@income_tx"),
+     _unlinked_transactions, False),
+    ("promote-after-the-rows-date-spends-an-occurrence", _promote(), _none, False),
+    ("promote-on-the-rows-date-spends-none", _promote(next_due_date=P_START.isoformat()), _none, False),
+    ("promote-with-auto-settle-and-a-count", _promote(auto_settle=True, occurrence_count=12),
+     _none, False),
+    ("bulk-delete-a-mixed-set", _bulk_delete, _bulk_delete_set, False),
+    ("update-series-amount-syncs-the-template-and-later-siblings",
+     _series_scope(amount="15.00"), _series, False),
+    ("update-series-date-moves-the-siblings-and-frontier",
+     _series_scope(date=(TODAY + 13 * DAY).isoformat()), _series_grid, False),
+    ("update-series-amount-and-date",
+     _series_scope(amount="15.00", date=(TODAY + 13 * DAY).isoformat()), _series_grid, False),
+    ("update-series-date-across-a-boundary-re-budgets-a-funded-plan",
+     _series_scope("occ", date=(NEXT - 3 * DAY).isoformat()), _lump_plan_occurrence, False),
+    ("update-series-date-keeps-the-expected-settlement-offsets",
+     _series_scope(date=(TODAY + 13 * DAY).isoformat()), _series_expected, False),
+    ("update-series-restore-names-only-the-rows-own-amount",
+     _series_scope(amount="9.99"), _series_edited_next, False),
+    ("update-series-restore-and-date-counts-date-only-followers",
+     _series_scope(amount="9.99", date=(TODAY + 13 * DAY).isoformat()),
+     _series_grid_edited_next, False),
     *SENSITIVE_SCENARIOS,
     *RECURRING_SCENARIOS,
     *ACCOUNT_SCENARIOS,
@@ -2154,6 +2602,78 @@ async def test_ta9_every_write_tool_tells_the_truth(factory, w, windows, monkeyp
     if sid == "category-restore-recommended":
         parents = [c["after"] for c in changes if c["field"] == "parent_id"]
         assert any(isinstance(p, str) for p in parents) and any(isinstance(p, int) for p in parents)
+    if sid == "update-series-amount-syncs-the-template-and-later-siblings":
+        # The row, the template and the sibling still on the series' amount;
+        # the hand-edited 12.00 sibling is spared and so unnamed.
+        amts = [c for c in changes if c["field"] == "amount"]
+        assert len(changes) == 3 == len(amts)
+        assert all(c["before"] == "9.99" and c["after"] == "15.00" for c in amts)
+        assert sorted(c["entity"] for c in amts) == [
+            "recurring_transactions", "transactions", "transactions"]
+    if sid == "update-series-date-moves-the-siblings-and-frontier":
+        def g(d, n):  # the row's monthly grid slot, n periods out
+            for _ in range(n):
+                d = advance_date(d, Frequency.MONTHLY)
+            return d
+        old, new = TODAY + 10 * DAY, TODAY + 13 * DAY
+        assert {(c["before"], c["after"]) for c in changes
+                if c["entity"] == "transactions" and c["field"] == "date"} == {
+            (old.isoformat(), new.isoformat()),
+            (g(old, 1).isoformat(), g(new, 1).isoformat()),
+            (g(old, 2).isoformat(), g(new, 2).isoformat()),
+        }
+        assert named[("recurring_transactions", "next_due_date")] == g(new, 3).isoformat()
+        assert named[("recurring_transactions", "last_spent_date")] == g(new, 2).isoformat()
+    if sid == "update-series-amount-and-date":
+        fields = collections.defaultdict(set)
+        for c in changes:
+            if c["entity"] == "transactions":
+                fields[c["id"]].add(c["field"])
+        # the row and the sibling still on the series' amount get both;
+        # the hand-edited sibling only moves date
+        assert sorted(map(sorted, fields.values())) == [["amount", "date"]] * 2 + [["date"]]
+        assert fields[a["rec_next"]] == {"amount", "date"}
+    if sid == "update-series-date-across-a-boundary-re-budgets-a-funded-plan":
+        assert any(c["entity"] == "budgets" for c in changes)
+    if sid == "update-series-date-keeps-the-expected-settlement-offsets":
+        old, new = TODAY + 10 * DAY, TODAY + 13 * DAY
+        sib_old = advance_date(old, Frequency.MONTHLY) + 2 * DAY
+        sib_new = advance_date(new, Frequency.MONTHLY) + 2 * DAY
+        settled = {(c["before"], c["after"]) for c in changes if c["field"] == "settled_date"}
+        assert settled == {
+            ((old + 2 * DAY).isoformat(), (new + 2 * DAY).isoformat()),
+            (sib_old.isoformat(), sib_new.isoformat()),
+        }
+    if sid == "update-series-restore-names-only-the-rows-own-amount":
+        # Restoring a hand-edited row to the template's amount is its own
+        # change only: the siblings still at 9.99 gain nothing, and the
+        # template (already 9.99) is not named either.
+        assert changes == [{
+            "entity": "transactions", "id": a["rec_next"], "field": "amount",
+            "before": "12.00", "after": "9.99", "currency": "EUR",
+        }]
+    if sid == "update-series-restore-and-date-counts-date-only-followers":
+        def g(d, n):  # the row's monthly grid slot, n periods out
+            for _ in range(n):
+                d = advance_date(d, Frequency.MONTHLY)
+            return d
+        old, new = TODAY + 10 * DAY, TODAY + 13 * DAY
+        # The row gets amount and date; both siblings get date only (one was
+        # at the template amount, one hand-edited), so 2 followers.
+        assert changes == [
+            {"entity": "transactions", "id": a["rec_next"], "field": "amount",
+             "before": "12.00", "after": "9.99", "currency": "EUR"},
+            {"entity": "transactions", "id": a["rec_next"], "field": "date",
+             "before": old.isoformat(), "after": new.isoformat(), "currency": None},
+            {"entity": "recurring_transactions", "id": a["rec"], "field": "next_due_date",
+             "before": g(old, 3).isoformat(), "after": g(new, 3).isoformat(), "currency": None},
+            {"entity": "recurring_transactions", "id": a["rec"], "field": "last_spent_date",
+             "before": None, "after": g(new, 2).isoformat(), "currency": None},
+            {"entity": "transactions", "id": a["sib1"], "field": "date",
+             "before": g(old, 1).isoformat(), "after": g(new, 1).isoformat(), "currency": None},
+            {"entity": "transactions", "id": a["sib2"], "field": "date",
+             "before": g(old, 2).isoformat(), "after": g(new, 2).isoformat(), "currency": None},
+        ]
 
 
 def _uncovered():

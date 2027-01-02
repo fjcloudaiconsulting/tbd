@@ -41,6 +41,7 @@ const TOOL_LABELS: Record<string, string> = {
   imports_reconcile: "Reconcile imported transactions",
   transactions_unbind: "Unbind a bank transaction from a recurring payment",
   transactions_unpair: "Unpair two transfer transactions",
+  transactions_update_series: "Change this and later occurrences",
   recurring_list: "Looked up recurring transactions",
   recurring_create: "Add a recurring transaction",
   recurring_update: "Edit a recurring transaction",
@@ -133,6 +134,9 @@ const TOOL_LABELS: Record<string, string> = {
   transactions_skip: "Skip a recurring occurrence",
   transactions_batch_create: "Add several transactions",
   transactions_bulk_update: "Edit several transactions",
+  transactions_convert_to_transfer: "Turn a transaction into a transfer",
+  transactions_promote_to_recurring: "Make a transaction recurring",
+  transactions_bulk_delete: "Delete several transactions",
 };
 
 export function toolLabel(name: string): string {
@@ -261,6 +265,7 @@ const FIELD_LABELS: Record<string, string> = {
   "recurring_transactions.type": "Type",
   "recurring_transactions.frequency": "Frequency",
   "recurring_transactions.next_due_date": "Next due date",
+  "recurring_transactions.last_spent_date": "Last occurrence counted",
   "recurring_transactions.auto_settle": "Settle automatically",
   "recurring_transactions.auto_settle_from": "Settle payments due from",
   "recurring_transactions.is_active": "Active",
@@ -316,6 +321,24 @@ export function rowLabel(c: ActionChange): string {
   if (c.entity === "category_rules") return text(c.id); // named by the description it matches
   const noun = ROW_NOUN[c.entity] ?? c.entity;
   return isNew(c.id) ? `New ${noun.toLowerCase()} ${text(c.id).slice(4)}` : `${noun} #${text(c.id)}`;
+}
+
+// Which rows the card names: every row of an entity it touches several
+// times, and every row whose field label repeats on a row of another entity
+// (a series template's "Amount" next to the occurrences' own).
+export function namedRows(changes: ActionChange[]): (c: ActionChange) => boolean {
+  const rows = new Set(changes.map((c) => `${c.entity}:${JSON.stringify(c.id)}`));
+  const kinds = new Map<string, number>();
+  for (const k of rows) {
+    const e = k.split(":")[0];
+    kinds.set(e, (kinds.get(e) ?? 0) + 1);
+  }
+  const carriers = new Map<string, Set<string>>();
+  for (const c of changes) {
+    const s = carriers.get(changeLabel(c)) ?? new Set<string>();
+    carriers.set(changeLabel(c), s.add(c.entity));
+  }
+  return (c) => (kinds.get(c.entity) ?? 0) > 1 || (carriers.get(changeLabel(c))?.size ?? 0) > 1;
 }
 
 const PLURAL: Record<string, string> = {
@@ -380,7 +403,7 @@ export function changeValue(
   if (c.field === "bound_bank_tx_id") return `transaction #${text(v)}`;
   if (c.field === "linked_transaction_id") return isNew(v) ? "the other new transaction" : `transaction #${text(v)}`;
   if (c.field === "account_id") return `account #${text(v)}`;
-  if (c.field === "recurring_id") return `recurring transaction #${text(v)}`;
+  if (c.field === "recurring_id") return isNew(v) ? "the new recurring transaction" : `recurring transaction #${text(v)}`;
   if (c.field === "tag_id") {
     if (!isNew(v)) return `tag #${text(v)}`;
     const n = /\d+$/.exec(text(v)); // numbered when the change creates several tags
