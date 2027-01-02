@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import ChangePermissions from "@/components/agent/ChangePermissions";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import BackLink from "@/components/ui/BackLink";
 import CookiePreferencesButton from "@/components/landing/CookiePreferencesButton";
@@ -33,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 const EFFECTIVE_DATE = "October 5, 2026";
-const LAST_UPDATED = "December 27, 2026";
+const LAST_UPDATED = "January 2, 2027";
 
 export default function PrivacyPolicyPage() {
   return (
@@ -305,19 +306,16 @@ export default function PrivacyPolicyPage() {
               reopens closed tabs can bring it back within that time.
             </p>
             <p>
-              <strong>Changes the assistant proposes.</strong> The
-              assistant stages each change as a proposal that you confirm in
-              the app. A connected AI app with read-only access only reads.
-              With change access, its changes are staged as proposals that
-              only that AI app can confirm, using the same token. A token you
-              create with automatic access applies changes without a
-              proposal; apps connected through sign-in never get automatic
-              access. A proposal you do not
-              confirm within 10 minutes expires. We delete each proposal
-              record (what was asked, the preview, and what happened) 48 hours
-              after the proposal was made. When a proposal is carried out, our
-              security log keeps a short entry: the kind of change, when it
-              happened, and whether it succeeded, without its details.
+              <strong>Changes the assistant proposes.</strong> You confirm each
+              change the built-in assistant proposes in The Better Decision.
+            </p>
+            <ChangePermissions />
+            <p>
+              We delete each proposal record (what was asked, the preview,
+              and what happened) 48 hours after the proposal was made.
+              When a proposal is carried out, our security log keeps a short
+              entry: the kind of change, when it happened, and whether it
+              succeeded, without its details.
             </p>
             <p>
               <strong>Connected AI apps.</strong> You can connect an AI app,

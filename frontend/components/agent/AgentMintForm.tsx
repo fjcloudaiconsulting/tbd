@@ -108,9 +108,11 @@ export default function AgentMintForm({ onSubmit, submitting = false }: Props) {
             <p className="flex gap-2">
               <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
               <span>
-                An auto-apply token changes budgets and categories without asking you first. Every
-                change is listed under Agent activity below, where you can revert it. Anyone holding
-                the token can do the same, so keep it to one agent you trust.
+                Anyone with this token can change budget amounts and rename accounts without
+                asking you first. Only you can confirm a new transaction or a change to its
+                amount in your browser. Review changes under Agent activity. Where available,
+                select Revert to preview how to undo a change. Share this token only with
+                an agent you trust.
               </span>
             </p>
             <label className="flex min-h-6 cursor-pointer items-center gap-2 text-text-primary">
@@ -120,7 +122,7 @@ export default function AgentMintForm({ onSubmit, submitting = false }: Props) {
                 onChange={(e) => setAck(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              I understand changes apply without asking me
+              I understand some changes apply without asking me
             </label>
           </div>
         )}

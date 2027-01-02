@@ -215,7 +215,7 @@ class Settings(BaseSettings):
     # publishes (frontend/lib/aiTerms.ts), pinned to it through
     # frontend/tests/fixtures/ai-terms-version.json (TBD-592). Leave the env
     # var unset in deployments: a pin there silently diverges from the page.
-    ai_native_current_consent_version: str = "ai-terms-2026-12"
+    ai_native_current_consent_version: str = "ai-terms-2027-01"
 
     # TBD-586: the house key for platform-provided AI (OpenRouter only). Set on
     # the ``backend`` component ONLY: ``mcp_main`` refuses to boot when it is

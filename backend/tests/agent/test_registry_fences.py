@@ -134,6 +134,7 @@ def test_registry_ships_the_six_v1_reads_and_the_writes():
         "transactions_convert_to_transfer", "transactions_promote_to_recurring",
         "transactions_bulk_delete", "transactions_update_series",  # TBD-820
     ])
+    # Keep frontend/components/agent/ChangePermissions.tsx in sync with this set and its side effects.
     assert {t.name for t in TOOLS if t.risk == "write"} == {
         "budgets_update_amount", "transactions_set_category", "transactions_update",
         "recurring_update",

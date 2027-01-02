@@ -6,6 +6,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import AiTermsPage from "@/app/ai-terms/page";
+import PrivacyPolicyPage from "@/app/privacy/page";
 import { AI_TERMS_VERSION } from "@/lib/aiTerms";
 import fixture from "./fixtures/ai-terms-version.json";
 
@@ -23,6 +24,22 @@ describe("/ai-terms", () => {
     const t = render(<AiTermsPage />).container.textContent ?? "";
     expect(t).toContain(`Version ${fixture.version}`);
     expect(t).not.toMatch(/—/);
+  });
+
+  it.each([AiTermsPage, PrivacyPolicyPage])("explains who can confirm changes on %s", (Page) => {
+    const text = render(<Page />).container.textContent?.replace(/\s+/g, " ");
+    expect(text).toContain("its own proposal with the same token");
+    expect(text).toContain("Change an existing budget amount");
+    expect(text).toContain("also changes the type of its subcategories");
+    expect(text).toContain("Automatic access never sets this rule");
+    expect(text).toContain("pending transactions in the series that still have the old value");
+    expect(text).toContain("if another account is already the default");
+    expect(text).toContain("only you can confirm the proposal. Open The Better Decision in your browser");
+    expect(text).toContain("change a transaction amount");
+    expect(text).toContain("even with automatic access");
+    expect(text).toContain("sign-in never get automatic access");
+    expect(text).toContain("at most 10 minutes. It can expire sooner");
+    expect(text).toContain("48 hours after the proposal was made");
   });
 
   it("covers budget and forecast plan suggestions (TBD-882)", () => {

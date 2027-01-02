@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import ChangePermissions from "@/components/agent/ChangePermissions";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import BackLink from "@/components/ui/BackLink";
 import CookiePreferencesButton from "@/components/landing/CookiePreferencesButton";
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-const EFFECTIVE_DATE = "December 27, 2026";
+const EFFECTIVE_DATE = "January 2, 2027";
 
 export default function AiTermsPage() {
   return (
@@ -121,15 +122,12 @@ export default function AiTermsPage() {
             <h2>5. AI output is a suggestion</h2>
             <p>
               AI can be wrong. Suggestions, forecasts and answers are not
-              financial, tax, or legal advice. A connection with read-only
-              access only reads your data. With change access, each change is
-              staged as a proposal that only the AI app you connected can
-              confirm, using the same token. A token you create with automatic
-              access applies changes without a proposal, and you accept that
-              when you create it. Apps connected through sign-in never get
-              automatic access. A proposal you do not confirm within 10
-              minutes expires, and we delete each proposal record 48 hours
-              after it was made.
+              financial, tax, or legal advice. You confirm each change the
+              built-in assistant proposes in The Better Decision.
+            </p>
+            <ChangePermissions />
+            <p>
+              We delete each proposal record 48 hours after the proposal was made.
             </p>
           </section>
 

@@ -109,6 +109,9 @@ describe("mint", () => {
     fireEvent.change(screen.getByLabelText("Expires in"), { target: { value: "90" } });
     fireEvent.click(screen.getByRole("radio", { name: /Auto-apply/ }));
 
+    const notice = screen.getByTestId("agent-auto-ack");
+    expect(notice).toHaveTextContent("Only you can confirm a new transaction");
+    expect(notice).toHaveTextContent("select Revert to preview how to undo a change");
     const expiry = screen.getByLabelText("Expires in") as HTMLSelectElement;
     expect(Array.from(expiry.options).map((o) => o.value)).toEqual(["7", "30"]);
     expect(expiry.value).toBe("30");

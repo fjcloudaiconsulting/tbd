@@ -458,8 +458,8 @@ export const SCOPE_RANK: Record<AgentScope, number> = { "agent:read": 0, "agent:
 
 export const SCOPE_INFO: Record<AgentScope, { label: string; hint: string }> = {
   "agent:read": { label: scopeLabel("agent:read"), hint: "Reads accounts, budgets, transactions and the forecast. Changes nothing." },
-  "agent:write": { label: scopeLabel("agent:write"), hint: "Can also stage changes. Each one waits for an explicit confirm." },
-  "agent:auto": { label: scopeLabel("agent:auto"), hint: "Applies reversible changes without asking. You review and revert them here." },
+  "agent:write": { label: scopeLabel("agent:write"), hint: "The app can propose changes and confirm some edits itself, such as changing a budget amount. Only you can confirm new transactions, transfers or report edits in your browser." },
+  "agent:auto": { label: scopeLabel("agent:auto"), hint: "Applies edits such as account renames without asking. You still confirm new transactions, transfers and billing period changes in your browser." },
 };
 
 export function lowerScopes(scope: AgentScope): AgentScope[] {
