@@ -23,6 +23,8 @@ const periods = (left: number, plan = (_: number) => 0) =>
   Array.from({ length: 24 }, (_, i) => ({
     start: iso(i, 1),
     end: iso(i, 28),
+    everyday_spending: String(500 * (i + 1)),
+    everyday_income: "0.00",
     without_plan: String(1000 + left * (i + 1)),
     with_plan: String(1000 + left * (i + 1) - plan(i)),
   }));
@@ -37,8 +39,9 @@ const base: PurchaseSchedule = {
     basis: "average", history_months: 9, average_spending: "500.00", average_income: "0.00",
     average_net: "-500.00", recent_net: "-510.00", used_net: "-500.00",
   },
-  periods: periods(400, (i) => (i >= 5 ? 900 : 0)), purchases: [sofa], plan_monthly: "0.00",
-  extra_monthly: "0.00", history: [{ on: "2026-11-30", balance: "800.00" }, { on: "2026-12-31", balance: "1000.00" }],
+  periods: periods(400, (i) => (i >= 5 ? 900 : 0)), purchases: [sofa], unpriced_goal_ids: [], plan_monthly: "0.00",
+  extra_monthly: "0.00", year_ahead: { monthly: "400.00", total: "4800.00", short: [] }, over_funded_goal_ids: [],
+  history: [{ on: "2026-11-30", balance: "800.00" }, { on: "2026-12-31", balance: "1000.00" }],
   rising: [], checks: [],
 };
 const reason = (over: Partial<PurchaseSchedule["reasons"][number]>) => ({

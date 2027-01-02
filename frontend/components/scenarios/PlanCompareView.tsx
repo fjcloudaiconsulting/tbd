@@ -1,26 +1,28 @@
 "use client";
 
 /**
- * Compare view for the new Plans projection (TBD-871): two or three
- * plans, each projected alone over the same books by
- * GET /api/v1/scenarios/projection/compare.
+ * Compare view for plans (TBD-871, TBD-932): two or three plans, each one's
+ * GET /api/v1/scenarios/{id}/purchase-schedule, the answer the Plans screen
+ * shows for it. Every figure is the server's.
  *
- * - One chart, shared Y-axis, one "With <name>" line per plan. Each
- *   plan is projected on its own — its goal accounts are out of its
- *   free pool — so ``actual`` differs per plan and there is no single
- *   Actual line to draw. Colour is never the only distinguisher: each
+ * - One chart, shared Y-axis, one "With <name>" line per plan. A plan's
+ *   schedule counts the household's other active plans too, so
+ *   ``without_plan`` differs per plan and there is no single line for
+ *   it to draw. Colour is never the only distinguisher: each
  *   line also has its own dash pattern, and the legend and table
  *   carry the names.
- * - The summary table states the yearly consequence (``yearAhead`` on
- *   PlanProjection), before everyday spending: the total
- *   ``under_over`` over the next 12 full months, as about-X a month
- *   and Y over the next year, plus the months that still fall short.
- *   The end-of-horizon column is the last ``with_plans`` point against
- *   the last point of that plan's own ``actual``.
+ * - The summary table states the yearly consequence (``year_ahead``):
+ *   what the 12 periods after the current one leave after everyday money
+ *   and the plan's monthly amounts, as about-X a month and Y over the
+ *   next year, plus the months that still fall short. The plan's
+ *   one-time purchases are in the balances only.
+ *   The end-of-horizon column is the last ``with_plan`` against the
+ *   last ``without_plan``.
  * - Read-only: "Open" goes back to the plan on /plans.
  */
 
 import { useMemo } from "react";
+import Link from "next/link";
 import {
   CartesianGrid,
   Legend,
@@ -35,27 +37,12 @@ import {
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { useBalancesHidden } from "@/lib/hooks/use-org-currency";
 import { chartColor, CHART_SERIES } from "@/lib/chart-colors";
-import { ProjectionScopeNote, yearAhead } from "@/components/scenarios/PlanProjection";
-import type { Plan, PlanProjectionResponse } from "@/lib/plans";
-
-export interface PlanComparisonResponse {
-  plan_id: number;
-  projection: PlanProjectionResponse;
-}
+import { isoOf, time } from "@/components/scenarios/PlanProjection";
+import type { Plan, PurchaseSchedule } from "@/lib/plans";
 
 // One dash pattern per plan slot, so the lines read differently without
 // relying on hue (WCAG 2.2: no information by colour alone).
 const PLAN_DASHES = [undefined, "8 3", "1 3"] as const;
-
-function lastValue(series: [string, string][]): number | undefined {
-  const last = series[series.length - 1];
-  return last ? Number(last[1]) : undefined;
-}
-
-const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
-// Deliberately UTC (TBD-314): paired with `time`, the chart's time scale is
-// UTC epoch ms, so the ISO label must be read back in UTC too.
-const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** Tick label for the time axis, same as the projection panel's. */
 export function compareTickLabel(t: number): string {
@@ -64,31 +51,45 @@ export function compareTickLabel(t: number): string {
 
 /**
  * Chart rows, one per date, keyed by ``t`` (ms since epoch, UTC) so the
- * X-axis can run on a real time scale — the series arrive daily (~700
- * points over 24 months), so a category axis labels nothing. One Map
- * per plan: a linear scan per date would be quadratic on this volume.
+ * X-axis can run on a real time scale. Each line leaves from the last known
+ * balance, as on the Plans screen, and goes over the ends of the periods.
  */
-export function compareRows(
-  results: PlanComparisonResponse[],
-): Record<string, number>[] {
-  const byPlan = results.map((r) => ({
-    id: r.plan_id,
-    values: new Map(
-      r.projection.with_plans.map(([d, v]) => [d, Number(v)] as const),
-    ),
-  }));
-  const dates = new Set<string>();
-  for (const p of byPlan) {
-    for (const d of p.values.keys()) dates.add(d);
-  }
-  return [...dates].sort().map((d) => {
-    const row: Record<string, number> = { t: time(d) };
-    for (const p of byPlan) {
-      const v = p.values.get(d);
-      if (v !== undefined) row[`plan_${p.id}`] = v;
+export function compareRows(results: PurchaseSchedule[]): Record<string, number>[] {
+  const rows = new Map<string, Record<string, number>>();
+  for (const r of results) {
+    const now = r.history[r.history.length - 1];
+    const points = [[now.on, now.balance], ...r.periods.map((p) => [p.end, p.with_plan])];
+    for (const [on, balance] of points) {
+      const row = rows.get(on) ?? { t: time(on) };
+      row[`plan_${r.plan_id}`] = Number(balance);
+      rows.set(on, row);
     }
-    return row;
+  }
+  return [...rows.values()].sort((a, b) => a.t - b.t);
+}
+
+/** What the figures count, over the whole outlook: the averages are of the next
+ *  period only, and a quarterly salary can make that one's zero. A plan that
+ *  covers the household's only everyday category has none of its own, so it
+ *  takes all of them to say there is none. */
+function ScopeNote({ results }: { results: PurchaseSchedule[] }) {
+  const everyday = results.some(({ periods }) => {
+    const last = periods[periods.length - 1];
+    return Number(last.everyday_spending) > 0 || Number(last.everyday_income) > 0;
   });
+  return (
+    <p className="text-sm text-text-secondary" data-testid="plan-compare-scope">
+      This counts your recurring items, pending payments, all card debt
+      {everyday
+        ? ", your active plans and your usual everyday income and spending. "
+        : " and your active plans. No everyday income or spending is counted: your past months show none yet. "}
+      Keep your salary and regular bills up to date in{" "}
+      <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
+        Recurring
+      </Link>
+      . Money in a goal’s own account is not in it.
+    </p>
+  );
 }
 
 export function PlanCompareView({
@@ -97,7 +98,7 @@ export function PlanCompareView({
   onOpen,
   testId = "plan-compare-view",
 }: {
-  results: PlanComparisonResponse[];
+  results: PurchaseSchedule[];
   plans: Plan[];
   onOpen?: (planId: number) => void;
   testId?: string;
@@ -125,50 +126,34 @@ export function PlanCompareView({
     return [min < 0 ? min - padding : 0, max + padding];
   }, [rows]);
 
-  const currency = results[0]?.projection.currency ?? plans[0]?.currency ?? "EUR";
+  const currency = results[0]?.currency ?? plans[0]?.currency ?? "EUR";
 
-  // One row of derived figures per plan, shared by the table (sm up)
+  // One row of figures per plan, shared by the table (sm up)
   // and the stacked blocks (below sm).
   const summary = useMemo(
     () =>
       results.map((r, index) => {
-        const end = lastValue(r.projection.with_plans);
-        const ownActualEnd = lastValue(r.projection.actual);
-        const diff =
-          end !== undefined && ownActualEnd !== undefined
-            ? end - ownActualEnd
-            : undefined;
-        // The total
-        // over the next 12 full months (months[0] is the partial
-        // current one), as a monthly and a yearly figure.
-        const { total, short, count } = yearAhead(r.projection.months);
-        const cents = Math.round(total * 100);
-        const monthly = count
-          ? formatMoney(Math.abs(total) / count, currency)
-          : "—";
-        const yearly = formatMoney(Math.abs(total), currency);
-        const fundedCount = new Set(
-          r.projection.over_funded
-            .filter((o) => o.plan_id === r.plan_id)
-            .map((o) => o.goal_id),
-        ).size;
+        const last = r.periods[r.periods.length - 1];
+        const diff = Number(last.with_plan) - Number(last.without_plan);
+        const { monthly, total, short } = r.year_ahead;
         return {
           result: r,
           index,
           name: nameOf(r.plan_id),
-          end,
+          end: formatMoney(last.with_plan, currency),
           diffText:
-            diff !== undefined
-              ? Math.round(diff * 100) === 0
-                ? "no change"
-                : `${diff > 0 ? "+" : ""}${formatMoney(diff, currency)}`
-              : "—",
-          cents,
-          monthly,
-          yearly,
+            Math.round(diff * 100) === 0
+              ? "no change"
+              : `${diff > 0 ? "+" : ""}${formatMoney(diff, currency)}`,
+          total: Number(total),
+          monthly: formatMoney(Math.abs(Number(monthly)), currency),
+          yearly: formatMoney(Math.abs(Number(total)), currency),
           short,
-          count,
-          fundedCount,
+          fundedCount: r.over_funded_goal_ids.length,
+          // In no balance: a paid one is in all of them.
+          uncounted:
+            r.unpriced_goal_ids.length +
+            r.purchases.filter((p) => p.status !== "paid" && p.balance_after === null).length,
         };
       }),
     // `hidden` is read inside formatMoney; listing it repaints the memoised
@@ -187,7 +172,7 @@ export function PlanCompareView({
 
   return (
     <section data-testid={testId}>
-      <ProjectionScopeNote testId="plan-compare-scope" />
+      <ScopeNote results={results} />
       <div
         className="mb-4 h-80 w-full"
         data-testid={`${testId}-chart`}
@@ -253,8 +238,9 @@ export function PlanCompareView({
         </ResponsiveContainer>
       </div>
       <p className="mb-4 text-xs text-text-muted">
-        Each plan is projected on its own; the table shows how much it
-        changes your path.
+        Each line is one plan on top of your other active plans; the table
+        shows how much that plan changes your path. The yearly figures leave
+        out one-time purchases of the plan itself; the balances include them.
       </p>
 
       {/* Below sm the table's columns cannot fit: each plan stacks as
@@ -283,9 +269,7 @@ export function PlanCompareView({
                   <PlanKey name={s.name} index={s.index} />
                 </td>
                 <td className="py-2 pr-3 tabular-nums text-text-primary">
-                  <span className="whitespace-nowrap">
-                    {s.end !== undefined ? formatMoney(s.end, currency) : "—"}
-                  </span>
+                  <span className="whitespace-nowrap">{s.end}</span>
                 </td>
                 <td
                   className="py-2 pr-3 tabular-nums text-text-primary"
@@ -329,9 +313,7 @@ export function PlanCompareView({
             </p>
             <p className="text-text-primary">
               <span className="text-text-muted">End of horizon: </span>
-              <span className="whitespace-nowrap tabular-nums">
-                {s.end !== undefined ? formatMoney(s.end, currency) : "—"}
-              </span>
+              <span className="whitespace-nowrap tabular-nums">{s.end}</span>
               <span className="text-text-muted"> · change from today&#39;s path </span>
               <span className="whitespace-nowrap tabular-nums">{s.diffText}</span>
             </p>
@@ -358,17 +340,17 @@ export function PlanCompareView({
 }
 
 type SummaryRow = {
-  result: PlanComparisonResponse;
+  result: PurchaseSchedule;
   index: number;
   name: string;
-  end: number | undefined;
+  end: string;
   diffText: string;
-  cents: number;
+  total: number;
   monthly: string;
   yearly: string;
-  short: { month: string }[];
-  count: number;
+  short: string[];
   fundedCount: number;
+  uncounted: number;
 };
 
 /** Plan name with its colour key — the legend also carries it. */
@@ -390,16 +372,14 @@ function PlanKey({ name, index }: { name: string; index: number }) {
 function Yearly({ s, testId }: { s: SummaryRow; testId: string }) {
   return (
     <>
-      {s.count === 0 ? (
-        <span className="text-text-muted">—</span>
-      ) : s.cents < 0 ? (
+      {s.total < 0 ? (
         <>Goes over by about {s.monthly} a month, {s.yearly} over the next year</>
-      ) : s.cents > 0 ? (
-        <>About {s.monthly} a month left before everyday spending, {s.yearly} over the next year</>
+      ) : s.total > 0 ? (
+        <>About {s.monthly} a month left, {s.yearly} over the next year</>
       ) : (
         <>Uses exactly what is free over the next year</>
       )}
-      {s.cents >= 0 && s.short.length > 0 && (
+      {s.total >= 0 && s.short.length > 0 && (
         <span
           className="block text-xs text-text-muted"
           data-testid={`${testId}-short-${s.result.plan_id}`}
@@ -407,7 +387,18 @@ function Yearly({ s, testId }: { s: SummaryRow; testId: string }) {
           {s.short.length === 1
             ? "One month still falls"
             : `${s.short.length} months still fall`}{" "}
-          short, starting in {formatMonthYear(s.short[0].month)}
+          short, starting in {formatMonthYear(s.short[0])}
+        </span>
+      )}
+      {s.uncounted > 0 && (
+        <span
+          className="block text-xs text-text-muted"
+          data-testid={`${testId}-uncounted-${s.result.plan_id}`}
+        >
+          {s.uncounted === 1
+            ? "One purchase is not counted: it has no price, or is"
+            : `${s.uncounted} purchases are not counted: they have no price, or are`}{" "}
+          not paid within {s.result.periods.length} months
         </span>
       )}
       {s.fundedCount > 0 && (

@@ -30,32 +30,6 @@ export const time = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 // UTC epoch ms, so the ISO label must be read back in UTC too.
 export const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** The months a year's consequence is stated over: the next 12 full ones.
- *  Month 0 holds only the rest of the current month. */
-export function yearAhead(months: PlanProjectionResponse["months"]) {
-  const year = months.slice(1, 13);
-  const total = year.reduce((sum, m) => sum + Number(m.under_over), 0);
-  return { total, short: year.filter((m) => Number(m.under_over) < 0), count: year.length };
-}
-
-/** What the compare page's projection counts. */
-export function ProjectionScopeNote({
-  testId = "plan-projection-scope",
-}: {
-  testId?: string;
-}) {
-  return (
-    <p className="text-sm text-text-secondary" data-testid={testId}>
-      This counts your recurring income and expenses and your pending payments.
-      Add your salary and regular bills in{" "}
-      <Link href="/recurring" className="text-accent underline-offset-2 hover:underline">
-        Recurring
-      </Link>{" "}
-      first, or they are missing here. It does not count everyday spending, such as groceries.
-    </p>
-  );
-}
-
 /** The money over a lifetime, for a plan with a retirement goal or a birth year. */
 export function PlanLongView({ projection, goals, leftOutIncome = 0 }: {
   projection: PlanProjectionResponse;

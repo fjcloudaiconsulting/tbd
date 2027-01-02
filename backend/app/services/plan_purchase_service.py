@@ -30,9 +30,10 @@ The position at the end of period k is::
 A later shortfall lowers every earlier period, and so does a later day on which
 the money would run out. What is left is shared by ``fund_in_order``.
 
-For the Plans screen (TBD-907) it also says what the household would have with
-and without the plan, what it had in past months, how much a month is missing,
-which spending rose, and what looks wrong with the income it counted.
+For the Plans and Compare screens (TBD-907, TBD-932) it also says what the
+household would have with and without the plan, what it had in past months, what
+the year ahead leaves, how much a month is missing, which spending rose, and what
+looks wrong with the income it counted.
 """
 
 import datetime
@@ -234,6 +235,15 @@ class Rising:
 
 
 @dataclass(frozen=True)
+class YearAhead:
+    """What the 12 periods after the current one leave, with this plan's monthly
+    amounts taken off: how far ``position`` moves. Its purchases are not in it."""
+    monthly: Decimal
+    total: Decimal
+    short: list[datetime.date]  # the starts of the periods that end with less
+
+
+@dataclass(frozen=True)
 class PurchaseSchedule:
     plan_id: int
     currency: str
@@ -247,6 +257,8 @@ class PurchaseSchedule:
     unpriced_goal_ids: list[int]
     plan_monthly: Decimal  # this plan's monthly amounts, in the first whole period
     extra_monthly: Decimal  # about what is missing a month for the plan to fit; 0 when it does
+    year_ahead: YearAhead
+    over_funded_goal_ids: list[int]  # their own series pay more than their monthly amount
     history: list[PastBalance]  # the ends of past periods, oldest first
     rising: list[Rising]  # the largest rise first
     checks: list[str]  # "no_income", "income_not_seen"
@@ -852,9 +864,16 @@ async def purchase_schedule(
             position=_q(positions[k]), without_plan=without[k], with_plan=with_plan[k],
             available=left + sum((item.shares[k] for item in funding.items), _ZERO), leftover=left,
             held_back_by=None if normal.held_by[k] == end else normal.held_by[k]))
+    # Not the current period: only what is left of it is still to come.
+    ahead = positions[12] - positions[0]
     return PurchaseSchedule(
         plan_id=plan.id, currency=projection.currency, buffer=buffer, buffer_is_default=default, answer=answer,
         reasons=reasons, everyday=everyday, periods=rows, purchases=shown, unpriced_goal_ids=unpriced,
-        plan_monthly=_q(own_in[1]), extra_monthly=_q(extra), history=history,
+        plan_monthly=_q(own_in[1]), extra_monthly=_q(extra), year_ahead=YearAhead(
+            _q(ahead / 12), _q(ahead),
+            [periods[k][0] for k in range(1, 13) if _q(positions[k] - positions[k - 1]) < 0]),
+        over_funded_goal_ids=sorted({
+            o.goal_id for o in projection.over_funded if o.plan_id == plan.id and o.goal_id is not None}),
+        history=history,
         rising=_rising(sources[0], planned, everyday, first_month, {cid: name for cid, _, _, name in named}),
         checks=await _income_checks(db, org_id, sources, everyday, short, scope, first_month))

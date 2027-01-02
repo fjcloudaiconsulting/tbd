@@ -1,20 +1,23 @@
 "use client";
 
 /**
- * Plans compare page (TBD-871) — two or three plans, each projected
- * alone over the same books by the new projection API.
+ * Plans compare page (TBD-871, TBD-932) — two or three plans side by side,
+ * each from the purchase schedule the Plans screen reads for it, so both
+ * screens give the same figures.
  *
  * Invariants:
- * - Read-only. There is no horizon input: the server horizon is fixed
- *   at 24 months.
+ * - Read-only. There is no horizon input: the server's outlook is fixed
+ *   at 24 billing periods.
  * - Only rows with ``currency !== null`` are plans (the marker
  *   ``plan_draft_service.is_plan`` uses); legacy ``currency IS NULL``
- *   scenarios live at /plans/legacy/compare.
+ *   scenarios live at /plans/legacy/compare. A finished plan has no
+ *   schedule (409), so it is not offered.
  * - Hard cap of 3 plans; Compare needs at least 2.
- * - A 404 from the projection endpoint has two authors: the Plans
+ * - A 404 from the schedule has two authors: the Plans
  *   feature gate closed since the page loaded, or a selected plan was
  *   deleted meanwhile. Re-fetching the list tells them apart — the
- *   gate makes it 404 too, a deleted plan just drops out of it.
+ *   gate makes it 404 too, a deleted plan just drops out of it, and so
+ *   does one finished meanwhile (409).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,12 +26,9 @@ import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/components/auth/AuthProvider";
-import {
-  PlanCompareView,
-  type PlanComparisonResponse,
-} from "@/components/scenarios/PlanCompareView";
+import { PlanCompareView } from "@/components/scenarios/PlanCompareView";
 import { ApiResponseError, apiFetch, extractErrorMessage } from "@/lib/api";
-import { plansPath, projectionPath, type Plan } from "@/lib/plans";
+import { plansPath, type Plan, type PurchaseSchedule } from "@/lib/plans";
 import {
   btnPrimary,
   btnSecondary,
@@ -40,8 +40,13 @@ import {
 } from "@/lib/styles";
 
 // The list endpoint returns legacy scenarios (``currency: null``)
-// alongside plans; the picker keeps only the plans.
+// alongside plans; the picker keeps only the plans still to come or running.
 type ScenarioRow = Plan & { currency: string | null };
+
+async function fetchPlans() {
+  const rows = await apiFetch<ScenarioRow[]>(plansPath);
+  return rows.filter((row) => row.currency !== null && row.status !== "finished");
+}
 
 const MAX_COMPARE = 3;
 
@@ -56,7 +61,7 @@ export default function ComparePlansPage() {
   const router = useRouter();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
-  const [results, setResults] = useState<PlanComparisonResponse[]>([]);
+  const [results, setResults] = useState<PurchaseSchedule[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [gateClosed, setGateClosed] = useState(false);
@@ -74,8 +79,7 @@ export default function ComparePlansPage() {
 
   const loadPlans = useCallback(async () => {
     try {
-      const rows = await apiFetch<ScenarioRow[]>(plansPath);
-      setPlans(rows.filter((row) => row.currency !== null));
+      setPlans(await fetchPlans());
     } catch (e) {
       setErr(extractErrorMessage(e, "Failed to load plans"));
     }
@@ -105,32 +109,37 @@ export default function ComparePlansPage() {
     setBusy(true);
     setErr("");
     try {
-      const data = await apiFetch<PlanComparisonResponse[]>(
-        projectionPath(selected, true),
+      // The Plans screen's own request, once per plan.
+      const data = await Promise.all(
+        selected.map((planId) =>
+          apiFetch<PurchaseSchedule>(`${plansPath}/${planId}/purchase-schedule`),
+        ),
       );
       if (id !== seq.current) return; // stale: the selection changed
       setResults(data);
     } catch (e) {
       if (id !== seq.current) return; // stale: the selection changed
-      // A 404 has two authors: the Plans gate closing since the page
-      // loaded, or a selected plan deleted meanwhile. Re-fetching the
-      // list tells them apart — a closed gate fails the same way.
-      if (e instanceof ApiResponseError && e.status === 404) {
+      const status = e instanceof ApiResponseError ? e.status : undefined;
+      if (status === 404 || status === 409) {
         try {
-          const rows = await apiFetch<ScenarioRow[]>(plansPath);
-          const fresh = rows.filter((row) => row.currency !== null);
+          const fresh = await fetchPlans();
+          if (id !== seq.current) return; // the selection changed during the reload
           const ids = new Set(fresh.map((row) => row.id));
           setPlans(fresh);
-          setSelected((cur) => cur.filter((id) => ids.has(id)));
+          setSelected((cur) => cur.filter((planId) => ids.has(planId)));
           setResults([]);
-          setErr("One of the selected plans no longer exists. Pick again.");
+          setErr("One of the selected plans was deleted or finished. Pick again.");
         } catch (listErr) {
+          if (id !== seq.current) return; // the selection changed during the reload
           if (listErr instanceof ApiResponseError && listErr.status === 404) {
             setGateClosed(true);
           } else {
             setErr(extractErrorMessage(listErr, "Compare failed"));
           }
         }
+      } else if (status === 429) {
+        // Shared with the Plans screen: 30 a minute, one per plan here.
+        setErr("Too many requests. Wait a minute and try again.");
       } else {
         setErr(extractErrorMessage(e, "Compare failed"));
       }
@@ -168,8 +177,8 @@ export default function ComparePlansPage() {
         <div>
           <h1 className={`${pageTitle} mb-0`}>Compare plans</h1>
           <p className="mt-1 text-sm text-text-muted">
-            Pick two or three plans to see each one projected on its own,
-            next to your actual books. Read-only.
+            Pick two or three plans to see what each one would do to your
+            money, on top of your active plans. Read-only.
           </p>
         </div>
         <button
@@ -190,7 +199,7 @@ export default function ComparePlansPage() {
         </header>
         {plans.length < 2 ? (
           <p className="text-sm text-text-muted">
-            You need at least two plans to compare.{" "}
+            You need at least two plans that are not finished to compare.{" "}
             <Link href="/plans" className="text-accent underline-offset-2 hover:underline">
               Open plans
             </Link>

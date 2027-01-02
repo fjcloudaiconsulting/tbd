@@ -14,10 +14,11 @@ projection on the row; the tool runs the same analytic engine and returns the
 projection without writing it. ``ai_enhanced`` is not offered: it calls an AI
 provider, which no agent tool reaches.
 
-``plans_project`` and ``plans_compare`` (TBD-875) read the projection the Plans
-screens draw. Simulate and compare above run the old engine, which knows
-nothing of a plan's goals. ``plans_purchase_schedule`` (TBD-888) reads when a
-plan's purchases can be paid.
+``plans_project`` and ``plans_compare`` (TBD-875) read the projection of the
+books alone: recurring items and pending payments, no everyday money. Simulate
+and compare above run the old engine, which knows nothing of a plan's goals.
+``plans_purchase_schedule`` (TBD-888) reads what the Plans and Compare screens
+show: everyday money counted, and when a plan's purchases can be paid.
 
 Finish (``plans_finish``, TBD-604) is a hand-written tool over the route's
 handler: the route takes a raw ``Request`` for its rate limit.
@@ -188,9 +189,9 @@ register(ToolSpec(
     name="plans_project", risk="read", args=ProjectArgs, product_area=PLANS, min_role=Role.MEMBER,
     mirrors_route=("GET", "/api/v1/scenarios/projection"),
     description=(
-        "Project plans together over 24 months, as the Plans page does: actual against with_plans "
+        "Project plans together over 24 months, without everyday spending: actual against with_plans "
         "(month-end balances), each month's under or over allocation and over-funded goals. With "
-        "lifetime: yearly balances, when the money runs out and the monthly amount each goal needs."
+        "lifetime: yearly balances, when the money runs out and what each goal needs a month."
     ),
     run=_plans_project, route_limit=R.project_plans,
 ))
@@ -225,9 +226,9 @@ register(ToolSpec(
     name="plans_compare", risk="read", args=PlansCompareArgs, product_area=PLANS, min_role=Role.MEMBER,
     mirrors_route=("GET", "/api/v1/scenarios/projection/compare"),
     description=(
-        "Project 1 to 3 plans over 24 months, each on its own (month-end balances). Compare a plan with "
-        "its own actual: both leave out that plan's goal accounts, which goal_accounts_total adds up. "
-        "Per account or goal: plans_project."
+        "Project 1 to 3 plans over 24 months, each on its own, without everyday spending (month-end "
+        "balances). Compare a plan with its own actual: both leave out its goal accounts, which "
+        "goal_accounts_total adds up. Per account or goal: plans_project."
     ),
     run=_plans_compare, route_limit=R.compare_plan_projections,
 ))
@@ -258,9 +259,9 @@ register(ToolSpec(
     name="plans_purchase_schedule", risk="read", args=PurchaseScheduleArgs, product_area=PLANS,
     min_role=Role.MEMBER, mirrors_route=("GET", "/api/v1/scenarios/{scenario_id}/purchase-schedule"),
     description=(
-        "When a plan's purchases can be paid, in the household's order, over 24 billing periods: whether "
-        "each fits its date and why not, and the money each period adds after everyday spending, card debt "
-        "and every active plan's commitments."
+        "One plan as the Plans and Compare pages show it, over 24 billing periods: the balances after "
+        "everyday spending, card debt and every active plan's commitments, and when its purchases can be "
+        "paid, or why not."
     ),
     run=_plans_purchase_schedule, route_limit=R.get_purchase_schedule,
 ))

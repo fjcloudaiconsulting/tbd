@@ -112,8 +112,16 @@ export interface PurchaseSchedule {
     recent_net: string | null;
     used_net: string;
   };
-  /** 24 billing periods; amounts are what is there at each one's end. */
-  periods: { start: string; end: string; without_plan: string; with_plan: string }[];
+  /** 24 billing periods; amounts are what is there at each one's end, the
+   *  everyday ones what is counted up to it. */
+  periods: {
+    start: string;
+    end: string;
+    everyday_spending: string;
+    everyday_income: string;
+    without_plan: string;
+    with_plan: string;
+  }[];
   purchases: {
     goal_id: number;
     name: string;
@@ -127,15 +135,20 @@ export interface PurchaseSchedule {
     missing: string;
     balance_after: string | null;
   }[];
+  unpriced_goal_ids: number[];
   plan_monthly: string;
   extra_monthly: string;
+  /** The 12 periods after the current one: what is left after everyday money and
+   *  this plan's monthly amounts, without its purchases. `short`: the periods that end with less. */
+  year_ahead: { monthly: string; total: string; short: string[] };
+  over_funded_goal_ids: number[];
   history: { on: string; balance: string }[];
   rising: { category_id: number; name: string; usual: string; recent: string }[];
   checks: ("no_income" | "income_not_seen")[];
 }
 
-export function projectionPath(ids: number[], compare = false) {
+export function projectionPath(ids: number[]) {
   const params = new URLSearchParams();
   for (const id of ids) params.append("plan_id", String(id));
-  return plansPath + "/projection" + (compare ? "/compare" : "") + "?" + params;
+  return plansPath + "/projection?" + params;
 }

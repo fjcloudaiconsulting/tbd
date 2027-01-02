@@ -144,6 +144,12 @@ class RisingResponse(_FromService):
     recent: Decimal
 
 
+class YearAheadResponse(_FromService):
+    monthly: Decimal
+    total: Decimal
+    short: list[date]
+
+
 class PurchaseScheduleResponse(_FromService):
     plan_id: int
     currency: str
@@ -157,6 +163,8 @@ class PurchaseScheduleResponse(_FromService):
     unpriced_goal_ids: list[int]
     plan_monthly: Decimal
     extra_monthly: Decimal
+    year_ahead: YearAheadResponse
+    over_funded_goal_ids: list[int]
     history: list[PastBalanceResponse]
     rising: list[RisingResponse]
     checks: list[Literal["no_income", "income_not_seen"]]

@@ -6,7 +6,7 @@ import { readNonce } from "@/lib/nonce";
 import { apexCanonical, apexUrl, pageSocialMeta, siteName } from "@/lib/site";
 
 const description =
-  "How Plans works: goals in three tiers, Actual vs With plans, the yearly consequence, the lifetime view, comparing plans, and the lifecycle.";
+  "How Plans works: goals in three tiers, your balance with and without a plan, the lifetime view, comparing plans and the yearly consequence, and the lifecycle.";
 
 // Canonicalize to the apex host (served on both apex and app subdomain).
 export const metadata: Metadata = {
@@ -73,7 +73,7 @@ const structuredData = [techArticleLd, breadcrumbLd];
 
 const sections = [
   { id: "what-is-plans", label: "What is a plan?" },
-  { id: "projection", label: "Actual vs With plans" },
+  { id: "projection", label: "With and without the plan" },
   { id: "lifetime", label: "The lifetime view" },
   { id: "compare", label: "Compare plans" },
   { id: "household", label: "Sharing and currency" },
@@ -165,55 +165,41 @@ export default async function PlansDocsPage() {
           </section>
 
           <section data-testid="plans-docs-section-projection">
-            <h2 id="projection">Actual vs With plans</h2>
+            <h2 id="projection">With and without the plan</h2>
             <p>
-              The projection covers the next 24 months and draws two
-              lines on one chart:
+              The Plans page looks 24 billing periods ahead and draws two
+              lines of what you have, less card debt, on one chart:
             </p>
             <ul>
               <li>
-                <strong>Actual</strong>: where your accounts head on
-                their own, given your recurring income and spending.
+                <strong>If nothing changes</strong>: where your money
+                heads without this plan.
               </li>
               <li>
-                <strong>With plans</strong>: the same books with the
-                selected plan&#39;s goals funded on top.
+                <strong>With this plan</strong>: the same, with the
+                plan&#39;s monthly amounts and purchases taken off.
               </li>
             </ul>
             <p>
-              Both lines count only your recurring income and expenses and your
-              pending payments, not your past income or spending. Add your salary
-              and regular bills in Recurring first, or they are missing from the
-              projection.
+              Both lines count your recurring items, your pending payments,
+              all card debt, your other active plans, and your usual everyday
+              income and spending, taken from your past months. Money in a
+              goal&#39;s own account is not in them. Keep your salary and
+              regular bills up to date in Recurring, so they count on the
+              right dates.
             </p>
             <p>
               The gap between the two lines at any month is what the
               plan costs you there.
-            </p>
-            <h3>The yearly consequence</h3>
-            <p>
-              Below the chart, the reconciliation totals what your plans
-              do to the next 12 full months, leaving out the rest of
-              the current, partial month. It compares the surplus your
-              books generate before plans with what the plans allocate
-              (the plan&#39;s budget plus each goal&#39;s monthly amount;
-              one-time expenses are not counted there; the chart
-              includes them). The result is stated in words, both
-              directions: when the year ends ahead it is about so much a
-              month <strong>left over</strong>, and a total over the
-              next year; when a plan asks for more than the surplus
-              provides, it <strong>goes over</strong> by about so much a
-              month, and a total over the next year. A year that ends
-              ahead can still have lean months, and those are named too,
-              with the first one they start in.
             </p>
           </section>
 
           <section data-testid="plans-docs-section-lifetime">
             <h2 id="lifetime">The lifetime view</h2>
             <p>
-              The lifetime tier stretches the same projection far past
-              24 months: through the year you turn 100 with a birth
+              The lifetime tier carries your recurring income and expenses
+              far past 24 months, without your everyday spending: through the
+              year you turn 100 with a birth
               year, or across the next 40 years on a plain date axis
               without one. Long goals like retirement read on their own
               scale.
@@ -256,13 +242,31 @@ export default async function PlansDocsPage() {
           <section data-testid="plans-docs-section-compare">
             <h2 id="compare">Compare plans</h2>
             <p>
-              With two or more plans, Compare puts two or three side by
-              side: each plan is projected on its own over the same
-              books, one &ldquo;With&rdquo; line per plan on the chart.
-              The summary table names the end-of-horizon balance, how
-              much the plan changes your path, and the yearly
-              consequence for each plan. Comparing is read-only and
-              changes nothing about the plans or your data.
+              With two or more plans that are not finished, Compare puts two
+              or three side by side, with one &ldquo;With&rdquo; line per
+              plan on the chart. Each line counts what the plan&#39;s own page
+              counts, everyday money and your other active plans included,
+              and ends on the same balance. The summary table names the
+              end-of-horizon balance, how much the plan changes your path,
+              and the yearly consequence for each plan. Comparing is
+              read-only and changes nothing about the plans or your data.
+            </p>
+            <h3>The yearly consequence</h3>
+            <p>
+              This is what the 12 billing periods after the current one
+              leave, once your everyday spending and the plan&#39;s monthly
+              amounts are taken off. It is stated in words, both directions:
+              about so much a month <strong>left</strong>, or it{" "}
+              <strong>goes over</strong> by about so much a month, each with
+              the total over the next year. A year that ends ahead can still
+              have lean months, and those are named too, with the first one
+              they start in.
+            </p>
+            <p>
+              The plan&#39;s one-time purchases are not in the yearly
+              consequence; the balances include them. A purchase that has no
+              price, or that does not happen within the 24 periods, is in
+              neither, and the table says so.
             </p>
           </section>
 
