@@ -28,7 +28,9 @@ from decimal import Decimal
 from pydantic import Field
 from sqlalchemy import select
 
-from app.agent.actions import listed_in_full
+from app.agent.actions import (
+    MAX_PREVIEW_BYTES, _canonical, _preview_dict, _summarised, listed_in_full,
+)
 from app.agent.registry import Change, Preview, ToolContext, ToolError, ToolSpec, register
 from app.agent.route_tool import _disclose, _session_factory, refusals, route_tool
 from app.agent.sensitive_tools import (
@@ -424,7 +426,7 @@ async def _bulk_delete_preview(ctx: ToolContext, args) -> Preview:
         {"entity": "transaction_tags", "id": c.id} for c in changes if c.entity == "transaction_tags"
     ]
     n = len(set(gone) & set(ids))
-    return Preview(
+    pv = Preview(
         summary=(
             f"Delete {n} transaction{'s' if n != 1 else ''}"
             + (f" and {len(cascaded)} transfer leg{'s' if len(cascaded) != 1 else ''}" if cascaded else "")
@@ -436,6 +438,19 @@ async def _bulk_delete_preview(ctx: ToolContext, args) -> Preview:
             "description": _described([plan.deleted[i] for i in gone]),
         },
     )
+    # ``_new_row``'s check, run early so the refusal says what to do: pending
+    # deletes summarise to a sample and totals (they fit the 16 KB cap at any
+    # count the route's own 500-id limit allows), settled ones do not -- about
+    # 23 named settled deletes reach it.
+    preview_dict = _preview_dict(pv)
+    if len(_canonical(preview_dict).encode()) > MAX_PREVIEW_BYTES and len(
+            _canonical(_summarised(preview_dict, "sensitive")).encode()) > MAX_PREVIEW_BYTES:
+        raise ToolError(
+            "payload_too_large",
+            "Too many transactions to show in one confirmation: select fewer "
+            "(about 23 settled transactions fit in one)",
+        )
+    return pv
 
 
 register(route_tool(

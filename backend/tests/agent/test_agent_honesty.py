@@ -2111,6 +2111,36 @@ async def test_transactions_bulk_delete_refusal_writes_nothing(factory, w, case,
         assert await _snap(await db.connection()) == before
 
 
+async def test_transactions_bulk_delete_over_the_preview_cap_refuses(factory, w):  # noqa: F811
+    """Each settled delete is named in full -- never summarised -- so a
+    selection past the 16 KB preview cap refuses with guidance, not
+    ``_new_row``'s bare "preview exceeds the size limit"."""
+    a = w["A"]
+    ids = await _ids(factory, *(
+        _tx_row(a, description=f"SHOP RECEIPT NUMBER {i:05d} XXX") for i in range(30)))
+    async with factory() as db:
+        before = await _snap(await db.connection())
+    err = await _refused(_invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids}))
+    assert err.code == "payload_too_large"
+    assert "select fewer" in err.detail
+    async with factory() as db:
+        assert await _snap(await db.connection()) == before
+
+
+async def test_transactions_bulk_delete_a_large_pending_selection_summarises(factory, w):  # noqa: F811
+    """Pending deletes move no money, so the preview summarises them: the
+    whole selection still stages as a count, a sample and totals."""
+    a = w["A"]
+    ids = await _ids(factory, *(
+        _tx_row(a, description=f"SHOP RECEIPT NUMBER {i:05d} XXX",
+                status=PENDING, settled_date=None) for i in range(200)))
+    out = await _invoke(factory, a["member"], "transactions_bulk_delete", {"ids": ids})
+    [summary] = out["summaries"]
+    # the preview's first row stays listed in full; the rest summarise
+    assert summary["entity"] == "transactions" and summary["count"] == 199
+    assert len(out["changes"]) == 6 and len(summary["sample"]) > 0
+
+
 async def test_transaction_unpair_rechecks_reconciliation_before_confirm(factory, w):  # noqa: F811
     a = w["A"]
     await _linked_transactions(factory, a)
